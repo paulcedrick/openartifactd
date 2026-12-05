@@ -108,15 +108,37 @@ not `common`. Sign-in uses the authorization code flow with PKCE.
 
 ```bash
 cp .env.example .env   # fill it in
-docker compose up -d --build
+docker compose up -d
 ```
 
-The app listens on `127.0.0.1:8787` for your proxy. Check `<APP_URL>/healthz`, sign in, and
-create an API key for your first agent at `<APP_URL>/settings/keys`.
+Compose pulls the release image from `ghcr.io/paulcedrick/openartifactd` (amd64 and arm64). To build
+from your checkout instead, run `docker compose up -d --build`.
 
-## Upgrading and backups
+The app listens on `127.0.0.1:8787` for your proxy. Check `<APP_URL>/healthz` (it answers
+`{"status":"ok","version":"…"}`), sign in, and create an API key for your first agent at
+`<APP_URL>/settings/keys`. The account menu also shows the version you're running.
 
-The database schema is applied at every start and every statement is safe to run again, so
-upgrading is pulling the new version and restarting.
+## Versions and upgrading
+
+Every release is a git tag (`v0.5.1`) with release notes on GitHub, and an image with several tags.
+`OA_VERSION` in `.env` chooses which one your server follows:
+
+| `OA_VERSION` | You get |
+| ------------ | ------- |
+| `stable` (default) | Every release |
+| `0.5` | Patches to 0.5 only. Until 1.0, a new minor version may need you to change something, so this is the careful choice |
+| `0.5.1` | Exactly that release, until you change it |
+| `edge` | Every change merged to `main`. For trying things out, not for a server people rely on |
+
+To upgrade, read the release notes, then:
+
+```bash
+docker compose pull app && docker compose up -d app
+```
+
+The database schema is applied at every start and every statement is safe to run again, so the new
+version brings its own changes with it.
+
+## Backups
 
 Back up Postgres (`pg_dump`) and the files: the `files` volume or your bucket.

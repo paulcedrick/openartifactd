@@ -60,7 +60,7 @@ function MainNav({ active, className }: { active: Section; className?: string })
   );
 }
 
-function AccountMenu({ user }: { user: NonNullable<Shell["user"]> }) {
+function AccountMenu({ user, version }: { user: NonNullable<Shell["user"]>; version: string }) {
   const [theme, setTheme] = useState<ThemeChoice>("system");
   useEffect(() => setTheme(getChoice()), []);
   return (
@@ -112,6 +112,10 @@ function AccountMenu({ user }: { user: NonNullable<Shell["user"]> }) {
           <LogOutIcon />
           Sign out
         </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="text-xs font-normal tabular-nums">openartifactd {version}</DropdownMenuLabel>
+        </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -156,7 +160,7 @@ export function TopBar({ shell, active }: { shell: Shell; active: Section }) {
         <Link to="/settings/keys" aria-current={active === "keys" ? "page" : undefined} className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-9 bg-card px-3 max-sm:hidden", active === "keys" && "border-primary text-primary")}>
           API keys
         </Link>
-        {shell.user && <AccountMenu user={shell.user} />}
+        {shell.user && <AccountMenu user={shell.user} version={shell.site.version} />}
       </div>
       <CommandMenu open={open} onOpenChange={setOpen} />
       <form method="post" action="/logout" id="oa-logout" hidden />

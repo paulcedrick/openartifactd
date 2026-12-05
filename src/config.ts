@@ -1,5 +1,7 @@
 // All settings come from the environment. See .env.example for the list.
 
+import { readFileSync } from "node:fs";
+
 export type GitHubConfig = {
   clientId: string;
   clientSecret: string;
@@ -28,6 +30,8 @@ export type OidcConfig = {
 
 export type Config = {
   port: number;
+  /** The running release, e.g. 0.5.1. Release images carry it in a VERSION file; a checkout reports `<package.json version>-dev`. */
+  version: string;
   /** Name shown in the UI and told to agents, e.g. "Acme Artifacts". */
   siteName: string;
   /** Public URL of the app, no trailing slash, e.g. https://artifacts.example.com */
@@ -127,6 +131,22 @@ function loadStorage(env: Env): Config["storage"] {
   throw new Error(`STORAGE must be fs, s3 or r2, not ${kind}`);
 }
 
+/**
+ * What this build is. The release workflow writes VERSION into the image (from the git tag, or edge-<sha> for main),
+ * so it can't be changed from the environment by mistake.
+ */
+export function appVersion(): string {
+  try {
+    const v = readFileSync(new URL("../VERSION", import.meta.url), "utf8").trim();
+    if (v) return v;
+  } catch {}
+  try {
+    return `${JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version}-dev`;
+  } catch {
+    return "dev";
+  }
+}
+
 export function loadConfig(env: Env = process.env): Config {
   const appUrl = need(env, "APP_URL").replace(/\/+$/, "");
   const devLogin = env.DEV_LOGIN === "true";
@@ -151,6 +171,7 @@ export function loadConfig(env: Env = process.env): Config {
 
   return {
     port: Number(env.PORT ?? 8787),
+    version: appVersion(),
     siteName: env.SITE_NAME?.trim() || "openartifactd",
     appUrl,
     contentHost,

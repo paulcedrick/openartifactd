@@ -2,7 +2,7 @@ import type { When } from "./lib/format";
 
 /** What every screen gets: who is signed in, the site, and the server's clock (so times match after hydration). */
 export type Shell = {
-  site: { name: string; appUrl: string };
+  site: { name: string; appUrl: string; version: string };
   user: { login: string; name: string | null; avatar_url: string | null } | null;
   now: number;
 };

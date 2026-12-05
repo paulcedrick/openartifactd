@@ -15,10 +15,17 @@ RUN bun run build
 FROM oven/bun:1.4.4-alpine
 WORKDIR /app
 ENV NODE_ENV=production PORT=8787
+LABEL org.opencontainers.image.source="https://github.com/paulcedrick/openartifactd" \
+      org.opencontainers.image.description="Self-hosted artifact server for AI agents" \
+      org.opencontainers.image.licenses="Elastic-2.0"
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json tsconfig.json ./
 COPY src ./src
 COPY --from=build /app/dist ./dist
+# The release workflow passes the version (0.5.1, or edge-<sha> for main). /healthz and the account menu show it.
+# Without it, a local build reports <package.json version>-dev.
+ARG VERSION=
+RUN if [ -n "$VERSION" ]; then echo "$VERSION" > VERSION; fi
 # Uploaded files when STORAGE=fs; compose mounts a volume here.
 RUN mkdir -p /app/data && chown bun:bun /app/data
 USER bun

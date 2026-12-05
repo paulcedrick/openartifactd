@@ -4,6 +4,10 @@ name: openartifactd
 
 services:
   app:
+    # Release images from GitHub's registry. OA_VERSION in .env picks one: stable (the default, every
+    # release), a minor line such as 0.5 (patches only), an exact version such as 0.5.1, or edge (main).
+    # `docker compose up -d --build` still builds from this checkout instead.
+    image: ghcr.io/paulcedrick/openartifactd:${OA_VERSION:-stable}
     build: .
     restart: unless-stopped
     env_file:
