@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Typecheck and test inside containers, so CI needs nothing but Docker.
+# With TEST_DATABASE_URL set and Bun installed, runs directly instead.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+if [[ -n "${TEST_DATABASE_URL:-}" ]] && command -v bun >/dev/null; then
+  bun install --frozen-lockfile
+  bun run typecheck
+  exec bun run test
+fi
+
+net="oa-check-$$"
+db="oa-check-db-$$"
+cleanup() {
+  docker rm -f "$db" >/dev/null 2>&1 || true
+  docker network rm "$net" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+docker network create "$net" >/dev/null
+docker run -d --name "$db" --network "$net" \
+  -e POSTGRES_PASSWORD=check -e POSTGRES_DB=artifacts_test postgres:17-alpine >/dev/null
+for _ in $(seq 1 60); do
+  # Over TCP: during first-start init the server only listens on its socket.
+  docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -q && break
+  sleep 1
+done
+
+docker run --rm --network "$net" -v "$PWD:/src:ro" \
+  -e TEST_DATABASE_URL="postgres://postgres:check@$db:5432/artifacts_test" \
+  oven/bun:1.4.4-alpine sh -c '
+    cp -r /src /app && cd /app && rm -rf node_modules &&
+    bun install --frozen-lockfile && bun run typecheck && bun run test'

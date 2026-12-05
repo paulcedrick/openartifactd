@@ -1,0 +1,40 @@
+# openartifactd and its Postgres. Put a reverse proxy in front that sends both APP_URL's
+# host and every CONTENT_HOST subdomain to port 8787 (see docs/self-hosting.md).
+name: openartifactd
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://openartifactd:${POSTGRES_PASSWORD:-openartifactd}@db:5432/openartifactd
+      FS_STORAGE_DIR: /app/data/files
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - files:/app/data
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: openartifactd
+      POSTGRES_DB: openartifactd
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-openartifactd}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openartifactd -d openartifactd"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  db-data:
+  files:

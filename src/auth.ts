@@ -1,0 +1,310 @@
+import type { Context } from "hono";
+import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { createHash } from "node:crypto";
+import type { Config } from "./config.ts";
+import type { Db } from "./db.ts";
+import { newApiKey, randomString, sha256 } from "./crypto.ts";
+
+export type User = { id: number; login: string; name: string | null; avatar_url: string | null };
+export type ApiKey = { id: number; label: string };
+export type ProviderId = "github" | "oidc";
+/** Who someone is at their sign-in provider. */
+export type Identity = {
+  provider: ProviderId | "dev";
+  subject: string;
+  login: string;
+  name: string | null;
+  email?: string | null;
+  avatar_url: string | null;
+};
+
+export const SESSION_COOKIE = "oa_session";
+const STATE_COOKIE = "oa_oauth_state";
+/** Sessions are short so that removing someone at the provider ends their access within a week. */
+const SESSION_DAYS = 7;
+
+const secure = (cfg: Config) => cfg.appUrl.startsWith("https://");
+
+type SignIn = { user: User; next: string } | { error: string };
+
+type OidcMeta = {
+  issuer: string;
+  authorization_endpoint: string;
+  token_endpoint: string;
+  userinfo_endpoint?: string;
+  token_endpoint_auth_methods_supported?: string[];
+};
+
+export class Auth {
+  private oidcMeta?: Promise<OidcMeta>;
+
+  constructor(
+    private db: Db,
+    private cfg: Config,
+  ) {}
+
+  /** The sign-in buttons to show, in order. */
+  providers(): { id: ProviderId; label: string }[] {
+    const out: { id: ProviderId; label: string }[] = [];
+    if (this.cfg.github) out.push({ id: "github", label: "Sign in with GitHub" });
+    if (this.cfg.oidc) out.push({ id: "oidc", label: `Sign in with ${this.cfg.oidc.name}` });
+    return out;
+  }
+
+  // ---- sessions ----
+
+  async createSession(c: Context, userId: number): Promise<void> {
+    const token = randomString(43);
+    const expires = new Date(Date.now() + SESSION_DAYS * 86400_000);
+    await this.db`insert into sessions (id, user_id, expires_at) values (${sha256(token)}, ${userId}, ${expires})`;
+    setCookie(c, SESSION_COOKIE, token, {
+      httpOnly: true,
+      secure: secure(this.cfg),
+      sameSite: "Lax",
+      path: "/",
+      expires,
+    });
+  }
+
+  async userFromSession(c: Context): Promise<User | null> {
+    const token = getCookie(c, SESSION_COOKIE);
+    if (!token) return null;
+    const [u] = await this.db`
+      select u.id, u.login, u.name, u.avatar_url from sessions s join users u on u.id = s.user_id
+      where s.id = ${sha256(token)} and s.expires_at > now()`;
+    return (u as User) ?? null;
+  }
+
+  async logout(c: Context): Promise<void> {
+    const token = getCookie(c, SESSION_COOKIE);
+    if (token) await this.db`delete from sessions where id = ${sha256(token)}`;
+    deleteCookie(c, SESSION_COOKIE, { path: "/" });
+  }
+
+  async upsertUser(me: Identity): Promise<User> {
+    const [u] = await this.db`
+      insert into users (provider, subject, login, name, email, avatar_url)
+      values (${me.provider}, ${me.subject}, ${me.login}, ${me.name}, ${me.email ?? null}, ${me.avatar_url})
+      on conflict (provider, subject) do update set login = excluded.login, name = excluded.name,
+        email = excluded.email, avatar_url = excluded.avatar_url, last_login_at = now()
+      returning id, login, name, avatar_url`;
+    return u as User;
+  }
+
+  // ---- API keys ----
+
+  async keyFromRequest(c: Context): Promise<ApiKey | null> {
+    const h = c.req.header("authorization") ?? "";
+    const m = h.match(/^Bearer\s+([A-Za-z0-9_]{20,200})$/);
+    if (!m) return null;
+    const [k] = await this.db`
+      update api_keys set last_used_at = now()
+      where key_hash = ${sha256(m[1]!)} and revoked_at is null
+      returning id, label`;
+    return (k as ApiKey) ?? null;
+  }
+
+  async createKey(label: string, userId: number | null): Promise<{ key: string; label: string }> {
+    const clean = label.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+    if (!clean) throw new Error("Give the key a name, like claude-code-yuki.");
+    const key = newApiKey();
+    try {
+      await this.db`insert into api_keys (label, key_hash, prefix, created_by)
+                    values (${clean}, ${sha256(key)}, ${key.slice(0, 10)}, ${userId})`;
+    } catch (e) {
+      if (String((e as Error).message).includes("unique")) throw new Error(`A key named ${clean} already exists.`);
+      throw e;
+    }
+    return { key, label: clean };
+  }
+
+  listKeys() {
+    return this.db`
+      select k.id, k.label, k.prefix, k.created_at, k.last_used_at, k.revoked_at, u.login as created_by
+      from api_keys k left join users u on u.id = k.created_by order by k.revoked_at nulls first, k.label`;
+  }
+
+  async revokeKey(id: number): Promise<void> {
+    await this.db`update api_keys set revoked_at = now() where id = ${id} and revoked_at is null`;
+  }
+
+  // ---- OAuth round trip, shared by both providers ----
+
+  private redirectUri = (p: ProviderId) => `${this.cfg.appUrl}/auth/${p}/callback`;
+
+  private saveState(c: Context, p: ProviderId, next: string, verifier = ""): string {
+    const state = randomString(24);
+    setCookie(c, STATE_COOKIE, [p, state, verifier, safeNext(next)].join("|"), {
+      httpOnly: true,
+      secure: secure(this.cfg),
+      sameSite: "Lax",
+      path: "/auth",
+      maxAge: 600,
+    });
+    return state;
+  }
+
+  /** Checks the state cookie against the callback. Returns the code, PKCE verifier and where to go after. */
+  private takeState(c: Context, p: ProviderId): { code: string; verifier: string; next: string } | null {
+    const [provider, state, verifier, ...rest] = (getCookie(c, STATE_COOKIE) ?? "").split("|");
+    deleteCookie(c, STATE_COOKIE, { path: "/auth" });
+    const code = c.req.query("code");
+    if (provider !== p || !state || state !== c.req.query("state") || !code) return null;
+    return { code, verifier: verifier ?? "", next: safeNext(rest.join("|")) };
+  }
+
+  async start(c: Context, p: ProviderId, next: string): Promise<Response> {
+    if (p === "github" && this.cfg.github) {
+      const gh = this.cfg.github;
+      const u = new URL("/login/oauth/authorize", gh.oauthBase);
+      u.searchParams.set("client_id", gh.clientId);
+      u.searchParams.set("redirect_uri", this.redirectUri("github"));
+      // read:org lets us confirm org membership even when it's private.
+      if (gh.orgs.length) u.searchParams.set("scope", "read:org");
+      u.searchParams.set("state", this.saveState(c, "github", next));
+      u.searchParams.set("allow_signup", "false");
+      return c.redirect(u.toString());
+    }
+    if (p === "oidc" && this.cfg.oidc) {
+      const o = this.cfg.oidc;
+      const meta = await this.discover();
+      const verifier = randomString(64);
+      const u = new URL(meta.authorization_endpoint);
+      u.searchParams.set("response_type", "code");
+      u.searchParams.set("client_id", o.clientId);
+      u.searchParams.set("redirect_uri", this.redirectUri("oidc"));
+      u.searchParams.set("scope", o.scopes);
+      u.searchParams.set("state", this.saveState(c, "oidc", next, verifier));
+      u.searchParams.set("code_challenge", createHash("sha256").update(verifier).digest("base64url"));
+      u.searchParams.set("code_challenge_method", "S256");
+      return c.redirect(u.toString());
+    }
+    return c.text("Not found", 404);
+  }
+
+  /** Returns the signed-in user, or a reason the sign-in was refused. */
+  async callback(c: Context, p: ProviderId): Promise<SignIn> {
+    const st = this.takeState(c, p);
+    if (!st) return { error: "The sign-in link expired. Try again." };
+    const who = p === "github" ? await this.githubIdentity(st.code) : await this.oidcIdentity(st.code, st.verifier);
+    if ("error" in who) return who;
+    const user = await this.upsertUser(who);
+    await this.createSession(c, user.id);
+    return { user, next: st.next };
+  }
+
+  // ---- GitHub ----
+
+  private async githubIdentity(code: string): Promise<Identity | { error: string }> {
+    const gh = this.cfg.github;
+    if (!gh) return { error: "GitHub sign-in isn't set up here." };
+    const tokenRes = await fetch(new URL("/login/oauth/access_token", gh.oauthBase), {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify({ client_id: gh.clientId, client_secret: gh.clientSecret, code, redirect_uri: this.redirectUri("github") }),
+    });
+    const tok = (await tokenRes.json().catch(() => ({}))) as { access_token?: string };
+    if (!tok.access_token) return { error: "GitHub didn't accept the sign-in. Try again." };
+
+    const api = (path: string) =>
+      fetch(new URL(path, gh.apiBase), {
+        headers: { authorization: `Bearer ${tok.access_token}`, accept: "application/vnd.github+json", "user-agent": "openartifactd" },
+      });
+
+    const meRes = await api("/user");
+    if (!meRes.ok) return { error: "Couldn't read your GitHub profile. Try again." };
+    const me = (await meRes.json()) as { id: number; login: string; name: string | null; avatar_url: string | null };
+
+    let allowed = gh.users.includes(me.login.toLowerCase());
+    for (const org of gh.orgs) {
+      if (allowed) break;
+      const memRes = await api(`/user/memberships/orgs/${encodeURIComponent(org)}`);
+      const mem = memRes.ok ? ((await memRes.json()) as { state?: string }) : {};
+      allowed = mem.state === "active";
+    }
+    if (!allowed) {
+      if (!gh.orgs.length) return { error: `The GitHub account ${me.login} isn't on this site's list of people who can sign in.` };
+      const orgs = gh.orgs.join(" or ");
+      return {
+        error: `Only members of the ${orgs} GitHub org${gh.orgs.length > 1 ? "s" : ""} can sign in. If you are a member, grant this app access to ${orgs} on GitHub's sign-in screen, or ask an org owner to approve it.`,
+      };
+    }
+    return { provider: "github", subject: String(me.id), login: me.login, name: me.name, avatar_url: me.avatar_url };
+  }
+
+  // ---- OIDC ----
+
+  private discover(): Promise<OidcMeta> {
+    const o = this.cfg.oidc!;
+    this.oidcMeta ??= (async () => {
+      const r = await fetch(`${o.issuer}/.well-known/openid-configuration`, { headers: { accept: "application/json" } });
+      if (!r.ok) throw new Error(`OIDC discovery failed for ${o.issuer}: HTTP ${r.status}`);
+      const meta = (await r.json()) as OidcMeta;
+      if (meta.issuer?.replace(/\/+$/, "") !== o.issuer) throw new Error(`OIDC issuer mismatch: ${meta.issuer} is not ${o.issuer}`);
+      return meta;
+    })().catch((e) => {
+      this.oidcMeta = undefined; // try again on the next sign-in
+      throw e;
+    });
+    return this.oidcMeta;
+  }
+
+  private async oidcIdentity(code: string, verifier: string): Promise<Identity | { error: string }> {
+    const o = this.cfg.oidc;
+    if (!o) return { error: "Single sign-on isn't set up here." };
+    const meta = await this.discover();
+
+    // The code goes straight to the provider over TLS with our client secret, and we read
+    // the profile from userinfo with the token we get back, so there's no ID token to verify.
+    const body = new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri("oidc"), code_verifier: verifier });
+    const headers: Record<string, string> = { accept: "application/json", "content-type": "application/x-www-form-urlencoded" };
+    const methods = meta.token_endpoint_auth_methods_supported ?? ["client_secret_basic"];
+    if (methods.includes("client_secret_basic")) {
+      headers.authorization = "Basic " + btoa(`${encodeURIComponent(o.clientId)}:${encodeURIComponent(o.clientSecret)}`);
+    } else {
+      body.set("client_id", o.clientId);
+      body.set("client_secret", o.clientSecret);
+    }
+    const tokenRes = await fetch(meta.token_endpoint, { method: "POST", headers, body });
+    const tok = (await tokenRes.json().catch(() => ({}))) as { access_token?: string };
+    if (!tokenRes.ok || !tok.access_token) return { error: `${o.name} didn't accept the sign-in. Try again.` };
+
+    if (!meta.userinfo_endpoint) return { error: `${o.name} has no userinfo endpoint, so we can't tell who you are.` };
+    const infoRes = await fetch(meta.userinfo_endpoint, { headers: { authorization: `Bearer ${tok.access_token}`, accept: "application/json" } });
+    if (!infoRes.ok) return { error: `Couldn't read your profile from ${o.name}. Try again.` };
+    const info = (await infoRes.json()) as {
+      sub?: string;
+      email?: string;
+      email_verified?: boolean | string;
+      name?: string;
+      preferred_username?: string;
+      picture?: string;
+    };
+    if (typeof info.sub !== "string" || !info.sub) return { error: `${o.name} didn't say who you are. Try again.` };
+
+    const email = typeof info.email === "string" ? info.email.toLowerCase() : null;
+    // Some providers send "true" as a string.
+    const verified = info.email_verified === true || info.email_verified === "true";
+    let allowed = o.allowAnyUser;
+    if (!allowed && email && verified) {
+      allowed = o.allowedEmails.includes(email) || o.allowedDomains.includes(email.split("@").pop()!);
+    }
+    if (!allowed) {
+      if (email && !verified && !o.allowAnyUser) return { error: `${o.name} hasn't verified your email address, so we can't check it against the list of people who can sign in.` };
+      return { error: `${email ?? "Your account"} isn't on this site's list of people who can sign in. Ask whoever runs it to add you.` };
+    }
+    return {
+      provider: "oidc",
+      subject: info.sub,
+      login: info.preferred_username || email || info.sub,
+      name: info.name ?? null,
+      email,
+      avatar_url: typeof info.picture === "string" && info.picture.startsWith("https://") ? info.picture : null,
+    };
+  }
+}
+
+/** Only allow redirects back into this app. */
+export function safeNext(next: string | undefined): string {
+  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
+}

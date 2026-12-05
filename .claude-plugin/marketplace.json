@@ -1,0 +1,12 @@
+{
+  "name": "openartifactd",
+  "description": "Claude Code plugins for openartifactd, a self-hosted artifact server for AI agents",
+  "owner": { "name": "openartifactd" },
+  "plugins": [
+    {
+      "name": "openartifactd",
+      "source": "./plugins/claude-code",
+      "description": "Publish, read and edit pages on your openartifactd server"
+    }
+  ]
+}

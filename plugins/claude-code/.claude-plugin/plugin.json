@@ -1,0 +1,10 @@
+{
+  "name": "openartifactd",
+  "version": "0.1.0",
+  "license": "Elastic-2.0",
+  "description": "Publish, read and edit pages on your openartifactd server",
+  "author": {
+    "name": "openartifactd"
+  },
+  "homepage": "https://github.com/paulcedrick/openartifactd"
+}

@@ -1,0 +1,188 @@
+// All settings come from the environment. See .env.example for the list.
+
+export type GitHubConfig = {
+  clientId: string;
+  clientSecret: string;
+  /** Active members of any of these orgs may sign in. */
+  orgs: string[];
+  /** These GitHub logins may sign in, org or not. Lowercase. */
+  users: string[];
+  oauthBase: string;
+  apiBase: string;
+};
+
+export type OidcConfig = {
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+  /** Shown on the sign-in button: "Sign in with <name>". */
+  name: string;
+  scopes: string;
+  /** Verified emails at these domains may sign in. Lowercase. */
+  allowedDomains: string[];
+  /** These verified emails may sign in. Lowercase. */
+  allowedEmails: string[];
+  /** Everyone the identity provider lets through may sign in. */
+  allowAnyUser: boolean;
+};
+
+export type Config = {
+  port: number;
+  /** Name shown in the UI and told to agents, e.g. "Acme Artifacts". */
+  siteName: string;
+  /** Public URL of the app, no trailing slash, e.g. https://artifacts.example.com */
+  appUrl: string;
+  /** Host pattern for uploaded pages; `{id}` is replaced by the artifact id. */
+  contentHost: string;
+  databaseUrl: string;
+  /** Signs view tokens. Long random string. */
+  secret: string;
+  github: GitHubConfig | null;
+  oidc: OidcConfig | null;
+  storage:
+    | { kind: "fs"; dir: string }
+    | { kind: "s3"; endpoint: string; region: string; bucket: string; accessKeyId: string; secretAccessKey: string };
+  maxUploadBytes: number;
+  /** Lets anyone sign in as a fake user. Only allowed on a localhost APP_URL. */
+  devLogin: boolean;
+};
+
+type Env = Record<string, string | undefined>;
+
+function need(env: Env, name: string, why = ""): string {
+  const v = env[name];
+  if (!v) throw new Error(`${name} is not set${why}`);
+  return v;
+}
+
+const list = (v: string | undefined) =>
+  (v ?? "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+
+function loadGitHub(env: Env): GitHubConfig | null {
+  if (!env.GITHUB_CLIENT_ID) return null;
+  const orgs = list(env.GITHUB_ORG);
+  const users = list(env.GITHUB_USERS);
+  if (!orgs.length && !users.length) {
+    throw new Error("GitHub sign-in needs GITHUB_ORG or GITHUB_USERS (or both), so not every GitHub account can sign in");
+  }
+  return {
+    clientId: env.GITHUB_CLIENT_ID,
+    clientSecret: need(env, "GITHUB_CLIENT_SECRET"),
+    orgs,
+    users,
+    oauthBase: env.GITHUB_OAUTH_BASE ?? "https://github.com",
+    apiBase: env.GITHUB_API_BASE ?? "https://api.github.com",
+  };
+}
+
+function loadOidc(env: Env): OidcConfig | null {
+  if (!env.OIDC_ISSUER) return null;
+  const allowedDomains = list(env.OIDC_ALLOWED_DOMAINS).map((d) => d.replace(/^@/, ""));
+  const allowedEmails = list(env.OIDC_ALLOWED_EMAILS);
+  const allowAnyUser = env.OIDC_ALLOW_ANY_USER === "true";
+  if (!allowedDomains.length && !allowedEmails.length && !allowAnyUser) {
+    throw new Error(
+      "OIDC sign-in needs OIDC_ALLOWED_DOMAINS or OIDC_ALLOWED_EMAILS, or OIDC_ALLOW_ANY_USER=true if your identity provider already decides who gets in",
+    );
+  }
+  return {
+    issuer: env.OIDC_ISSUER.replace(/\/+$/, ""),
+    clientId: need(env, "OIDC_CLIENT_ID"),
+    clientSecret: need(env, "OIDC_CLIENT_SECRET"),
+    name: env.OIDC_NAME || "single sign-on",
+    scopes: env.OIDC_SCOPES || "openid email profile",
+    allowedDomains,
+    allowedEmails,
+    allowAnyUser,
+  };
+}
+
+function loadStorage(env: Env): Config["storage"] {
+  const kind = env.STORAGE ?? "fs";
+  if (kind === "fs") return { kind: "fs", dir: env.FS_STORAGE_DIR ?? "./data/files" };
+  if (kind === "s3") {
+    return {
+      kind: "s3",
+      endpoint: need(env, "S3_ENDPOINT"),
+      region: env.S3_REGION || "auto",
+      bucket: need(env, "S3_BUCKET"),
+      accessKeyId: need(env, "S3_ACCESS_KEY_ID"),
+      secretAccessKey: need(env, "S3_SECRET_ACCESS_KEY"),
+    };
+  }
+  if (kind === "r2") {
+    // Cloudflare R2 shorthand: the endpoint follows from the account id.
+    return {
+      kind: "s3",
+      endpoint: env.R2_ENDPOINT ?? `https://${need(env, "R2_ACCOUNT_ID")}.r2.cloudflarestorage.com`,
+      region: "auto",
+      bucket: need(env, "R2_BUCKET"),
+      accessKeyId: need(env, "R2_ACCESS_KEY_ID"),
+      secretAccessKey: need(env, "R2_SECRET_ACCESS_KEY"),
+    };
+  }
+  throw new Error(`STORAGE must be fs, s3 or r2, not ${kind}`);
+}
+
+export function loadConfig(env: Env = process.env): Config {
+  const appUrl = need(env, "APP_URL").replace(/\/+$/, "");
+  const devLogin = env.DEV_LOGIN === "true";
+  const isLocal = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(appUrl);
+  if (devLogin && !isLocal) throw new Error("DEV_LOGIN only works when APP_URL is http://localhost");
+
+  const contentHost = need(env, "CONTENT_HOST").toLowerCase();
+  if (!contentHost.includes("{id}")) throw new Error("CONTENT_HOST must contain {id}, e.g. {id}.artifacts-content.example.net");
+  // Uploaded pages run real JS, so they must not share a site (and cookies) with the app.
+  // This compares the last two labels, so it can't tell foo.co.uk from bar.co.uk: pick a
+  // content domain that is clearly separate.
+  const site = (host: string) => host.split(":")[0]!.split(".").slice(-2).join(".");
+  if (!isLocal && site(contentHost.replace("{id}", "x")) === site(new URL(appUrl).host)) {
+    throw new Error("CONTENT_HOST must be on a different domain from APP_URL");
+  }
+
+  const github = loadGitHub(env);
+  const oidc = loadOidc(env);
+  if (!github && !oidc && !devLogin) {
+    throw new Error("Set up a way to sign in: GitHub (GITHUB_CLIENT_ID, …) or OIDC (OIDC_ISSUER, …). See .env.example");
+  }
+
+  return {
+    port: Number(env.PORT ?? 8787),
+    siteName: env.SITE_NAME?.trim() || "openartifactd",
+    appUrl,
+    contentHost,
+    databaseUrl: need(env, "DATABASE_URL"),
+    secret: need(env, "SESSION_SECRET"),
+    github,
+    oidc,
+    storage: loadStorage(env),
+    maxUploadBytes: Number(env.MAX_UPLOAD_MB ?? 10) * 1024 * 1024,
+    devLogin,
+  };
+}
+
+/** Scheme of the content origin follows the app's (http locally, https in production). */
+export function contentOrigin(cfg: Config, id: string): string {
+  const scheme = new URL(cfg.appUrl).protocol;
+  return `${scheme}//${cfg.contentHost.replace("{id}", id)}`;
+}
+
+/** Returns the artifact id if `host` is a content host, else null. */
+export function contentIdFromHost(cfg: Config, host: string | undefined): string | null {
+  if (!host) return null;
+  const [before, after] = cfg.contentHost.split("{id}") as [string, string];
+  const h = host.toLowerCase();
+  if (!h.startsWith(before) || !h.endsWith(after)) return null;
+  const id = h.slice(before.length, h.length - after.length);
+  return /^[a-z0-9]{6,16}$/.test(id) ? id : null;
+}
+
+/** One line on the sign-in page saying who can get in. */
+export function accessNote(cfg: Config): string | undefined {
+  const gh = cfg.github;
+  if (gh?.orgs.length) return `For members of the ${gh.orgs.join(" and ")} GitHub org${gh.orgs.length > 1 ? "s" : ""}.`;
+  return undefined;
+}

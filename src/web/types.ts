@@ -1,0 +1,37 @@
+import type { When } from "./lib/format";
+
+/** What every screen gets: who is signed in, the site, and the server's clock (so times match after hydration). */
+export type Shell = {
+  site: { name: string; appUrl: string };
+  user: { login: string; name: string | null; avatar_url: string | null } | null;
+  now: number;
+};
+
+/** Dates become strings in JSON; page props use these shapes. */
+export type Page = {
+  id: string;
+  title: string;
+  summary: string;
+  project: string | null;
+  tags: string[];
+  latest_version: number;
+  agent: string | null;
+  by: string | null;
+  created_at: When;
+  updated_at: When;
+};
+
+export type ProjectInfo = {
+  name: string | null;
+  pages: number;
+  versions: number;
+  updated_at: When;
+  agents: string[];
+  recent: { id: string; title: string; latest_version: number; updated_at: When; by: string | null }[];
+};
+
+export type Change = { id: string; title: string; project: string | null; version: number; note: string | null; by: string | null; created_at: When };
+
+export type Facets = { total: number; noProject: number; projects: [string, number][]; agents: [string, number][]; tags: [string, number][] };
+
+export type Sort = "updated" | "created" | "title";

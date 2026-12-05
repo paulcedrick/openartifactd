@@ -1,0 +1,218 @@
+import { describe, expect, test } from "bun:test";
+import { contentHost, json, setup } from "./helpers.ts";
+
+const PAGE = `<!doctype html><title>Q1 infra plan</title><link rel="stylesheet" href="assets/app.css"><h1>Plan</h1><p>Move backups to week 2.</p>`;
+
+describe("publish API", () => {
+  test("refuses requests without a key", async () => {
+    const { req } = await setup();
+    const r = await req("/api/artifacts", json({ title: "x", html: "<p>x</p>" }));
+    expect(r.status).toBe(401);
+    const bad = await req("/api/artifacts", json({ title: "x", html: "<p>x</p>" }, "oa_nope"));
+    expect(bad.status).toBe(401);
+  });
+
+  test("publishes HTML, lists it, and adds versions at the same link", async () => {
+    const { req, apiKey } = await setup();
+    const key = await apiKey("claude-yuki");
+    const r = await req("/api/artifacts", json({ html: PAGE, project: "infra", tags: ["plan", "Infra"] }, key));
+    expect(r.status).toBe(201);
+    const made = (await r.json()) as { id: string; version: number; url: string };
+    expect(made.version).toBe(1);
+    expect(made.url).toBe(`http://localhost:8787/a/${made.id}`);
+
+    const v2 = await req(`/api/artifacts/${made.id}/versions`, json({ html: PAGE.replace("week 2", "week 3"), note: "Moved backups" }, key));
+    expect(v2.status).toBe(200);
+    expect(((await v2.json()) as { version: number }).version).toBe(2);
+
+    const list = (await (await req("/api/artifacts?project=infra", { headers: { authorization: `Bearer ${key}` } })).json()) as {
+      artifacts: { id: string; title: string; tags: string[]; agent: string; version: number }[];
+    };
+    expect(list.artifacts).toHaveLength(1);
+    expect(list.artifacts[0]).toMatchObject({ id: made.id, title: "Q1 infra plan", tags: ["plan", "infra"], agent: "claude-yuki", version: 2 });
+
+    const one = (await (await req(`/api/artifacts/${made.id}`, { headers: { authorization: `Bearer ${key}` } })).json()) as {
+      versions: { version: number; note: string | null; by: string }[];
+    };
+    expect(one.versions.map((v) => [v.version, v.note, v.by])).toEqual([
+      [2, "Moved backups", "claude-yuki"],
+      [1, null, "claude-yuki"],
+    ]);
+  });
+
+  test("accepts multipart uploads with folders", async () => {
+    const { req, apiKey } = await setup();
+    const key = await apiKey();
+    const form = new FormData();
+    form.set("title", "Styled page");
+    form.set("tags", "design, draft");
+    form.append("file", new File([PAGE], "index.html"));
+    form.append("file:assets/app.css", new File(["h1{color:teal}"], "app.css"));
+    const r = await req("/api/artifacts", { method: "POST", body: form, headers: { authorization: `Bearer ${key}` } });
+    expect(r.status).toBe(201);
+    const { id } = (await r.json()) as { id: string };
+    const one = (await (await req(`/api/artifacts/${id}`, { headers: { authorization: `Bearer ${key}` } })).json()) as {
+      title: string;
+      tags: string[];
+      versions: { entry: string; files: { path: string }[] }[];
+    };
+    expect(one.title).toBe("Styled page");
+    expect(one.tags).toEqual(["design", "draft"]);
+    expect(one.versions[0]!.entry).toBe("index.html");
+    expect(one.versions[0]!.files.map((f) => f.path).sort()).toEqual(["assets/app.css", "index.html"]);
+  });
+
+  test("rejects bad uploads with a reason", async () => {
+    const { req, apiKey } = await setup();
+    const key = await apiKey();
+    const cases: [unknown, number, RegExp][] = [
+      [{ title: "x", files: [{ path: "a.css", content: "x" }] }, 400, /html/i],
+      [{ title: "x", files: [{ path: "index.html", content: "x" }, { path: "run.exe", content: "x" }] }, 400, /not allowed/],
+      [{ title: "x", files: [{ path: "../index.html", content: "x" }] }, 400, /Bad file path/],
+      [{ title: "x", html: "x".repeat(1.2 * 1024 * 1024) }, 413, /Too large/],
+      [{ html: "<p>no title anywhere</p>" }, 400, /title/],
+    ];
+    for (const [body, status, msg] of cases) {
+      const r = await req("/api/artifacts", json(body, key));
+      expect(r.status).toBe(status);
+      expect(((await r.json()) as { error: string }).error).toMatch(msg);
+    }
+    expect((await req("/api/artifacts/nope1234/versions", json({ html: PAGE }, key))).status).toBe(404);
+  });
+
+  test("revoked keys stop working", async () => {
+    const { req, apiKey, auth } = await setup();
+    const key = await apiKey("old-agent");
+    const [k] = (await auth.listKeys()) as unknown as { id: number }[];
+    await auth.revokeKey(k!.id);
+    expect((await req("/api/artifacts", json({ html: PAGE }, key))).status).toBe(401);
+  });
+});
+
+describe("viewing", () => {
+  async function published() {
+    const ctx = await setup();
+    const key = await ctx.apiKey();
+    const form = new FormData();
+    form.append("file", new File([PAGE], "index.html"));
+    form.append("file:assets/app.css", new File(["h1{color:teal}"], "app.css"));
+    const { id } = (await (await ctx.req("/api/artifacts", { method: "POST", body: form, headers: { authorization: `Bearer ${key}` } })).json()) as {
+      id: string;
+    };
+    return { ...ctx, id, key };
+  }
+
+  test("pages need a signed-in team member", async () => {
+    const { req, id } = await published();
+    const r = await req(`/a/${id}`);
+    expect(r.status).toBe(302);
+    expect(r.headers.get("location")).toBe(`/login?next=${encodeURIComponent(`/a/${id}`)}`);
+  });
+
+  test("the viewer frames the page from the content domain with a signed link", async () => {
+    const { req, id, session } = await published();
+    const cookie = await session();
+    const html = await (await req(`/a/${id}`, { headers: { cookie } })).text();
+    const src = html.match(/<iframe[^>]+src="([^"]+)"/)?.[1]?.replace(/&amp;/g, "&");
+    expect(src).toStartWith(`http://${contentHost(id)}/t/1.`);
+    expect(html).toContain('sandbox="allow-scripts allow-same-origin');
+
+    const u = new URL(src!);
+    const page = await req(u.pathname, { host: u.host });
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toContain("text/html");
+    expect(page.headers.get("content-security-policy")).toBe("frame-ancestors http://localhost:8787");
+    expect(page.headers.get("set-cookie")).toBeNull();
+    expect(await page.text()).toBe(PAGE);
+
+    // Relative assets resolve under the same token.
+    const css = await req(u.pathname.replace(/index\.html$/, "assets/app.css"), { host: u.host });
+    expect(css.status).toBe(200);
+    expect(css.headers.get("content-type")).toContain("text/css");
+  });
+
+  test("the content domain refuses bad tokens, other artifacts and app routes", async () => {
+    const { req, id, session, cfg } = await published();
+    const cookie = await session();
+    const html = await (await req(`/a/${id}`, { headers: { cookie } })).text();
+    const u = new URL(html.match(/<iframe[^>]+src="([^"]+)"/)![1]!.replace(/&amp;/g, "&"));
+
+    expect((await req(u.pathname.replace(/\/t\/[^/]+/, "/t/1.9999999999.forged"), { host: u.host })).status).toBe(403);
+    // A token for one artifact doesn't open another.
+    expect((await req(u.pathname, { host: contentHost("other123") })).status).toBe(403);
+    // The app itself is never served from the content domain, so its cookies never go there.
+    expect((await req("/", { host: u.host, headers: { cookie } })).status).toBe(404);
+    expect((await req("/api/artifacts", { host: u.host })).status).toBe(404);
+    expect(cfg.contentHost).toContain("{id}");
+  });
+
+  test("home lists projects; project pages, Everything and search filter", async () => {
+    const { req, session, key, id } = await published();
+    await req(`/api/artifacts/${id}/versions`, json({ html: PAGE, project: "infra", note: "Moved backups" }, key));
+    await req("/api/artifacts", json({ title: "Weekly metrics report", html: "<p>Report</p>", project: "metrics", tags: ["report"] }, key));
+    await req("/api/artifacts", json({ title: "Loose notes", html: "<p>Notes</p>" }, key));
+    const cookie = await session();
+    const get = async (path: string) => (await req(path, { headers: { cookie } })).text();
+
+    const home = await get("/");
+    expect(home).toContain("Q1 infra plan");
+    expect(home).toContain("Weekly metrics report");
+    expect(home).toContain('href="/p/infra"');
+    expect(home).toContain('href="/no-project"');
+
+    const metrics = await get("/p/metrics");
+    expect(metrics).toContain("Weekly metrics report");
+    expect(metrics).not.toContain("Q1 infra plan");
+    const infra = await get("/p/infra");
+    expect(infra).toContain("Moved backups"); // the version note, in Recent changes
+    expect(infra).toContain("2 versions");
+    expect((await req("/p/nope", { headers: { cookie } })).status).toBe(404);
+    expect(await get("/no-project")).toContain("Loose notes");
+
+    const search = await get("/everything?q=backups");
+    expect(search).toContain("Q1 infra plan");
+    expect(search).not.toContain("Weekly metrics report");
+    const two = await get("/everything?project=metrics&none=1");
+    expect(two).toContain("Weekly metrics report");
+    expect(two).toContain("Loose notes");
+    expect(two).not.toContain("Q1 infra plan");
+    const tagged = await get("/everything?tag=report");
+    expect(tagged).toContain("Weekly metrics report");
+    expect(tagged).not.toContain("Loose notes");
+
+    // Links to the old single-page index still land somewhere sensible.
+    expect((await req("/?project=metrics", { headers: { cookie } })).headers.get("location")).toBe("/p/metrics");
+    expect((await req("/?q=backups", { headers: { cookie } })).headers.get("location")).toBe("/everything?q=backups");
+
+    const agents = await get("/agents");
+    expect(agents).toContain("agent-test");
+    const projects = (await (await req("/api/projects", { headers: { cookie } })).json()) as { projects: { name: string | null; pages: number }[] };
+    expect(projects.projects.map((p) => p.name).sort()).toEqual(["infra", "metrics", null].sort());
+  });
+
+  test("the grid or list choice comes back from its cookie", async () => {
+    const { req, session } = await published();
+    const cookie = await session();
+    const pressed = (html: string) => html.match(/aria-label="(Grid|List) view"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*aria-label="(Grid|List) view"/)?.slice(1).find(Boolean);
+    expect(pressed(await (await req("/everything", { headers: { cookie } })).text())).toBe("List");
+    expect(pressed(await (await req("/everything", { headers: { cookie: `${cookie}; oa_layout_everything=grid` } })).text())).toBe("Grid");
+  });
+
+  test("signed-in writes from another site are refused before they reach the UI", async () => {
+    const { req, session } = await setup();
+    const cookie = await session();
+    // Server functions (like creating an API key) are POSTs to /_serverFn/…; the origin check runs first.
+    const evil = await req("/_serverFn/anything", { method: "POST", body: "{}", headers: { cookie, "content-type": "application/json", origin: "https://evil.example" } });
+    expect(evil.status).toBe(403);
+    expect(await evil.text()).toBe("Cross-site request refused");
+  });
+
+  test("the keys page lists keys and offers the setup", async () => {
+    const { req, session, apiKey } = await setup();
+    await apiKey("claude-yuki");
+    const cookie = await session();
+    const page = await (await req("/settings/keys", { headers: { cookie } })).text();
+    expect(page).toContain("claude-yuki");
+    expect(page).toContain("http://localhost:8787/mcp");
+  });
+});

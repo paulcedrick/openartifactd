@@ -1,0 +1,178 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { Link } from "@tanstack/react-router";
+import { KeyRoundIcon, LogOutIcon, MonitorIcon, MoonIcon, SearchIcon, SunIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { buttonVariants } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { applyTheme, getChoice, type ThemeChoice } from "@/lib/theme";
+import { initials } from "@/lib/format";
+import type { Shell } from "@/types";
+import { CommandMenu } from "./command-menu";
+
+export type Section = "projects" | "everything" | "agents" | "keys" | null;
+
+export function Logo({ className }: { className?: string }) {
+  return (
+    <span className={cn("grid size-7 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground", className)} aria-hidden="true">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+        <path d="M6 20V4h8a5 5 0 010 10H6" />
+      </svg>
+    </span>
+  );
+}
+
+const NAV: { id: Section; href: "/" | "/everything" | "/agents"; label: string }[] = [
+  { id: "projects", href: "/", label: "Projects" },
+  { id: "everything", href: "/everything", label: "Everything" },
+  { id: "agents", href: "/agents", label: "Agents" },
+];
+
+function MainNav({ active, className }: { active: Section; className?: string }) {
+  return (
+    <nav aria-label="Main" className={cn("flex gap-0.5 rounded-[10px] bg-secondary p-[3px]", className)}>
+      {NAV.map((n) => (
+        <Link
+          key={n.href}
+          to={n.href}
+          aria-current={active === n.id ? "page" : undefined}
+          className={cn(
+            "flex-1 rounded-lg px-3.5 py-1.5 text-center text-sm text-muted-foreground transition-colors hover:text-foreground sm:flex-none",
+            active === n.id && "bg-card font-medium text-foreground shadow-xs",
+          )}
+        >
+          {n.label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+function AccountMenu({ user }: { user: NonNullable<Shell["user"]> }) {
+  const [theme, setTheme] = useState<ThemeChoice>("system");
+  useEffect(() => setTheme(getChoice()), []);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`Account menu: ${user.login}`}
+        className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-primary text-xs font-semibold text-primary-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        {user.avatar_url ? <img src={user.avatar_url} alt="" className="size-full object-cover" /> : initials(user.login)}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>
+            <span className="block font-medium text-foreground">{user.name ?? user.login}</span>
+            <span className="block text-xs font-normal">{user.login}</span>
+          </DropdownMenuLabel>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem render={<Link to="/settings/keys" />}>
+          <KeyRoundIcon />
+          API keys
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Theme</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={theme}
+            onValueChange={(v) => {
+              setTheme(v as ThemeChoice);
+              applyTheme(v as ThemeChoice);
+            }}
+          >
+            <DropdownMenuRadioItem value="light">
+              <SunIcon />
+              Light
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="dark">
+              <MoonIcon />
+              Dark
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="system">
+              <MonitorIcon />
+              Same as device
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={() => (document.getElementById("oa-logout") as HTMLFormElement | null)?.requestSubmit()}>
+          <LogOutIcon />
+          Sign out
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** ⌘K / Ctrl+K opens the search palette from anywhere. */
+export function useCommandMenu(): [boolean, (o: boolean) => void] {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setOpen((o) => !o);
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
+  return [open, setOpen];
+}
+
+export function TopBar({ shell, active }: { shell: Shell; active: Section }) {
+  const [open, setOpen] = useCommandMenu();
+  return (
+    <header className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3.5 sm:px-8">
+      <Link to="/" className="flex items-center gap-2.5 text-[15px] font-semibold">
+        <Logo />
+        {shell.site.name}
+      </Link>
+      <MainNav active={active} className="order-last w-full sm:order-none sm:w-auto" />
+      <div className="ml-auto flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Search pages"
+          className="flex h-9 items-center gap-2 rounded-lg border border-input bg-card px-2.5 text-muted-foreground transition-colors hover:text-foreground max-md:w-9 max-md:justify-center md:w-60"
+        >
+          <SearchIcon className="size-4 shrink-0" />
+          <span className="flex-1 text-left max-md:hidden">Search pages…</span>
+          <Kbd className="max-md:hidden">⌘K</Kbd>
+        </button>
+        <Link to="/settings/keys" aria-current={active === "keys" ? "page" : undefined} className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-9 bg-card px-3 max-sm:hidden", active === "keys" && "border-primary text-primary")}>
+          API keys
+        </Link>
+        {shell.user && <AccountMenu user={shell.user} />}
+      </div>
+      <CommandMenu open={open} onOpenChange={setOpen} />
+      <form method="post" action="/logout" id="oa-logout" hidden />
+    </header>
+  );
+}
+
+/** Top bar, the screen, and the toast area. */
+export function AppShell({ shell, active, children, bare }: { shell: Shell; active: Section; children: ReactNode; bare?: boolean }) {
+  return (
+    <TooltipProvider>
+      <div className="min-h-svh">
+        {!bare && <TopBar shell={shell} active={active} />}
+        {children}
+      </div>
+      <Toaster position="bottom-center" />
+    </TooltipProvider>
+  );
+}

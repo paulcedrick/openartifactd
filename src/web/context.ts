@@ -1,0 +1,24 @@
+import type { Artifacts } from "../artifacts.ts";
+import type { Auth, User } from "../auth.ts";
+import type { Config } from "../config.ts";
+import type { Db } from "../db.ts";
+
+/**
+ * What the Hono app (src/app.tsx) hands to every UI request after its own middleware ran:
+ * the signed-in user and the app's services. Server functions read it from their context.
+ */
+export type UiContext = {
+  user: User | null;
+  svc: { cfg: Config; db: Db; artifacts: Artifacts; auth: Auth };
+  /** A refused sign-in, shown once on the sign-in page. */
+  loginError?: string;
+};
+
+/** Renders one UI request: a page or a server function call. */
+export type Ui = (request: Request, context: UiContext) => Response | Promise<Response>;
+
+declare module "@tanstack/react-start" {
+  interface Register {
+    server: { requestContext: UiContext };
+  }
+}

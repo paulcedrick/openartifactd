@@ -1,0 +1,27 @@
+FROM oven/bun:1.4.4-alpine AS deps
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --production
+
+# The UI (TanStack Start, src/web): vite build writes its handler to dist/server and browser assets to dist/client.
+FROM oven/bun:1.4.4-alpine AS build
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+COPY tsconfig.json components.json vite.config.ts ./
+COPY src ./src
+RUN bun run build
+
+FROM oven/bun:1.4.4-alpine
+WORKDIR /app
+ENV NODE_ENV=production PORT=8787
+COPY --from=deps /app/node_modules ./node_modules
+COPY package.json tsconfig.json ./
+COPY src ./src
+COPY --from=build /app/dist ./dist
+# Uploaded files when STORAGE=fs; compose mounts a volume here.
+RUN mkdir -p /app/data && chown bun:bun /app/data
+USER bun
+EXPOSE 8787
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD wget -qO- http://127.0.0.1:8787/healthz >/dev/null || exit 1
+CMD ["bun", "src/server.ts"]

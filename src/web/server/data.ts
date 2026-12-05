@@ -1,0 +1,157 @@
+import { createMiddleware, createServerFn } from "@tanstack/react-start";
+import { getCookie } from "@tanstack/react-start/server";
+import { notFound, redirect } from "@tanstack/react-router";
+import { safeNext } from "../../auth.ts";
+import { accessNote, contentOrigin } from "../../config.ts";
+import { makeViewToken } from "../../crypto.ts";
+import type { UiContext } from "../context";
+import { layoutCookie, type Layout } from "../lib/urls";
+import { everythingSearch, homeSearch, loginSearch, projectSearch, viewerSearch } from "../lib/search";
+import type { Shell } from "../types";
+import type { KeyRow } from "../pages/keys";
+
+/**
+ * Data for each screen. Every call goes through the Hono app first (src/app.tsx), which puts the
+ * signed-in user and the services in the request context.
+ */
+const PAGE_SIZE = 24;
+
+const shellOf = (c: UiContext): Shell => ({
+  site: { name: c.svc.cfg.siteName, appUrl: c.svc.cfg.appUrl },
+  user: c.user ? { login: c.user.login, name: c.user.name, avatar_url: c.user.avatar_url } : null,
+  now: Date.now(),
+});
+
+/** Screens behind sign-in. A call without a session sends the browser to the sign-in page. */
+const signedIn = createMiddleware({ type: "function" }).server(({ next, context }) => {
+  if (!context.user) throw redirect({ to: "/login" });
+  return next();
+});
+
+const layoutFrom = (screen: string, fallback: Layout): Layout => {
+  const v = getCookie(layoutCookie(screen));
+  return v === "grid" || v === "list" ? v : fallback;
+};
+
+export const shellData = createServerFn({ method: "GET" }).handler(({ context }) => shellOf(context));
+
+export const homeData = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .validator(homeSearch)
+  .handler(async ({ context, data }) => {
+    const { artifacts, db } = context.svc;
+    const [projects, recent, [totals]] = await Promise.all([
+      artifacts.projects(),
+      artifacts.search({ limit: 4 }),
+      db`select count(*)::int as pages, count(distinct coalesce(created_by_key::text, 'u' || created_by_user::text))::int as agents from artifacts`,
+    ]);
+    return {
+      shell: shellOf(context),
+      projects,
+      recent: recent.items,
+      totals: totals as { pages: number; agents: number },
+      layout: layoutFrom("home", "grid"),
+      sort: data.sort ?? ("activity" as const),
+    };
+  });
+
+export const projectData = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .validator((input: { name: string | null; search: Record<string, unknown> }) => ({ name: input.name === null ? null : String(input.name), search: projectSearch(input.search) }))
+  .handler(async ({ context, data: { name, search: f } }) => {
+    const { artifacts } = context.svc;
+    const offset = f.offset ?? 0;
+    const scope = name === null ? { noProject: true } : { projects: [name] };
+    const nChanges = Math.min(f.changes ?? 8, 200);
+    const [list, all, facets, changes] = await Promise.all([
+      artifacts.search({ ...scope, q: f.q, agents: f.agent, tags: f.tag, sort: f.sort ?? "updated", limit: PAGE_SIZE, offset }),
+      artifacts.projects(),
+      artifacts.facets({ project: name }),
+      artifacts.changes({ project: name, limit: nChanges + 1 }),
+    ]);
+    const info = all.find((p) => p.name === name);
+    if (!info && name !== null) throw notFound();
+    return {
+      shell: shellOf(context),
+      project: { name, pages: info?.pages ?? 0, versions: info?.versions ?? 0, updated_at: info?.updated_at ?? null, by: changes[0]?.by ?? null, agents: info?.agents ?? [] },
+      items: list.items,
+      total: list.total,
+      offset,
+      pageSize: PAGE_SIZE,
+      changes: changes.slice(0, nChanges),
+      moreChanges: changes.length > nChanges,
+      facets: { agents: facets.agents, tags: facets.tags },
+      filter: f,
+      layout: layoutFrom("project", "grid"),
+    };
+  });
+
+export const everythingData = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .validator(everythingSearch)
+  .handler(async ({ context, data: f }) => {
+    const { artifacts } = context.svc;
+    const offset = f.offset ?? 0;
+    const [list, facets] = await Promise.all([
+      artifacts.search({ q: f.q, projects: f.project, noProject: f.none, agents: f.agent, tags: f.tag, sort: f.sort ?? "updated", limit: PAGE_SIZE, offset }),
+      artifacts.facets(),
+    ]);
+    return { shell: shellOf(context), items: list.items, total: list.total, offset, pageSize: PAGE_SIZE, facets, filter: f, layout: layoutFrom("everything", "list") };
+  });
+
+export const agentsData = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .handler(async ({ context }) => ({ shell: shellOf(context), agents: await context.svc.artifacts.agents() }));
+
+export const viewerData = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .validator((input: { id: string; search: Record<string, unknown> }) => ({ id: String(input.id), v: viewerSearch(input.search).v }))
+  .handler(async ({ context, data }) => {
+    const { artifacts, cfg } = context.svc;
+    const a = await artifacts.get(data.id);
+    if (!a) throw notFound();
+    const v = a.versions.find((x) => x.version === (data.v ?? a.latest_version)) ?? a.versions[0]!;
+    const more = (await artifacts.search(a.project === null ? { noProject: true, limit: 4 } : { projects: [a.project], limit: 4 })).items
+      .filter((x) => x.id !== a.id)
+      .slice(0, 3)
+      .map((x) => ({ id: x.id, title: x.title, updated_at: x.updated_at }));
+    return {
+      shell: shellOf(context),
+      artifact: a,
+      version: v.version,
+      frameUrl: `${contentOrigin(cfg, a.id)}/t/${makeViewToken(cfg.secret, a.id, v.version)}/${v.entry}`,
+      link: `${cfg.appUrl}/a/${a.id}${v.version === a.latest_version ? "" : `?v=${v.version}`}`,
+      more,
+    };
+  });
+
+export const keysData = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .handler(async ({ context }) => ({ shell: shellOf(context), keys: (await context.svc.auth.listKeys()) as unknown as KeyRow[] }));
+
+/** Creates a key and returns it once; the page shows it and never again. */
+export const createKey = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .validator((input: { label: string }) => ({ label: String(input.label ?? "").slice(0, 200) }))
+  .handler(async ({ context, data }) => {
+    try {
+      return { created: await context.svc.auth.createKey(data.label, context.user!.id) };
+    } catch (e) {
+      return { error: (e as Error).message };
+    }
+  });
+
+export const revokeKey = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .validator((input: { id: number }) => ({ id: Number(input.id) }))
+  .handler(async ({ context, data }) => {
+    await context.svc.auth.revokeKey(data.id);
+    return { ok: true };
+  });
+
+export const loginData = createServerFn({ method: "GET" })
+  .validator(loginSearch)
+  .handler(({ context, data }) => {
+    const { cfg, auth } = context.svc;
+    return { shell: shellOf(context), next: safeNext(data.next), providers: auth.providers(), access: accessNote(cfg), devLogin: cfg.devLogin, error: context.loginError };
+  });

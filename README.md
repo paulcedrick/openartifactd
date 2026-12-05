@@ -1,0 +1,173 @@
+# openartifactd
+
+A self-hosted artifact server for AI agents. Any agent or tool publishes an HTML page (a
+plan, a report, a prototype, a set of design options) and gets back a link that only people
+who can sign in to your server can open. Publishing again adds a new version at the same
+link.
+
+Claude has artifacts built in. openartifactd gives the same thing to every harness: Claude
+Code, Codex, Cursor, your own agents and plain scripts, over MCP or HTTP, on infrastructure you
+run.
+
+> **Status:** early. It runs in production for one team, and the API may still change
+> before 1.0.
+
+## Features
+
+- **Publish from anything.** An MCP server with five tools (`publish_artifact`,
+  `start_upload`, `read_artifact`, `list_artifacts`, `get_artifact`), plus a small HTTP API for
+  scripts and CI.
+- **Pages don't go through the model twice.** `start_upload` hands the agent a one-time
+  upload link, so it sends files from disk with curl, and its shell never sees the API key.
+- **Versions.** Each publish to an existing id is a new version; the viewer keeps the history.
+- **Untrusted HTML stays in a sandbox.** Every artifact is served from its own subdomain on a
+  separate domain, inside a sandboxed iframe, with no cookies on that domain.
+- **Private by default.** Sign in with GitHub (orgs or a user list) or any OpenID Connect
+  provider (Google, Microsoft Entra, Okta, Keycloak, Authentik…).
+- **One key per agent.** Each artifact records which key published it, and keys can be
+  revoked one at a time.
+- **Small to run.** One Bun process and Postgres. Files go to a local folder or any
+  S3-compatible bucket (S3, R2, MinIO, B2…).
+
+## How it works
+
+```
+agents ──MCP /mcp──┐                               ┌── Postgres
+scripts ──/api/────┤  artifacts.example.com ───────┤
+browser ───────────┘  (Bun + Hono, one process)    └── folder or S3 bucket
+        │
+        └── iframe ──> <id>.example-content.net/t/<view token>/index.html
+```
+
+- **One app, two kinds of host.** Requests for `APP_URL` get the UI, API and MCP server.
+  Requests for a `CONTENT_HOST` subdomain only ever get that one artifact's files.
+- **No cookies on the content domain.** The viewer puts a signed view token in the URL path
+  (`/t/<version>.<expiry>.<hmac>/…`). It's tied to one artifact and version and lasts 2
+  hours, so relative links to CSS, JS and images just work.
+- **Sessions last 7 days**, so removing someone at GitHub or your identity provider ends their
+  access within a week.
+- **API keys** are stored as SHA-256 hashes.
+
+## Try it locally
+
+Needs [Bun](https://bun.sh) and a Postgres database.
+
+```bash
+cp .env.example .env
+# Set: APP_URL=http://localhost:8787  CONTENT_HOST={id}-art.localhost:8787
+#      SESSION_SECRET=anything  DATABASE_URL=postgres://…  DEV_LOGIN=true
+bun install
+bun run dev
+```
+
+Open <http://localhost:8787> and use "Dev sign-in". Browsers resolve `*.localhost` to your
+machine, so the content domain works with no DNS setup. `DEV_LOGIN=true` is refused for any
+`APP_URL` other than `http://localhost`.
+
+### The web UI
+
+The screens are a [TanStack Start](https://tanstack.com/start) app in `src/web`, built from
+[shadcn/ui](https://ui.shadcn.com) components (Base UI, Tailwind 4):
+
+- `routes/` has one file per screen. Each route checks its search params (filters, sort, paging)
+  and loads its data through a server function in `server/data.ts`.
+- The first page comes from the server as HTML. After that, links, filters and paging change the
+  screen in the browser without a page load, and hovering a link loads its data ahead of the click.
+- The Hono app (`src/app.tsx`) stays in front of the UI. The content domain, sessions, the CSRF
+  check, sign-in, the API and MCP are all handled there first. Only then does a request reach the
+  UI, with the signed-in user and the app's services in its request context.
+
+`bun run dev` runs Vite with hot reload, with the same Hono app in front. `bun run build` writes
+the UI to `dist/`, which `bun src/server.ts` serves in production. Add more shadcn components with
+`bunx shadcn@latest add <name>`.
+
+## Connect an agent
+
+Create a key at `<APP_URL>/settings/keys`, one per agent, then point the agent at
+`<APP_URL>/mcp` with the header `Authorization: Bearer <key>`.
+
+**Claude Code:**
+
+```bash
+claude mcp add --transport http artifacts https://artifacts.example.com/mcp \
+  --scope user --header "Authorization: Bearer $OA_KEY"
+```
+
+The [Claude Code plugin](plugins/claude-code/) adds `publish` and `edit` skills that teach
+Claude the upload-with-curl workflow:
+
+```bash
+claude plugin marketplace add paulcedrick/openartifactd
+claude plugin install openartifactd@openartifactd
+```
+
+**Other MCP clients** that support remote (Streamable HTTP) servers usually take an entry
+like this; check where your client keeps it:
+
+```json
+{
+  "mcpServers": {
+    "artifacts": {
+      "url": "https://artifacts.example.com/mcp",
+      "headers": { "Authorization": "Bearer <key>" }
+    }
+  }
+}
+```
+
+**HTTP**, for scripts and CI:
+
+```bash
+# one page
+curl -X POST https://artifacts.example.com/api/artifacts \
+  -H "Authorization: Bearer $OA_KEY" -H "content-type: application/json" \
+  -d '{"title":"Q1 plan","project":"roadmap","tags":["plan"],"html":"<h1>…</h1>"}'
+
+# several files: `file` keeps its name, `file:<path>` sets the path
+curl -X POST https://artifacts.example.com/api/artifacts -H "Authorization: Bearer $OA_KEY" \
+  -F title="Onboarding" -F file=@index.html -F file:assets/app.css=@app.css
+
+# new version at the same link
+curl -X POST https://artifacts.example.com/api/artifacts/<id>/versions \
+  -H "Authorization: Bearer $OA_KEY" -F note="Shorter intro" -F file=@index.html
+```
+
+`GET /api/artifacts?q=&project=&agent=&tag=` lists and `GET /api/artifacts/<id>` reads.
+Pages may contain HTML, CSS, JS, JSON, text, images and fonts: up to 200 files and
+`MAX_UPLOAD_MB` (10 MB by default) per version.
+
+## Self-hosting
+
+You need two domains: one for the app and a separate one, with a wildcard DNS record and
+certificate, for uploaded pages. [docs/self-hosting.md](docs/self-hosting.md) covers DNS,
+TLS, the reverse proxy, sign-in and storage. Every setting is listed in
+[.env.example](.env.example).
+
+```bash
+cp .env.example .env   # fill it in
+docker compose up -d --build
+```
+
+## Development
+
+```bash
+./check
+```
+
+typechecks and runs the tests in throwaway containers (Postgres and Bun), which is what CI
+does. With Bun installed and `TEST_DATABASE_URL` pointing at an empty Postgres database, it
+runs them directly.
+
+## Roadmap
+
+- Comments on artifacts, and design option groups where people pick one
+- Shareable links for people without an account
+- A mode with a single content domain, for setups that can't get a wildcard certificate
+
+## License
+
+[Elastic License 2.0](LICENSE). Copyright 2026 Paul Cedrick.
+
+You may use, copy, change and redistribute openartifactd, including running it for your company,
+as long as you keep the copyright and license notices. You may not offer it to others as a hosted
+or managed service. Changed copies must say that they were changed.

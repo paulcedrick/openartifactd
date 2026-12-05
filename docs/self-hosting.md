@@ -1,0 +1,122 @@
+# Self-hosting openartifactd
+
+openartifactd is one Bun process plus Postgres. The part that takes some care is the
+domains: uploaded pages run real JavaScript, so they're served from a different domain from
+the app, with one subdomain per artifact.
+
+## 1. Pick two domains
+
+| Setting | Example | What it's for |
+| ------- | ------- | ------------- |
+| `APP_URL` | `https://artifacts.example.com` | The UI, API, MCP server and sign-in |
+| `CONTENT_HOST` | `{id}.example-content.net` | Uploaded pages. `{id}` becomes the artifact id |
+
+`CONTENT_HOST` must be on a **different registrable domain** from `APP_URL` (the app refuses
+to start otherwise), so a page can't read or set the app's cookies. Don't set cookies or host
+anything that signs people in on the content domain.
+
+Keep `{id}` a single label directly under a domain you control, as in
+`{id}.example-content.net` or `{id}-art.example-content.net`, so one wildcard certificate
+(`*.example-content.net`) covers every artifact.
+
+## 2. DNS and TLS
+
+Point `artifacts.example.com` and `*.example-content.net` at your server. The proxy in front
+of openartifactd must pass the original `Host` header through, because that's how the app
+tells the two kinds of request apart. All three options below do that by default.
+
+Wildcard certificates need a DNS challenge (or a CDN that issues them for you). Three common
+setups:
+
+**Caddy** with a [DNS provider module](https://caddyserver.com/docs/modules/) (this example uses
+Cloudflare's; build Caddy with it via `xcaddy` or download a build that includes it):
+
+```
+artifacts.example.com {
+	reverse_proxy localhost:8787
+}
+
+*.example-content.net {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	reverse_proxy localhost:8787
+}
+```
+
+**Cloudflare proxy.** Add a proxied (orange cloud) wildcard record `*.example-content.net`.
+Cloudflare's free certificate covers one level of subdomain, so `{id}.example-content.net`
+works with nothing more to set up. Use SSL mode "Full" and terminate TLS on your server with
+any certificate for the origin.
+
+**Traefik v3**, with a certificate resolver that uses a DNS challenge, as labels on the `app`
+service:
+
+```yaml
+labels:
+  - traefik.enable=true
+  - traefik.http.routers.oa-app.rule=Host(`artifacts.example.com`)
+  - traefik.http.routers.oa-app.tls.certresolver=dns
+  - traefik.http.routers.oa-content.rule=HostRegexp(`^[a-z0-9]+\.example-content\.net$`)
+  - traefik.http.routers.oa-content.tls.certresolver=dns
+  - traefik.http.routers.oa-content.tls.domains[0].main=*.example-content.net
+  - traefik.http.services.oa.loadbalancer.server.port=8787
+```
+
+## 3. Sign-in
+
+Set up at least one provider. You can offer both.
+
+**GitHub.** Create an OAuth App (in your org's settings, or your own) with the callback URL
+`<APP_URL>/auth/github/callback`, then set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and who
+may sign in:
+
+- `GITHUB_ORG=acme`: active members of the org (several, comma-separated). The app asks for
+  the `read:org` scope so it can see private memberships. If the org restricts third-party
+  apps, an org owner approves the app once.
+- `GITHUB_USERS=alice,bob`: these logins, org or not. Enough for a personal server.
+
+For GitHub Enterprise Server, also set `GITHUB_OAUTH_BASE` and `GITHUB_API_BASE`.
+
+**OpenID Connect** (Google, Microsoft Entra, Okta, Auth0, Keycloak, Authentik, …). Register a
+web application with the redirect URI `<APP_URL>/auth/oidc/callback`, then set
+`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_NAME` (the button label), and
+who may sign in:
+
+- `OIDC_ALLOWED_DOMAINS=example.com` and/or `OIDC_ALLOWED_EMAILS=alice@example.com`: checked
+  against the email in the userinfo response, which must have `email_verified: true`.
+- `OIDC_ALLOW_ANY_USER=true`: anyone your provider lets through. Use this when you limit access
+  in the provider itself (for example "assignment required" on a Microsoft Entra app, or
+  application access rules in Okta or Keycloak), and for providers that don't send
+  `email_verified`, Microsoft Entra among them.
+
+The issuer must match the `issuer` in the provider's discovery document exactly, so use a
+tenant-specific issuer for Microsoft Entra (`https://login.microsoftonline.com/<tenant id>/v2.0`),
+not `common`. Sign-in uses the authorization code flow with PKCE.
+
+## 4. Storage
+
+- `STORAGE=fs` (the default) keeps files in `FS_STORAGE_DIR`. The compose file puts them on
+  the `files` volume.
+- `STORAGE=s3` uses any S3-compatible bucket: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`,
+  `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`. Keep the bucket private; openartifactd serves
+  the files itself.
+- `STORAGE=r2` is a shorthand for Cloudflare R2: `R2_ACCOUNT_ID`, `R2_BUCKET`,
+  `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`.
+
+## 5. Run it
+
+```bash
+cp .env.example .env   # fill it in
+docker compose up -d --build
+```
+
+The app listens on `127.0.0.1:8787` for your proxy. Check `<APP_URL>/healthz`, sign in, and
+create an API key for your first agent at `<APP_URL>/settings/keys`.
+
+## Upgrading and backups
+
+The database schema is applied at every start and every statement is safe to run again, so
+upgrading is pulling the new version and restarting.
+
+Back up Postgres (`pg_dump`) and the files: the `files` volume or your bucket.

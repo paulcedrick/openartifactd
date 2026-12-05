@@ -1,0 +1,299 @@
+import { Hono, type Context } from "hono";
+import { contentIdFromHost, contentOrigin, type Config } from "./config.ts";
+import type { Db } from "./db.ts";
+import type { Storage } from "./storage.ts";
+import { fileKey } from "./storage.ts";
+import { Artifacts, PublishError, typeFor, type Actor } from "./artifacts.ts";
+import { Auth, safeNext, type ProviderId, type User } from "./auth.ts";
+import { checkViewToken, makeViewToken } from "./crypto.ts";
+import { McpServer } from "./mcp.ts";
+import { Uploads } from "./uploads.ts";
+import { fromForm, fromJson } from "./publish-input.ts";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import type { Ui, UiContext } from "./web/context.ts";
+
+type Env = { Variables: { user: User | null } };
+
+/**
+ * The web UI is a TanStack Start app (src/web). Hono stays in front of it: every request passes the
+ * content-domain check, the session and the CSRF check here first, and only then reaches `ui`.
+ * Without `ui` (some tests) only the API, MCP and sign-in routes exist.
+ */
+export type Web = { ui: Ui; clientDir?: URL };
+
+export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web) {
+  const artifacts = new Artifacts(db, storage, cfg.maxUploadBytes);
+  const auth = new Auth(db, cfg);
+  const uploads = new Uploads(db);
+  const mcp = new McpServer({
+    artifacts,
+    uploads,
+    storage,
+    appUrl: cfg.appUrl,
+    // Same short-lived view tokens the viewer uses, so agents can download files with plain curl.
+    siteName: cfg.siteName,
+    filesBase: (id, version) => `${contentOrigin(cfg, id)}/t/${makeViewToken(cfg.secret, id, version)}/`,
+  });
+  const app = new Hono<Env>();
+  const svc: UiContext["svc"] = { cfg, db, artifacts, auth };
+  const LOGIN_ERROR = "oa_login_error";
+
+  // ---------- content host: CONTENT_HOST with the artifact id in it ----------
+  // Serves uploaded files only, with a view token in the path. No cookies, no app routes.
+  app.use("*", async (c, next) => {
+    const host = c.req.header("host");
+    const id = contentIdFromHost(cfg, host);
+    if (id === null) return next();
+    return serveContent(c, id);
+  });
+
+  async function serveContent(c: Context, id: string) {
+    const m = new URL(c.req.url).pathname.match(/^\/t\/([^/]+)\/(.*)$/);
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") return c.text("Method not allowed", 405);
+    if (!m) return c.text("Not found", 404);
+    const version = checkViewToken(cfg.secret, id, m[1]!);
+    if (version === null) return c.text(`This link has expired. Open the artifact again from ${cfg.appUrl}.`, 403);
+    let path = decodeURIComponent(m[2]!);
+    if (path === "" || path.endsWith("/")) {
+      const [v] = await db`select entry from versions where artifact_id = ${id} and version = ${version}`;
+      if (!v) return c.text("Not found", 404);
+      path = path === "" ? v.entry : path + "index.html";
+    }
+    const type = typeFor(path);
+    if (!type || path.includes("..")) return c.text("Not found", 404);
+    const data = await storage.get(fileKey(id, version, path));
+    if (!data) return c.text("Not found", 404);
+    return c.body(data as Uint8Array<ArrayBuffer>, 200, {
+      "content-type": type,
+      "cache-control": "private, max-age=600",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      // Only the app may frame these pages.
+      "content-security-policy": `frame-ancestors ${cfg.appUrl}`,
+      "cross-origin-resource-policy": "cross-origin",
+      "access-control-allow-origin": "*",
+    });
+  }
+
+  // ---------- app host ----------
+
+  app.get("/healthz", async (c) => {
+    await db`select 1`;
+    return c.text("ok");
+  });
+  // Browser assets from `vite build`. Names carry a content hash, so they can be cached for good. (In dev, Vite serves them.)
+  const clientDir = web?.clientDir;
+  if (clientDir) {
+    app.get("/assets/:file", async (c) => {
+      const name = c.req.param("file");
+      if (!/^[\w.-]+\.(js|css|woff2?|svg|png|map)$/.test(name)) return c.notFound();
+      const f = Bun.file(new URL(`assets/${name}`, clientDir));
+      if (!(await f.exists())) return c.notFound();
+      return new Response(f, { headers: { "cache-control": "public, max-age=31536000, immutable" } });
+    });
+  }
+
+  app.use("*", async (c, next) => {
+    c.set("user", await auth.userFromSession(c));
+    // Session-authenticated writes must come from our own pages.
+    if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.get("user") && !c.req.header("authorization")) {
+      const origin = c.req.header("origin");
+      if (origin && origin !== cfg.appUrl) return c.text("Cross-site request refused", 403);
+    }
+    await next();
+    c.header("x-content-type-options", "nosniff");
+    c.header("referrer-policy", "same-origin");
+  });
+
+  const loginRedirect = (c: Context) => c.redirect(`/login?next=${encodeURIComponent(new URL(c.req.url).pathname + new URL(c.req.url).search)}`);
+
+  // ----- sign-in -----
+  const providers = auth.providers();
+  const isProvider = (p: string): p is ProviderId => providers.some((x) => x.id === p);
+
+  app.get("/login", async (c) => {
+    if (c.get("user")) return c.redirect(safeNext(c.req.query("next")));
+    // A refused sign-in comes back here once, with its reason in a short-lived cookie.
+    const loginError = getCookie(c, LOGIN_ERROR);
+    if (loginError) deleteCookie(c, LOGIN_ERROR, { path: "/login" });
+    return toUi(c, loginError ? { loginError } : {}, loginError ? 403 : undefined);
+  });
+  app.get("/auth/:provider", (c) => {
+    const p = c.req.param("provider");
+    return isProvider(p) ? auth.start(c, p, c.req.query("next") ?? "/") : c.notFound();
+  });
+  app.get("/auth/:provider/callback", async (c) => {
+    const p = c.req.param("provider");
+    if (!isProvider(p)) return c.notFound();
+    const r = await auth.callback(c, p);
+    if ("error" in r) {
+      setCookie(c, LOGIN_ERROR, r.error, { path: "/login", httpOnly: true, sameSite: "Lax", maxAge: 60, secure: cfg.appUrl.startsWith("https:") });
+      return c.redirect("/login", 302);
+    }
+    return c.redirect(r.next);
+  });
+  if (cfg.devLogin) {
+    app.post("/auth/dev", async (c) => {
+      const user = await auth.upsertUser({ provider: "dev", subject: "1", login: "dev", name: "Local developer", avatar_url: null });
+      await auth.createSession(c, user.id);
+      return c.redirect(safeNext(c.req.query("next")));
+    });
+  }
+  app.post("/logout", async (c) => {
+    await auth.logout(c);
+    return c.redirect("/login");
+  });
+
+  // ----- pages -----
+  // Links from the old single-page index: ?project= goes to the project, other filters to Everything.
+  app.get("/", async (c, next) => {
+    const q = c.req.query();
+    if (c.get("user") && q.project && !q.q && !q.agent && !q.tag) return c.redirect(`/p/${encodeURIComponent(q.project)}`);
+    if (c.get("user") && (q.q || q.agent || q.tag || q.project)) return c.redirect(`/everything${new URL(c.req.url).search}`);
+    await next();
+  });
+
+  // ----- API (API key or session) -----
+  async function actorFor(c: Context<Env>): Promise<Actor | null> {
+    const key = await auth.keyFromRequest(c);
+    if (key) return { keyId: key.id };
+    if (c.req.header("authorization")) return null; // a bad key never falls back to the cookie
+    const user = c.get("user");
+    return user ? { userId: user.id } : null;
+  }
+  const unauthorized = (c: Context) =>
+    c.json(
+      {
+        error: c.req.header("authorization")
+          ? `This API key is unknown or revoked. Create a new one at ${cfg.appUrl}/settings/keys.`
+          : `Send an API key: Authorization: Bearer oa_… (create one at ${cfg.appUrl}/settings/keys).`,
+      },
+      401,
+      { "www-authenticate": `Bearer realm="${new URL(cfg.appUrl).host}"` },
+    );
+  const tooLarge = (c: Context) =>
+    Number(c.req.header("content-length") ?? 0) > cfg.maxUploadBytes * 1.4 + 65536
+      ? c.json({ error: `Too large (limit ${cfg.maxUploadBytes / 1048576} MB).` }, 413)
+      : null;
+  const readInput = async (c: Context) =>
+    (c.req.header("content-type") ?? "").includes("multipart/form-data") ? fromForm(await c.req.formData()) : fromJson(await c.req.json());
+  const publishError = (c: Context, e: unknown) => {
+    if (e instanceof PublishError) return c.json({ error: e.message }, e.status);
+    if (e instanceof SyntaxError) return c.json({ error: "Body must be JSON or multipart/form-data." }, 400);
+    throw e;
+  };
+
+  const view = (a: { id: string; title: string; project: string | null; tags: string[]; latest_version: number; agent: string | null; updated_at: Date; created_at: Date; summary?: string }) => ({
+    id: a.id,
+    title: a.title,
+    project: a.project,
+    tags: a.tags,
+    version: a.latest_version,
+    agent: a.agent,
+    created_at: a.created_at,
+    updated_at: a.updated_at,
+    url: `${cfg.appUrl}/a/${a.id}`,
+  });
+
+  async function publishFromRequest(c: Context<Env>, id?: string) {
+    const actor = await actorFor(c);
+    if (!actor) return unauthorized(c);
+    const big = tooLarge(c);
+    if (big) return big;
+    try {
+      const input = await readInput(c);
+      if (id) input.id = id;
+      const r = await artifacts.publish(input, actor);
+      return c.json({ id: r.id, version: r.version, url: `${cfg.appUrl}/a/${r.id}` }, r.created ? 201 : 200);
+    } catch (e) {
+      return publishError(c, e);
+    }
+  }
+
+  // One-time upload link from the MCP start_upload tool. No API key: the link itself is the credential.
+  app.post("/u/:token", async (c) => {
+    const big = tooLarge(c);
+    if (big) return big;
+    const token = c.req.param("token");
+    const claim = await uploads.claim(token);
+    if (!claim) return c.json({ error: "This upload link is unknown, expired or already used. Call start_upload again for a new one." }, 404);
+    try {
+      const input = await readInput(c);
+      const m = claim.meta;
+      input.id = m.id;
+      input.title ||= m.title;
+      if (input.project === undefined && m.project !== undefined) input.project = m.project;
+      input.tags ??= m.tags;
+      input.note ||= m.note ?? null;
+      const r = await artifacts.publish(input, claim.actor);
+      return c.json({ id: r.id, version: r.version, url: `${cfg.appUrl}/a/${r.id}` }, r.created ? 201 : 200);
+    } catch (e) {
+      await uploads.release(token); // a refused upload can be fixed and sent again with the same link
+      return publishError(c, e);
+    }
+  });
+
+  app.post("/api/artifacts", (c) => publishFromRequest(c));
+  app.post("/api/artifacts/:id/versions", (c) => publishFromRequest(c, c.req.param("id")));
+  app.get("/api/artifacts", async (c) => {
+    if (!(await actorFor(c))) return unauthorized(c);
+    const q = c.req.query();
+    const rows = await artifacts.list({ q: q.q, project: q.project, agent: q.agent, tag: q.tag, limit: Number(q.limit ?? 50) });
+    return c.json({ artifacts: rows.map(view) });
+  });
+  app.get("/api/projects", async (c) => {
+    if (!(await actorFor(c))) return unauthorized(c);
+    const rows = await artifacts.projects();
+    return c.json({ projects: rows.map((p) => ({ name: p.name, pages: p.pages, versions: p.versions, updated_at: p.updated_at, agents: p.agents })) });
+  });
+  app.get("/api/artifacts/:id", async (c) => {
+    if (!(await actorFor(c))) return unauthorized(c);
+    const a = await artifacts.get(c.req.param("id"));
+    if (!a) return c.json({ error: "Not found" }, 404);
+    return c.json({
+      ...view(a),
+      versions: a.versions.map((v) => ({ version: v.version, entry: v.entry, files: v.files, total_bytes: v.total_bytes, note: v.note, by: v.agent ?? v.user_login, created_at: v.created_at })),
+    });
+  });
+
+  // ----- MCP -----
+  app.post("/mcp", async (c) => {
+    const key = await auth.keyFromRequest(c);
+    if (!key) return unauthorized(c);
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
+    }
+    const out = await mcp.handle(body, { keyId: key.id });
+    return out === null ? c.body(null, 202) : c.json(out);
+  });
+  app.on(["GET", "DELETE"], "/mcp", (c) => c.body(null, 405, { allow: "POST" }));
+
+  // ----- everything else is the UI -----
+  /** Hands the request to the UI with the user and services; `status` overrides the page's own. */
+  async function toUi(c: Context<Env>, extra: Partial<UiContext> = {}, status?: number) {
+    if (!web) return c.text("Not found", 404);
+    const res = await web.ui(c.req.raw, { user: c.get("user"), svc, ...extra });
+    // A copy with headers we can add to (cookies set on `c` above, and the security headers below).
+    const out = new Response(res.body, { status: status ?? res.status, statusText: res.statusText, headers: new Headers(res.headers) });
+    for (const cookie of c.res.headers.getSetCookie()) out.headers.append("set-cookie", cookie);
+    return out;
+  }
+  const isApi = (path: string) => path.startsWith("/api/") || path.startsWith("/u/") || path === "/mcp";
+  app.all("*", async (c) => {
+    if (isApi(c.req.path)) return c.json({ error: "Not found" }, 404);
+    // Pages need a session; server function calls check for themselves and send the browser to sign in.
+    if (!c.get("user") && (c.req.method === "GET" || c.req.method === "HEAD") && !c.req.path.startsWith("/_serverFn/")) return loginRedirect(c);
+    return toUi(c);
+  });
+
+  app.notFound((c) => (isApi(c.req.path) ? c.json({ error: "Not found" }, 404) : c.text("Not found", 404)));
+  app.onError((err, c) => {
+    console.error(err);
+    return isApi(c.req.path) ? c.json({ error: "Something went wrong on our side." }, 500) : c.text("Something went wrong on our side. Try again in a moment.", 500);
+  });
+
+  return app;
+}
