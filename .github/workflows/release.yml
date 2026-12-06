@@ -20,6 +20,8 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
+  # The repository uses SHA-256 object ids; actions/checkout's `git init` needs to match (see ci.yml).
+  GIT_DEFAULT_HASH: sha256
 
 jobs:
   check:
