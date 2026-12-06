@@ -216,3 +216,16 @@ describe("viewing", () => {
     expect(page).toContain("http://localhost:8787/mcp");
   });
 });
+
+describe("health", () => {
+  test("/healthz reports the running version", async () => {
+    const { req } = await setup();
+    const r = await req("/healthz");
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as { status: string; version: string };
+    expect(body.status).toBe("ok");
+    // A checkout without a VERSION file reports package.json's version as a dev build.
+    const pkg = (await Bun.file(new URL("../package.json", import.meta.url)).json()) as { version: string };
+    expect(body.version).toBe(`${pkg.version}-dev`);
+  });
+});

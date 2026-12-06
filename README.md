@@ -145,8 +145,12 @@ TLS, the reverse proxy, sign-in and storage. Every setting is listed in
 
 ```bash
 cp .env.example .env   # fill it in
-docker compose up -d --build
+docker compose up -d   # pulls ghcr.io/paulcedrick/openartifactd:stable
 ```
+
+Releases are tagged on GitHub with notes. `OA_VERSION` in `.env` picks `stable`, a minor line such as
+`0.5` (patches only), an exact version, or `edge`; [upgrading](docs/self-hosting.md#versions-and-upgrading)
+is `docker compose pull app && docker compose up -d app`.
 
 ## Development
 

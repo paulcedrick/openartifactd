@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# The repository uses SHA-256 object ids. actions/checkout runs `git init`, which makes a SHA-1
+# repository unless told otherwise, and then can't fetch from this one.
+env:
+  GIT_DEFAULT_HASH: sha256
+
 jobs:
   check:
     runs-on: ubuntu-latest

@@ -79,7 +79,8 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web) {
 
   app.get("/healthz", async (c) => {
     await db`select 1`;
-    return c.text("ok");
+    // The updater and monitoring read the version from here to tell which release is running.
+    return c.json({ status: "ok", version: cfg.version });
   });
   // Browser assets from `vite build`. Names carry a content hash, so they can be cached for good. (In dev, Vite serves them.)
   const clientDir = web?.clientDir;

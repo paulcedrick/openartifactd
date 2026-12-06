@@ -17,7 +17,7 @@ import type { KeyRow } from "../pages/keys";
 const PAGE_SIZE = 24;
 
 const shellOf = (c: UiContext): Shell => ({
-  site: { name: c.svc.cfg.siteName, appUrl: c.svc.cfg.appUrl },
+  site: { name: c.svc.cfg.siteName, appUrl: c.svc.cfg.appUrl, version: c.svc.cfg.version },
   user: c.user ? { login: c.user.login, name: c.user.name, avatar_url: c.user.avatar_url } : null,
   now: Date.now(),
 });
