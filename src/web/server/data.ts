@@ -16,9 +16,16 @@ import type { KeyRow } from "../pages/keys";
  */
 const PAGE_SIZE = 24;
 
+const updateFor = (c: UiContext): Shell["update"] => {
+  if (!c.user?.admin) return null;
+  const s = c.svc.updates.current();
+  return s.state === "available" ? { version: s.latest, url: s.releases[0]?.url ?? s.releasesUrl } : null;
+};
+
 const shellOf = (c: UiContext): Shell => ({
   site: { name: c.svc.cfg.siteName, appUrl: c.svc.cfg.appUrl, version: c.svc.cfg.version },
-  user: c.user ? { login: c.user.login, name: c.user.name, avatar_url: c.user.avatar_url } : null,
+  user: c.user ? { login: c.user.login, name: c.user.name, avatar_url: c.user.avatar_url, admin: c.user.admin } : null,
+  update: updateFor(c),
   now: Date.now(),
 });
 

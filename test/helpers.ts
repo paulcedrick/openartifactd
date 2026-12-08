@@ -6,6 +6,7 @@ import { Auth } from "../src/auth.ts";
 import { loadConfig } from "../src/config.ts";
 import { openDb, type Db } from "../src/db.ts";
 import { makeStorage } from "../src/storage.ts";
+import type { Updates } from "../src/updates.ts";
 import type * as Entry from "../src/web/server-entry.ts";
 
 const DB_URL = process.env.TEST_DATABASE_URL;
@@ -21,7 +22,7 @@ const built = new URL("../dist/server/server-entry.js", import.meta.url);
 if (!(await Bun.file(built).exists())) throw new Error("No UI build in dist/. Run `bun run build` (or `bun run test`, which builds first).");
 const { ui } = (await import(built.href)) as typeof Entry;
 
-export async function setup(extraEnv: Record<string, string> = {}) {
+export async function setup(extraEnv: Record<string, string> = {}, deps: { updates?: Updates } = {}) {
   const cfg = loadConfig({
     APP_URL: APP,
     CONTENT_HOST: "{id}-art.localhost:8787",
@@ -38,7 +39,7 @@ export async function setup(extraEnv: Record<string, string> = {}) {
   shared ??= await openDb(DB_URL!);
   const db = shared;
   await db`truncate upload_tokens, sessions, versions, artifacts, api_keys, users restart identity cascade`;
-  const app = createApp(cfg, db, makeStorage(cfg.storage), { ui });
+  const app = createApp(cfg, db, makeStorage(cfg.storage), { ui }, deps);
   const auth = new Auth(db, cfg);
 
   const req = async (path: string, init: RequestInit & { host?: string } = {}): Promise<Response> => {
@@ -52,8 +53,15 @@ export async function setup(extraEnv: Record<string, string> = {}) {
   }
 
   /** Signs in a user directly and returns the cookie header. */
-  async function session(login = "yuki") {
-    const user = await auth.upsertUser({ provider: "github", subject: "42", login, name: "Yuki", avatar_url: null });
+  async function session(login = "yuki", who: { subject?: string; provider?: "github" | "oidc"; email?: string } = {}) {
+    const user = await auth.upsertUser({
+      provider: who.provider ?? "github",
+      subject: who.subject ?? "42",
+      login,
+      name: "Yuki",
+      email: who.email ?? null,
+      avatar_url: null,
+    });
     let cookie = "";
     const fake = { header: (k: string, v: string) => k.toLowerCase() === "set-cookie" && (cookie = v.split(";")[0]!) } as never;
     // Hono's setCookie writes through c.header; a tiny stand-in is enough here.
