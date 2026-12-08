@@ -76,7 +76,7 @@ jobs:
           mkdir -p /tmp/digests
           d="${{ steps.build.outputs.digest }}"
           touch "/tmp/digests/${d#sha256:}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: digest-${{ matrix.target }}-${{ strategy.job-index }}
           path: /tmp/digests/*
@@ -92,7 +92,7 @@ jobs:
       contents: write # the GitHub release
       packages: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: /tmp/digests
           pattern: digest-${{ matrix.target }}-*
@@ -105,7 +105,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Tags
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE }}
           flavor: |
@@ -119,9 +119,11 @@ jobs:
             type=edge,branch=main
       - name: Push the multi-arch image under its tags
         working-directory: /tmp/digests
+        env:
+          META: ${{ steps.meta.outputs.json }}
         run: |
           docker buildx imagetools create \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$META") \
             $(printf "$IMAGE@sha256:%s " *)
       - name: Check it
         run: docker buildx imagetools inspect "$IMAGE:${{ steps.meta.outputs.version }}"
