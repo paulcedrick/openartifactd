@@ -49,6 +49,22 @@ export type Config = {
   maxUploadBytes: number;
   /** Lets anyone sign in as a fake user. Only allowed on a localhost APP_URL. */
   devLogin: boolean;
+  /**
+   * Who may update the server. Lowercase logins or emails; `github:<login>` or `oidc:<login>` to name one
+   * sign-in provider. Empty: the first person who signed in.
+   */
+  adminUsers: string[];
+  updates: UpdateConfig;
+};
+
+export type UpdateConfig = {
+  /** UPDATE_CHECK=off turns the daily look for new releases off, e.g. on a closed network. */
+  enabled: boolean;
+  /** Which releases to offer: stable (every release), a minor line such as 0.5 (patches only), or edge (not checked). */
+  channel: string;
+  /** Where releases come from. Fixed: only our own images are ever offered. */
+  image: { registry: string; repository: string };
+  releasesApi: string;
 };
 
 type Env = Record<string, string | undefined>;
@@ -182,7 +198,24 @@ export function loadConfig(env: Env = process.env): Config {
     storage: loadStorage(env),
     maxUploadBytes: Number(env.MAX_UPLOAD_MB ?? 10) * 1024 * 1024,
     devLogin,
+    adminUsers: list(env.ADMIN_USERS),
+    updates: {
+      enabled: (env.UPDATE_CHECK ?? "on").toLowerCase() !== "off",
+      channel: updateChannel(env),
+      image: { registry: "https://ghcr.io", repository: "paulcedrick/openartifactd" },
+      releasesApi: "https://api.github.com/repos/paulcedrick/openartifactd/releases",
+    },
   };
+}
+
+/**
+ * OA_CHANNEL, or else OA_VERSION, which compose also uses to pick the image. An exact version (0.5.1) is a pin the
+ * updater itself writes, so it is offered every release, as on stable; set OA_CHANNEL=0.5 to get patches only.
+ */
+export function updateChannel(env: Env): string {
+  const v = (env.OA_CHANNEL || env.OA_VERSION || "stable").trim().toLowerCase();
+  if (v === "edge" || /^\d+\.\d+$/.test(v)) return v;
+  return "stable";
 }
 
 /** Scheme of the content origin follows the app's (http locally, https in production). */

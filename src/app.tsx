@@ -8,6 +8,7 @@ import { Auth, safeNext, type ProviderId, type User } from "./auth.ts";
 import { checkViewToken, makeViewToken } from "./crypto.ts";
 import { McpServer } from "./mcp.ts";
 import { Uploads } from "./uploads.ts";
+import { Updates } from "./updates.ts";
 import { fromForm, fromJson } from "./publish-input.ts";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Ui, UiContext } from "./web/context.ts";
@@ -21,7 +22,7 @@ type Env = { Variables: { user: User | null } };
  */
 export type Web = { ui: Ui; clientDir?: URL };
 
-export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web) {
+export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps: { updates?: Updates } = {}) {
   const artifacts = new Artifacts(db, storage, cfg.maxUploadBytes);
   const auth = new Auth(db, cfg);
   const uploads = new Uploads(db);
@@ -35,7 +36,9 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web) {
     filesBase: (id, version) => `${contentOrigin(cfg, id)}/t/${makeViewToken(cfg.secret, id, version)}/`,
   });
   const app = new Hono<Env>();
-  const svc: UiContext["svc"] = { cfg, db, artifacts, auth };
+  // boot() passes one that checks daily; without it nothing is fetched unless asked.
+  const updates = deps.updates ?? new Updates(cfg.updates, cfg.version);
+  const svc: UiContext["svc"] = { cfg, db, artifacts, auth, updates };
   const LOGIN_ERROR = "oa_login_error";
 
   // ---------- content host: CONTENT_HOST with the artifact id in it ----------
@@ -234,6 +237,16 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web) {
       return publishError(c, e);
     }
   });
+
+  // ----- updates (admins, signed in; API keys are for agents and never count) -----
+  const adminOnly = (c: Context<Env>) => {
+    const user = c.get("user");
+    if (!user || c.req.header("authorization")) return c.json({ error: "Sign in as an admin." }, 401);
+    if (!user.admin) return c.json({ error: "Only admins can see and install updates. See ADMIN_USERS in docs/self-hosting.md." }, 403);
+    return null;
+  };
+  app.get("/api/updates", (c) => adminOnly(c) ?? c.json(updates.current()));
+  app.post("/api/updates/check", async (c) => adminOnly(c) ?? c.json(await updates.check()));
 
   app.post("/api/artifacts", (c) => publishFromRequest(c));
   app.post("/api/artifacts/:id/versions", (c) => publishFromRequest(c, c.req.param("id")));

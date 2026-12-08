@@ -5,7 +5,15 @@ import type { Config } from "./config.ts";
 import type { Db } from "./db.ts";
 import { newApiKey, randomString, sha256 } from "./crypto.ts";
 
-export type User = { id: number; login: string; name: string | null; avatar_url: string | null };
+export type User = {
+  id: number;
+  login: string;
+  name: string | null;
+  avatar_url: string | null;
+  /** May update the server (ADMIN_USERS, or the first person who signed in). */
+  admin: boolean;
+};
+type UserRow = Omit<User, "admin"> & { provider: string; email: string | null };
 export type ApiKey = { id: number; label: string };
 export type ProviderId = "github" | "oidc";
 /** Who someone is at their sign-in provider. */
@@ -38,10 +46,33 @@ type OidcMeta = {
 export class Auth {
   private oidcMeta?: Promise<OidcMeta>;
 
+  private firstUserId?: number;
+
   constructor(
     private db: Db,
     private cfg: Config,
   ) {}
+
+  /**
+   * ADMIN_USERS entries match a login on any provider, a `github:` or `oidc:` login on that provider only, or an
+   * email. Without ADMIN_USERS the first person who ever signed in is the admin, so a new server needs no setup.
+   */
+  private async withAdmin(row: UserRow): Promise<User> {
+    const { provider, email, ...user } = row;
+    const list = this.cfg.adminUsers;
+    let admin: boolean;
+    if (list.length) {
+      const login = user.login.toLowerCase();
+      admin = list.some((e) => e === login || e === `${provider}:${login}` || (e.includes("@") && !!email && e === email.toLowerCase()));
+    } else {
+      if (this.firstUserId === undefined) {
+        const [first] = await this.db`select id::int as id from users order by id limit 1`;
+        this.firstUserId = first?.id;
+      }
+      admin = this.firstUserId === Number(user.id);
+    }
+    return { ...user, admin };
+  }
 
   /** The sign-in buttons to show, in order. */
   providers(): { id: ProviderId; label: string }[] {
@@ -70,9 +101,9 @@ export class Auth {
     const token = getCookie(c, SESSION_COOKIE);
     if (!token) return null;
     const [u] = await this.db`
-      select u.id, u.login, u.name, u.avatar_url from sessions s join users u on u.id = s.user_id
+      select u.id, u.login, u.name, u.avatar_url, u.provider, u.email from sessions s join users u on u.id = s.user_id
       where s.id = ${sha256(token)} and s.expires_at > now()`;
-    return (u as User) ?? null;
+    return u ? this.withAdmin(u as UserRow) : null;
   }
 
   async logout(c: Context): Promise<void> {
@@ -87,8 +118,8 @@ export class Auth {
       values (${me.provider}, ${me.subject}, ${me.login}, ${me.name}, ${me.email ?? null}, ${me.avatar_url})
       on conflict (provider, subject) do update set login = excluded.login, name = excluded.name,
         email = excluded.email, avatar_url = excluded.avatar_url, last_login_at = now()
-      returning id, login, name, avatar_url`;
-    return u as User;
+      returning id, login, name, avatar_url, provider, email`;
+    return this.withAdmin(u as UserRow);
   }
 
   // ---- API keys ----

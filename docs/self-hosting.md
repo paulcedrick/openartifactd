@@ -142,6 +142,20 @@ something is wrong you can go back to the version you had by setting `OA_VERSION
 same command. `/healthz` reports the version and the schema (`{"status":"ok","version":"0.2.0","schema":1}`).
 How migrations are written is in [migrations.md](migrations.md).
 
+### Admins and update notices
+
+Once a day the app asks GitHub's container registry which releases exist on its channel, and when there's a
+newer one, admins see it in the top bar with a link to the release notes. Nothing is downloaded or installed.
+Admins can also read the result at `GET /api/updates` while signed in.
+
+- **Admins** are the people in `ADMIN_USERS`: logins or emails, comma-separated. A plain login matches on any
+  sign-in provider; write `github:alice` or `oidc:alice` to match one provider only, which matters when both are
+  set up. Without `ADMIN_USERS`, the first person who ever signed in is the admin.
+- **Channel**: `OA_CHANNEL` if set, otherwise `OA_VERSION`. `stable` (also used for an exact version such as
+  `0.5.1`) offers every release; a minor line such as `0.5` offers its patches only; `edge` isn't checked.
+- **Turning it off**: `UPDATE_CHECK=off`, for servers that can't or shouldn't reach `ghcr.io` and `api.github.com`.
+  Development builds (a version ending in `-dev`) never check.
+
 ## Backups
 
 Back up Postgres (`pg_dump`) and the files: the `files` volume or your bucket.

@@ -72,7 +72,7 @@ function Failure({ error }: ErrorComponentProps) {
   if (import.meta.env.DEV) console.error(error);
   return (
     <Message
-      shell={shell ?? { site: { name: "openartifactd", appUrl: "", version: "" }, user: null, now: Date.now() }}
+      shell={shell ?? { site: { name: "openartifactd", appUrl: "", version: "" }, user: null, update: null, now: Date.now() }}
       kind="error"
       title="Something went wrong"
       message="The error was logged on the server. Try again in a moment; your pages are safe."
