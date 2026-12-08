@@ -23,6 +23,25 @@ services:
       - "127.0.0.1:8787:8787"
     volumes:
       - files:/app/data
+    networks: [default, updates]
+
+  # One-click updates (docs/updater.md). It replaces containers through the Docker socket, so it publishes no
+  # port and sits only on the internal "updates" network, where only the app can reach it. It reads .env for
+  # SESSION_SECRET, from which it and the app derive their shared token. Remove this service to update by hand.
+  updater:
+    image: ghcr.io/paulcedrick/openartifactd:${OA_VERSION:-stable}-updater
+    build:
+      context: .
+      target: updater
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./:/project
+      - backups:/backups
+    networks: [updates]
 
   db:
     image: postgres:17-alpine
@@ -39,6 +58,12 @@ services:
       timeout: 3s
       retries: 20
 
+networks:
+  updates:
+    internal: true
+
 volumes:
   db-data:
   files:
+  # pg_dump files the updater takes before each update; it keeps the last 5.
+  backups:

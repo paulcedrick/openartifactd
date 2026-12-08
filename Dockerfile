@@ -12,6 +12,22 @@ COPY tsconfig.json components.json vite.config.ts ./
 COPY src ./src
 RUN bun run build
 
+# The updater (docs/updater.md), published as <version>-updater: the docker CLI with compose, and only its own
+# code. It runs as root because it talks to the Docker socket.
+FROM oven/bun:1.4.4-alpine AS updater
+RUN apk add --no-cache docker-cli docker-cli-compose
+WORKDIR /app
+LABEL org.opencontainers.image.source="https://github.com/paulcedrick/openartifactd" \
+      org.opencontainers.image.description="Installs openartifactd updates on a Docker Compose server" \
+      org.opencontainers.image.licenses="Elastic-2.0"
+COPY src/updater ./src/updater
+ARG VERSION=
+RUN if [ -n "$VERSION" ]; then echo "$VERSION" > VERSION; fi
+ENV PORT=8788
+EXPOSE 8788
+CMD ["bun", "src/updater/main.ts"]
+
+# The app: the default target.
 FROM oven/bun:1.4.4-alpine
 WORKDIR /app
 ENV NODE_ENV=production PORT=8787
