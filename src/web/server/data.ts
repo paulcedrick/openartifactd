@@ -156,6 +156,40 @@ export const revokeKey = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
+/** Server functions behind the update screen: admins only. */
+const adminOnly = createMiddleware({ type: "function" }).server(({ next, context }) => {
+  if (!context.user) throw redirect({ to: "/login" });
+  if (!context.user.admin) throw new Error("Only admins can install updates.");
+  return next();
+});
+
+export const updatesData = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .handler(async ({ context }) => {
+    const shell = shellOf(context);
+    if (!context.user!.admin) return { shell, admin: false as const };
+    const { updates, installer, cfg } = context.svc;
+    return { shell, admin: true as const, channel: cfg.updates.channel, check: updates.current(), progress: await installer.progress() };
+  });
+
+/** Polled while an update runs. `version` is the app answering, which changes once the switch is done. */
+export const updateProgress = createServerFn({ method: "GET" })
+  .middleware([adminOnly])
+  .handler(async ({ context }) => ({ version: context.svc.cfg.version, progress: await context.svc.installer.progress() }));
+
+export const checkForUpdates = createServerFn({ method: "POST" })
+  .middleware([adminOnly])
+  .handler(({ context }) => context.svc.updates.check());
+
+export const installUpdate = createServerFn({ method: "POST" })
+  .middleware([adminOnly])
+  .validator((input: { version: string }) => ({ version: String(input.version ?? "") }))
+  .handler(({ context, data }) => context.svc.installer.install(data.version, context.user!.login));
+
+export const goBackUpdate = createServerFn({ method: "POST" })
+  .middleware([adminOnly])
+  .handler(({ context }) => context.svc.installer.goBack(context.user!.login));
+
 export const loginData = createServerFn({ method: "GET" })
   .validator(loginSearch)
   .handler(({ context, data }) => {

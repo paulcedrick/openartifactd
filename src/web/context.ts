@@ -3,6 +3,7 @@ import type { Auth, User } from "../auth.ts";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import type { Updates } from "../updates.ts";
+import type { Installer } from "../installer.ts";
 
 /**
  * What the Hono app (src/app.tsx) hands to every UI request after its own middleware ran:
@@ -10,7 +11,7 @@ import type { Updates } from "../updates.ts";
  */
 export type UiContext = {
   user: User | null;
-  svc: { cfg: Config; db: Db; artifacts: Artifacts; auth: Auth; updates: Updates };
+  svc: { cfg: Config; db: Db; artifacts: Artifacts; auth: Auth; updates: Updates; installer: Installer };
   /** A refused sign-in, shown once on the sign-in page. */
   loginError?: string;
 };

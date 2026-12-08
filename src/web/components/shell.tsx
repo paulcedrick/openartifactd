@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpCircleIcon, KeyRoundIcon, LogOutIcon, MonitorIcon, MoonIcon, SearchIcon, SunIcon } from "lucide-react";
+import { ArrowUpCircleIcon, DownloadIcon, KeyRoundIcon, LogOutIcon, MonitorIcon, MoonIcon, SearchIcon, SunIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -22,7 +22,7 @@ import { initials } from "@/lib/format";
 import type { Shell } from "@/types";
 import { CommandMenu } from "./command-menu";
 
-export type Section = "projects" | "everything" | "agents" | "keys" | null;
+export type Section = "projects" | "everything" | "agents" | "keys" | "updates" | null;
 
 export function Logo({ className }: { className?: string }) {
   return (
@@ -83,6 +83,12 @@ function AccountMenu({ user, version }: { user: NonNullable<Shell["user"]>; vers
           <KeyRoundIcon />
           API keys
         </DropdownMenuItem>
+        {user.admin && (
+          <DropdownMenuItem render={<Link to="/settings/updates" />}>
+            <DownloadIcon />
+            Updates
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuLabel>Theme</DropdownMenuLabel>
@@ -161,17 +167,16 @@ export function TopBar({ shell, active }: { shell: Shell; active: Section }) {
           API keys
         </Link>
         {shell.update && (
-          // Admins only. Until the update screen exists, this opens the release notes.
-          <a
-            href={shell.update.url}
-            target="_blank"
-            rel="noreferrer"
+          // Admins only: opens the update screen, with the notes and the Update button.
+          <Link
+            to="/settings/updates"
+            aria-current={active === "updates" ? "page" : undefined}
             title={`openartifactd ${shell.update.version} is out. You run ${shell.site.version}.`}
             className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-9 gap-1.5 border-primary/40 bg-card px-3 text-primary")}
           >
             <ArrowUpCircleIcon className="size-4" />
             <span className="max-sm:hidden">{`${shell.update.version} available`}</span>
-          </a>
+          </Link>
         )}
         {shell.user && <AccountMenu user={shell.user} version={shell.site.version} />}
       </div>

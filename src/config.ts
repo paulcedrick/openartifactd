@@ -1,6 +1,7 @@
 // All settings come from the environment. See .env.example for the list.
 
 import { readFileSync } from "node:fs";
+import { updaterToken } from "./updater/shared.ts";
 
 export type GitHubConfig = {
   clientId: string;
@@ -55,6 +56,15 @@ export type Config = {
    */
   adminUsers: string[];
   updates: UpdateConfig;
+  updater: UpdaterConfig;
+};
+
+/** The updater service that installs releases (src/updater). */
+export type UpdaterConfig = {
+  /** UPDATER_URL, http://updater:8788 by default; UPDATER_URL=off hides the Update button. */
+  url: string | null;
+  /** UPDATER_TOKEN, or derived from SESSION_SECRET, as the updater does. */
+  token: string | null;
 };
 
 export type UpdateConfig = {
@@ -204,6 +214,10 @@ export function loadConfig(env: Env = process.env): Config {
       channel: updateChannel(env),
       image: { registry: "https://ghcr.io", repository: "paulcedrick/openartifactd" },
       releasesApi: "https://api.github.com/repos/paulcedrick/openartifactd/releases",
+    },
+    updater: {
+      url: (env.UPDATER_URL ?? "http://updater:8788").toLowerCase() === "off" ? null : (env.UPDATER_URL ?? "http://updater:8788").replace(/\/+$/, ""),
+      token: updaterToken(env),
     },
   };
 }
