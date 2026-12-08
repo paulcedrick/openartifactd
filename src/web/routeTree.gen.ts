@@ -17,6 +17,7 @@ import { Route as NoProjectRouteImport } from './routes/no-project'
 import { Route as AIdRouteImport } from './routes/a.$id'
 import { Route as PProjectRouteImport } from './routes/p.$project'
 import { Route as SettingsKeysRouteImport } from './routes/settings.keys'
+import { Route as SettingsUpdatesRouteImport } from './routes/settings.updates'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -58,6 +59,11 @@ const SettingsKeysRoute = SettingsKeysRouteImport.update({
   path: '/settings/keys',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SettingsUpdatesRoute = SettingsUpdatesRouteImport.update({
+  id: '/settings/updates',
+  path: '/settings/updates',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -68,6 +74,7 @@ export interface FileRoutesByFullPath {
   '/a/$id': typeof AIdRoute
   '/p/$project': typeof PProjectRoute
   '/settings/keys': typeof SettingsKeysRoute
+  '/settings/updates': typeof SettingsUpdatesRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -78,6 +85,7 @@ export interface FileRoutesByTo {
   '/a/$id': typeof AIdRoute
   '/p/$project': typeof PProjectRoute
   '/settings/keys': typeof SettingsKeysRoute
+  '/settings/updates': typeof SettingsUpdatesRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -89,6 +97,7 @@ export interface FileRoutesById {
   '/a/$id': typeof AIdRoute
   '/p/$project': typeof PProjectRoute
   '/settings/keys': typeof SettingsKeysRoute
+  '/settings/updates': typeof SettingsUpdatesRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -101,6 +110,7 @@ export interface FileRouteTypes {
     | '/a/$id'
     | '/p/$project'
     | '/settings/keys'
+    | '/settings/updates'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -111,6 +121,7 @@ export interface FileRouteTypes {
     | '/a/$id'
     | '/p/$project'
     | '/settings/keys'
+    | '/settings/updates'
   id:
     | '__root__'
     | '/'
@@ -121,6 +132,7 @@ export interface FileRouteTypes {
     | '/a/$id'
     | '/p/$project'
     | '/settings/keys'
+    | '/settings/updates'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -132,6 +144,7 @@ export interface RootRouteChildren {
   AIdRoute: typeof AIdRoute
   PProjectRoute: typeof PProjectRoute
   SettingsKeysRoute: typeof SettingsKeysRoute
+  SettingsUpdatesRoute: typeof SettingsUpdatesRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -192,6 +205,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsKeysRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/settings/updates': {
+      id: '/settings/updates'
+      path: '/settings/updates'
+      fullPath: '/settings/updates'
+      preLoaderRoute: typeof SettingsUpdatesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -204,6 +224,7 @@ const rootRouteChildren: RootRouteChildren = {
   AIdRoute: AIdRoute,
   PProjectRoute: PProjectRoute,
   SettingsKeysRoute: SettingsKeysRoute,
+  SettingsUpdatesRoute: SettingsUpdatesRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

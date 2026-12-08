@@ -4,6 +4,17 @@
 asks for one, and puts the old one back if the new one fails. It is built from this repository and published with
 every release as `ghcr.io/paulcedrick/openartifactd:<version>-updater`.
 
+## From the app
+
+Admins open **Updates** from the account menu, or the "0.5.1 available" notice in the top bar, at
+`/settings/updates`. The screen shows the release notes of every release since the running one and an
+**Update to 0.5.1** button. After a confirmation it follows the job step by step, waits out the restart, and picks
+up again on the new version. When it's done it offers **Go back** to the version before, and lists the last updates
+(who, when, the outcome) and the backups.
+
+The app only installs the release its update check offers at that moment, so the button can't be pointed at any
+other version. If the updater can't be reached, the screen says why and how to add it or update by hand.
+
 ## What an update does
 
 | Step | What happens | If it fails |
@@ -39,7 +50,9 @@ Watchtower make the same trade. To keep it narrow:
 
 ## Its API
 
-Only the app calls it, at `http://updater:8788`, with `Authorization: Bearer <token>`:
+Only the app calls it, at `http://updater:8788` (`UPDATER_URL`), with `Authorization: Bearer <token>`. The app's
+own endpoints for it, for signed-in admins only, are `GET /api/updates/progress`, `POST /api/updates/install` with
+`{"version": "0.5.1"}` and `POST /api/updates/go-back`. The updater's:
 
 - `GET /status`: the running job, the last 20 jobs, the backups, and whether going back is possible.
 - `POST /update` with `{"version": "0.5.1", "by": "alice"}`: starts an update (202), or 409 if one is running.
@@ -48,11 +61,11 @@ Only the app calls it, at `http://updater:8788`, with `Authorization: Bearer <to
 ## Settings
 
 All optional, in `.env`: `UPDATER_TOKEN`, `UPDATER_PULL=never` (install only images already on the machine, for
-closed networks), `KEEP_BACKUPS`, `WATCH_SECONDS`.
+closed networks), `KEEP_BACKUPS`, `WATCH_SECONDS`, and for the app `UPDATER_URL` (`off` when there is no updater).
 
 ## Without it
 
-Delete the `updater` service from `compose.yml`, and update by hand as in
+Delete the `updater` service from `compose.yml`, set `UPDATER_URL=off`, and update by hand as in
 [self-hosting.md](self-hosting.md#versions-and-upgrading). Platforms without a Docker socket (Railway, Render,
 Kubernetes) can't run it; update there the way the platform deploys images.
 
@@ -61,4 +74,5 @@ Kubernetes) can't run it; update there the way the platform deploys images.
 `./updater-check` (also in CI) builds this checkout as "9.9.8" and "9.9.9" with their updaters, starts 9.9.8 with
 this `compose.yml`, updates to 9.9.9 through the API, goes back, and then tries a "9.9.10" that exits at start,
 which must fail at preflight with 9.9.8 still running. The unit tests in `test/updater.test.ts` cover the rest:
-rollback after the switch, no room for a backup, a missing image, and restarts mid-update.
+rollback after the switch, no room for a backup, a missing image, and restarts mid-update. `test/installer.test.ts`
+covers the app's side: only admins, only the offered release, and an updater that is down or refuses the token.

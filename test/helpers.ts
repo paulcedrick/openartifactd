@@ -7,6 +7,7 @@ import { loadConfig } from "../src/config.ts";
 import { openDb, type Db } from "../src/db.ts";
 import { makeStorage } from "../src/storage.ts";
 import type { Updates } from "../src/updates.ts";
+import type { Installer } from "../src/installer.ts";
 import type * as Entry from "../src/web/server-entry.ts";
 
 const DB_URL = process.env.TEST_DATABASE_URL;
@@ -22,7 +23,7 @@ const built = new URL("../dist/server/server-entry.js", import.meta.url);
 if (!(await Bun.file(built).exists())) throw new Error("No UI build in dist/. Run `bun run build` (or `bun run test`, which builds first).");
 const { ui } = (await import(built.href)) as typeof Entry;
 
-export async function setup(extraEnv: Record<string, string> = {}, deps: { updates?: Updates } = {}) {
+export async function setup(extraEnv: Record<string, string> = {}, deps: { updates?: Updates; installer?: Installer } = {}) {
   const cfg = loadConfig({
     APP_URL: APP,
     CONTENT_HOST: "{id}-art.localhost:8787",

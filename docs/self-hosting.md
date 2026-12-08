@@ -149,8 +149,9 @@ How migrations are written is in [migrations.md](migrations.md).
 ### Admins and update notices
 
 Once a day the app asks GitHub's container registry which releases exist on its channel, and when there's a
-newer one, admins see it in the top bar with a link to the release notes. Nothing is downloaded or installed.
-Admins can also read the result at `GET /api/updates` while signed in.
+newer one, admins see it in the top bar. It opens **Updates** (`/settings/updates`, also in the account menu), with
+the release notes and an Update button that hands the install to the updater. Nothing is downloaded or installed
+until an admin presses it. Admins can also read the check's result at `GET /api/updates` while signed in.
 
 - **Admins** are the people in `ADMIN_USERS`: logins or emails, comma-separated. A plain login matches on any
   sign-in provider; write `github:alice` or `oidc:alice` to match one provider only, which matters when both are

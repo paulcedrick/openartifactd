@@ -9,6 +9,7 @@ import { checkViewToken, makeViewToken } from "./crypto.ts";
 import { McpServer } from "./mcp.ts";
 import { Uploads } from "./uploads.ts";
 import { Updates } from "./updates.ts";
+import { Installer } from "./installer.ts";
 import { fromForm, fromJson } from "./publish-input.ts";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Ui, UiContext } from "./web/context.ts";
@@ -22,7 +23,7 @@ type Env = { Variables: { user: User | null } };
  */
 export type Web = { ui: Ui; clientDir?: URL };
 
-export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps: { updates?: Updates } = {}) {
+export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps: { updates?: Updates; installer?: Installer } = {}) {
   const artifacts = new Artifacts(db, storage, cfg.maxUploadBytes);
   const auth = new Auth(db, cfg);
   const uploads = new Uploads(db);
@@ -38,7 +39,9 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
   const app = new Hono<Env>();
   // boot() passes one that checks daily; without it nothing is fetched unless asked.
   const updates = deps.updates ?? new Updates(cfg.updates, cfg.version);
-  const svc: UiContext["svc"] = { cfg, db, artifacts, auth, updates };
+  // Asks the updater service to install a release. Tests pass one that talks to a pretend updater.
+  const installer = deps.installer ?? new Installer(cfg.updater, updates);
+  const svc: UiContext["svc"] = { cfg, db, artifacts, auth, updates, installer };
   const LOGIN_ERROR = "oa_login_error";
 
   // ---------- content host: CONTENT_HOST with the artifact id in it ----------
@@ -247,6 +250,15 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
   };
   app.get("/api/updates", (c) => adminOnly(c) ?? c.json(updates.current()));
   app.post("/api/updates/check", async (c) => adminOnly(c) ?? c.json(await updates.check()));
+  app.get("/api/updates/progress", async (c) => adminOnly(c) ?? c.json(await installer.progress()));
+  const started = (c: Context<Env>, r: Awaited<ReturnType<Installer["install"]>>) => (r.ok ? c.json({ job: r.job }, 202) : c.json({ error: r.error }, r.status));
+  app.post("/api/updates/install", async (c) => {
+    const refused = adminOnly(c);
+    if (refused) return refused;
+    const body = (await c.req.json().catch(() => ({}))) as { version?: unknown };
+    return started(c, await installer.install(String(body.version ?? ""), c.get("user")!.login));
+  });
+  app.post("/api/updates/go-back", async (c) => adminOnly(c) ?? started(c, await installer.goBack(c.get("user")!.login)));
 
   app.post("/api/artifacts", (c) => publishFromRequest(c));
   app.post("/api/artifacts/:id/versions", (c) => publishFromRequest(c, c.req.param("id")));
