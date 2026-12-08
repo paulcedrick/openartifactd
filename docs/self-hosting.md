@@ -115,7 +115,7 @@ Compose pulls the release image from `ghcr.io/paulcedrick/openartifactd` (amd64 
 from your checkout instead, run `docker compose up -d --build`.
 
 The app listens on `127.0.0.1:8787` for your proxy. Check `<APP_URL>/healthz` (it answers
-`{"status":"ok","version":"…"}`), sign in, and create an API key for your first agent at
+`{"status":"ok","version":"…","schema":…}`), sign in, and create an API key for your first agent at
 `<APP_URL>/settings/keys`. The account menu also shows the version you're running.
 
 ## Versions and upgrading
@@ -136,8 +136,11 @@ To upgrade, read the release notes, then:
 docker compose pull app && docker compose up -d app
 ```
 
-The database schema is applied at every start and every statement is safe to run again, so the new
-version brings its own changes with it.
+The new version migrates the database when it starts: each change runs once, all of them in one
+transaction, so a failed upgrade leaves the database as it was. Releases only add to the schema, so if
+something is wrong you can go back to the version you had by setting `OA_VERSION` to it and running the
+same command. `/healthz` reports the version and the schema (`{"status":"ok","version":"0.2.0","schema":1}`).
+How migrations are written is in [migrations.md](migrations.md).
 
 ## Backups
 

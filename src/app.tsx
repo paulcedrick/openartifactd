@@ -78,9 +78,10 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web) {
   // ---------- app host ----------
 
   app.get("/healthz", async (c) => {
-    await db`select 1`;
-    // The updater and monitoring read the version from here to tell which release is running.
-    return c.json({ status: "ok", version: cfg.version });
+    // The updater and monitoring read the version from here to tell which release is running, and the schema
+    // (highest migration in the database) to tell whether its migrations ran.
+    const [{ schema }] = await db`select coalesce(max(id), 0)::int as schema from schema_migrations`;
+    return c.json({ status: "ok", version: cfg.version, schema });
   });
   // Browser assets from `vite build`. Names carry a content hash, so they can be cached for good. (In dev, Vite serves them.)
   const clientDir = web?.clientDir;
