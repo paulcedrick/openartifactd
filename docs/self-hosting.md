@@ -146,6 +146,20 @@ something is wrong you can go back to the version you had by setting `OA_VERSION
 same command. `/healthz` reports the version and the schema (`{"status":"ok","version":"0.2.0","schema":1}`).
 How migrations are written is in [migrations.md](migrations.md).
 
+### Upgrading from 0.1.0 (once)
+
+0.2.0 adds the `updater` service to `compose.yml`, so a server set up with 0.1.0 needs the new file once. In the
+folder with your `compose.yml` and `.env`:
+
+```bash
+git fetch --tags && git checkout v0.2.0      # in a clone of this repository
+# or: curl -fsSLO https://raw.githubusercontent.com/paulcedrick/openartifactd/v0.2.0/compose.yml
+docker compose pull && docker compose up -d
+```
+
+If `.env` pins `OA_VERSION=0.1.0`, set it to `0.2.0` (or remove it to follow stable) first. The app migrates the
+database on start, and the updater starts beside it. From then on, admins update from **Updates** in the app.
+
 ### Admins and update notices
 
 Once a day the app asks GitHub's container registry which releases exist on its channel, and when there's a

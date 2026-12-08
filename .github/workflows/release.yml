@@ -65,7 +65,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          target: ${{ matrix.target == 'app' && '' || matrix.target }}
+          target: ${{ matrix.target }}
           platforms: ${{ matrix.platform }}
           build-args: VERSION=${{ steps.v.outputs.version }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true

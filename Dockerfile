@@ -28,7 +28,7 @@ EXPOSE 8788
 CMD ["bun", "src/updater/main.ts"]
 
 # The app: the default target.
-FROM oven/bun:1.4.4-alpine
+FROM oven/bun:1.4.4-alpine AS app
 WORKDIR /app
 ENV NODE_ENV=production PORT=8787
 LABEL org.opencontainers.image.source="https://github.com/paulcedrick/openartifactd" \
