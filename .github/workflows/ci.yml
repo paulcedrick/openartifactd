@@ -25,3 +25,6 @@ jobs:
       # The updater goes back to the previous release if a new one fails, so that release must run on the new schema.
       - name: Previous release runs on the new schema
         run: ./compat-check openartifactd ghcr.io/paulcedrick/openartifactd:stable
+      # Builds two versions with their updaters and drives a real update, a go-back and a refused broken release.
+      - name: The updater, end to end
+        run: ./updater-check

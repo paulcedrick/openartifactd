@@ -130,7 +130,11 @@ Every release is a git tag (`v0.5.1`) with release notes on GitHub, and an image
 | `0.5.1` | Exactly that release, until you change it |
 | `edge` | Every change merged to `main`. For trying things out, not for a server people rely on |
 
-To upgrade, read the release notes, then:
+The `updater` service in `compose.yml` installs releases for you when an admin asks: it backs up the
+database, tries the new version beside the running one, switches, and goes back if the new version isn't
+healthy. How it works and how it's locked down: [updater.md](updater.md).
+
+To upgrade by hand instead, read the release notes, then:
 
 ```bash
 docker compose pull app && docker compose up -d app
@@ -159,3 +163,7 @@ Admins can also read the result at `GET /api/updates` while signed in.
 ## Backups
 
 Back up Postgres (`pg_dump`) and the files: the `files` volume or your bucket.
+
+The updater also takes a `pg_dump -Fc` before every update and keeps the last 5 in the `backups` volume. To
+restore one: stop the app, then `docker compose exec -T db pg_restore -U openartifactd -d openartifactd --clean
+--if-exists < the-file.dump` (copy it out of the volume first), and start the version named in the file.

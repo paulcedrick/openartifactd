@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# End-to-end test of the updater on a real Docker Compose setup, using this checkout's compose.yml:
+#   1. start "9.9.8" (this code, labelled 9.9.8) with its updater
+#   2. update to "9.9.9" through the updater's API: backup, preflight, switch, watch, and the updater replaces itself
+#   3. go back to 9.9.8
+#   4. try "9.9.10", an image that exits at once: the update fails at preflight and 9.9.8 keeps running
+# The images are built here and never pushed (UPDATER_PULL=never). Needs Docker with the compose plugin.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+image=ghcr.io/paulcedrick/openartifactd
+project="oa-updater-check-$$"
+dir="$(mktemp -d)"
+token="updater-check-$$"
+
+cleanup() {
+  (cd "$dir" && docker compose -p "$project" down -v --remove-orphans >/dev/null 2>&1) || true
+  docker ps -aq --filter "name=openartifactd-preflight-" | xargs -r docker rm -f >/dev/null 2>&1 || true
+  rm -rf "$dir"
+}
+trap cleanup EXIT
+
+step() { echo; echo "== $*"; }
+
+# Extra docker build flags, e.g. a proxy: UPDATER_CHECK_BUILD_FLAGS="--network host --build-arg HTTPS_PROXY=…"
+read -r -a flags <<< "${UPDATER_CHECK_BUILD_FLAGS:-}"
+build() { docker build -q "${flags[@]}" "$@" >/dev/null; }
+
+step "Build 9.9.8 and 9.9.9 (app and updater), and a broken 9.9.10"
+for v in 9.9.8 9.9.9; do
+  build --build-arg VERSION=$v -t $image:$v .
+  build --build-arg VERSION=$v --target updater -t $image:$v-updater .
+done
+printf 'FROM %s:9.9.9\nUSER root\nRUN echo 9.9.10 > VERSION\nUSER bun\nCMD ["sh", "-c", "echo Migration 0099_broken failed, so none were applied >&2; exit 1"]\n' $image \
+  | docker build -q -t $image:9.9.10 - >/dev/null
+docker tag $image:9.9.9-updater $image:9.9.10-updater
+
+cp compose.yml "$dir/"
+cat > "$dir/.env" <<EOF
+APP_URL=http://localhost:8787
+CONTENT_HOST={id}-art.localhost:8787
+DEV_LOGIN=true
+SESSION_SECRET=updater-check-secret
+POSTGRES_PASSWORD=updater-check
+OA_VERSION=9.9.8
+UPDATER_TOKEN=$token
+UPDATER_PULL=never
+WATCH_SECONDS=15
+EOF
+cd "$dir"
+dc() { docker compose -p "$project" "$@"; }
+
+health() { dc exec -T app wget -qO- http://127.0.0.1:8787/healthz 2>/dev/null || true; }
+api() { # api GET|POST path [json]
+  local args=(-qO- --header "authorization: Bearer $token")
+  [[ "$1" == POST ]] && args+=(--post-data "$3")
+  dc exec -T app wget "${args[@]}" "http://updater:8788$2" 2>&1 || true
+}
+wait_for() { # wait_for seconds description command...
+  local secs=$1 what=$2; shift 2
+  for _ in $(seq 1 "$secs"); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done
+  echo "Timed out waiting for: $what" >&2
+  dc logs --tail 80 updater app >&2 || true
+  return 1
+}
+on_version() { health | grep -q "\"version\":\"$1\""; }
+idle() { api GET /status | grep -q '"job":null'; }
+last() { api GET /status | jq -c ".history[0] | {kind, state, step, from, to, error}"; }
+
+step "Start 9.9.8"
+dc up -d --no-build >/dev/null 2>&1
+wait_for 90 "9.9.8 healthy" on_version 9.9.8
+wait_for 30 "the updater" idle
+health; echo
+
+step "Update to 9.9.9"
+api POST /update '{"version":"9.9.9","by":"updater-check"}'; echo
+wait_for 180 "the update to finish" idle
+last
+[[ "$(last | jq -r .state)" == done ]]
+on_version 9.9.9
+grep -qx 'OA_VERSION=9.9.9' .env
+dc exec -T updater sh -c 'ls /backups/openartifactd-9.9.8-*.dump' # the backup taken before
+wait_for 90 "the updater to replace itself with 9.9.9" sh -c "docker inspect -f '{{.Config.Image}}' \$(docker compose -p $project ps -q updater) | grep -q 9.9.9-updater"
+wait_for 30 "the new updater" idle
+echo "9.9.9 is running, .env says 9.9.9, a backup exists, and the updater is 9.9.9 too"
+
+step "Go back to 9.9.8"
+api POST /go-back '{"by":"updater-check"}'; echo
+wait_for 120 "going back to finish" idle
+last
+[[ "$(last | jq -r .state)" == done ]]
+on_version 9.9.8
+grep -qx 'OA_VERSION=9.9.8' .env
+echo "9.9.8 is running again"
+
+step "Try 9.9.10, which exits at start"
+api POST /update '{"version":"9.9.10","by":"updater-check"}'; echo
+wait_for 240 "the failed update to end" idle
+last
+[[ "$(last | jq -r .state)" == failed && "$(last | jq -r .step)" == preflight ]]
+on_version 9.9.8
+grep -qx 'OA_VERSION=9.9.8' .env
+[[ -z "$(docker ps -aq --filter "name=openartifactd-preflight-")" ]]
+echo "The update failed before the switch: 9.9.8 kept running, .env unchanged, preflight container removed"
+
+step "Only the app reaches the updater"
+if curl -s --max-time 3 http://127.0.0.1:8788/status >/dev/null; then echo "The updater answered from the host" >&2; exit 1; fi
+[[ "$(dc exec -T app wget -qO- http://updater:8788/status 2>&1 || true)" == *401* ]]
+echo "No published port, and a request without the token is refused"
+
+echo
+echo "The updater updated, went back, and refused a broken release without touching the running app."
