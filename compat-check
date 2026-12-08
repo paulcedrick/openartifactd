@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Checks that an update can be undone: the previous release must still run on the database after the new image has
+# migrated it, because the updater goes back to the previous release when a new one fails its health check.
+#
+#   ./compat-check [new-image] [previous-image]
+#
+# Defaults: openartifactd (what CI builds) and the latest release on GHCR. Needs nothing but Docker.
+set -euo pipefail
+
+new="${1:-openartifactd}"
+old="${2:-ghcr.io/paulcedrick/openartifactd:stable}"
+net="oa-compat-$$"
+db="oa-compat-db-$$"
+app="oa-compat-app-$$"
+
+cleanup() {
+  docker rm -f "$app" "$db" >/dev/null 2>&1 || true
+  docker network rm "$net" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+docker pull -q "$old" >/dev/null
+docker network create "$net" >/dev/null
+docker run -d --name "$db" --network "$net" -e POSTGRES_PASSWORD=compat -e POSTGRES_DB=openartifactd postgres:17-alpine >/dev/null
+for _ in $(seq 1 60); do
+  docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -q && break
+  sleep 1
+done
+
+psql() { docker exec "$db" psql -U postgres -d openartifactd -tAc "$1"; }
+
+# Starts an image on the shared database and prints its /healthz once it answers.
+start() {
+  docker rm -f "$app" >/dev/null 2>&1 || true
+  docker run -d --name "$app" --network "$net" \
+    -e DATABASE_URL="postgres://postgres:compat@$db:5432/openartifactd" \
+    -e APP_URL=http://localhost:8787 -e CONTENT_HOST='{id}.localhost:8787' -e DEV_LOGIN=true \
+    -e SESSION_SECRET=compat -e FS_STORAGE_DIR=/app/data/files "$1" >/dev/null
+  for _ in $(seq 1 60); do
+    if health=$(docker exec "$app" wget -qO- http://127.0.0.1:8787/healthz 2>/dev/null); then
+      echo "$1: $health"
+      return 0
+    fi
+    if [[ "$(docker inspect -f '{{.State.Running}}' "$app")" != true ]]; then break; fi
+    sleep 1
+  done
+  echo "$1 did not become healthy. Its log:" >&2
+  docker logs "$app" >&2
+  return 1
+}
+
+key=oa_compatcheck_0123456789abcdef
+# Publishes a page and lists pages through the running image's API, so a missing table or column shows up.
+use() {
+  local api=(--header "authorization: Bearer $key" --header "content-type: application/json")
+  docker exec "$app" wget -qO- "${api[@]}" --post-data "{\"title\":\"Step $1\",\"html\":\"<h1>Step $1</h1>\"}" \
+    http://127.0.0.1:8787/api/artifacts >/dev/null
+  docker exec "$app" wget -qO- "${api[@]}" http://127.0.0.1:8787/api/artifacts >/dev/null
+}
+
+echo "1. Previous release on a new database"
+start "$old"
+psql "insert into api_keys (label, key_hash, prefix) values ('compat-check', encode(sha256('$key'), 'hex'), 'oa_compat')" >/dev/null
+use 1
+
+echo "2. Update to the new image"
+start "$new"
+use 2
+
+echo "3. Go back to the previous release, as the updater does when the new one fails"
+start "$old"
+use 3
+
+echo "4. Update again"
+start "$new"
+use 4
+
+if [[ "$(psql "select count(*) from artifacts")" != 4 ]]; then
+  echo "Pages published along the way did not all survive" >&2
+  exit 1
+fi
+echo "The previous release runs on the new schema: it published and listed pages after the update and before the next."

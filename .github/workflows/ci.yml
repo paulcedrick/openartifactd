@@ -22,3 +22,6 @@ jobs:
         run: ./check
       - name: Build the image
         run: docker build -t openartifactd .
+      # The updater goes back to the previous release if a new one fails, so that release must run on the new schema.
+      - name: Previous release runs on the new schema
+        run: ./compat-check openartifactd ghcr.io/paulcedrick/openartifactd:stable

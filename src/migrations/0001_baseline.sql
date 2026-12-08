@@ -1,4 +1,5 @@
--- Applied at every start. Every statement must be safe to run again.
+-- The schema as it was in 0.1.0, when schema.sql ran at every start. Every statement here is safe to run on a
+-- database that 0.1.0 already set up, so this one migration both creates a new database and adopts an old one.
 
 create table if not exists users (
   id bigserial primary key,

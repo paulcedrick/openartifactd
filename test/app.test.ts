@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { loadMigrations } from "../src/migrate.ts";
 import { contentHost, json, setup } from "./helpers.ts";
 
 const PAGE = `<!doctype html><title>Q1 infra plan</title><link rel="stylesheet" href="assets/app.css"><h1>Plan</h1><p>Move backups to week 2.</p>`;
@@ -218,11 +219,12 @@ describe("viewing", () => {
 });
 
 describe("health", () => {
-  test("/healthz reports the running version", async () => {
+  test("/healthz reports the running version and the database's schema", async () => {
     const { req } = await setup();
     const r = await req("/healthz");
     expect(r.status).toBe(200);
-    const body = (await r.json()) as { status: string; version: string };
+    const body = (await r.json()) as { status: string; version: string; schema: number };
+    expect(body.schema).toBe(loadMigrations().at(-1)!.id);
     expect(body.status).toBe("ok");
     // A checkout without a VERSION file reports package.json's version as a dev build.
     const pkg = (await Bun.file(new URL("../package.json", import.meta.url)).json()) as { version: string };
