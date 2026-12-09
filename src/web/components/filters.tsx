@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { SearchIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -15,24 +15,58 @@ export function toggle(list: string[] | undefined, v: string): string[] {
   return xs.includes(v) ? xs.filter((x) => x !== v) : [...xs, v];
 }
 
-/** Search box; submitting keeps the other filters (`base`) and starts from the first page. */
+/** How long typing pauses before the results follow. */
+const TYPING_MS = 250;
+
+/**
+ * Search box. Results follow as you type, after a short pause; Enter searches at once. Other filters (`base`) stay,
+ * and any new search starts from the first page. Typing replaces the history entry rather than adding one per word.
+ */
 export function SearchBox({ value, label, placeholder, base }: { value?: string; label: string; placeholder: string; base: Search }) {
   const [v, setV] = useState(value ?? "");
+  const input = useRef<HTMLInputElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const navigate = useNavigate();
+  const go = (text: string, replace: boolean) => {
+    clearTimeout(timer.current);
+    const q = text.trim() || undefined;
+    if (q === (value || undefined)) return;
+    void navigate({ to: ".", search: { ...base, q, offset: undefined } as never, replace, resetScroll: false });
+  };
+  // Follow the URL when the search changes from elsewhere (a "clear" link, Back), but never under someone typing.
+  useEffect(() => {
+    if (document.activeElement !== input.current) setV(value ?? "");
+  }, [value]);
+  useEffect(() => () => clearTimeout(timer.current), []);
   return (
     <form
       role="search"
       className="contents"
       onSubmit={(e) => {
         e.preventDefault();
-        void navigate({ to: ".", search: { ...base, q: v.trim() || undefined, offset: undefined } as never });
+        go(v, false);
       }}
     >
       <InputGroup className="h-10 bg-card">
         <InputGroupAddon>
           <SearchIcon />
         </InputGroupAddon>
-        <InputGroupInput name="q" value={v} onChange={(e) => setV(e.target.value)} aria-label={label} placeholder={placeholder} type="search" className="text-base sm:text-sm" />
+        <InputGroupInput
+          ref={input}
+          name="q"
+          value={v}
+          onChange={(e) => {
+            const next = e.target.value;
+            setV(next);
+            clearTimeout(timer.current);
+            timer.current = setTimeout(() => go(next, true), TYPING_MS);
+          }}
+          aria-label={label}
+          placeholder={placeholder}
+          type="search"
+          autoComplete="off"
+          className="text-base sm:text-sm"
+        />
       </InputGroup>
     </form>
   );

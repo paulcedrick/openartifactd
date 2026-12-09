@@ -24,6 +24,9 @@ export const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n /
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** A count that may have stopped at its cap: 1000 and capped reads "1,000+". */
+export const atLeast = (n: number, capped?: boolean) => (capped ? `${n.toLocaleString("en-US")}+` : String(n));
+
 export function initials(name: string): string {
   const parts = name.split(/[-_.\s@]+/).filter(Boolean);
   const two = parts.length > 1 ? parts[0]![0]! + parts[1]![0]! : name.slice(0, 2);

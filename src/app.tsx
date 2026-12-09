@@ -270,7 +270,7 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
   });
   app.get("/api/projects", async (c) => {
     if (!(await actorFor(c))) return unauthorized(c);
-    const rows = await artifacts.projects();
+    const rows = await artifacts.projectSummaries();
     return c.json({ projects: rows.map((p) => ({ name: p.name, pages: p.pages, versions: p.versions, updated_at: p.updated_at, agents: p.agents })) });
   });
   app.get("/api/artifacts/:id", async (c) => {
