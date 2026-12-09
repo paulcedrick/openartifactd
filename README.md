@@ -9,6 +9,8 @@ Claude has artifacts built in. openartifactd gives the same thing to every harne
 Code, Codex, Cursor, your own agents and plain scripts, over MCP or HTTP, on infrastructure you
 run.
 
+**Website:** <https://paulcedrick.github.io/openartifactd/>
+
 > **Status:** early. It runs in production for one team, and the API may still change
 > before 1.0.
 
@@ -166,6 +168,9 @@ runs them directly.
 
 A pull request that raises `version` in `package.json` releases that version when it merges;
 see [releasing](docs/releasing.md).
+
+The website is plain HTML and CSS in [`site/`](site/). Changes to it go live on GitHub Pages when they
+merge to `main` (`.github/workflows/pages.yml`); open `site/index.html` in a browser to preview.
 
 ## Roadmap
 
