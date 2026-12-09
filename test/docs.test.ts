@@ -239,6 +239,11 @@ test("live: a person types while an agent edits; both are kept, saved, and becom
   await until(async () => (await readBlocks(person.doc)).some((b) => b.type === "heading" && JSON.stringify(b.content).includes("Owners")));
   await until(() => person.version() === 2);
 
+  // Renaming is editing the first heading: lists show the new title as soon as it's saved.
+  const heading = (((person.doc.getXmlFragment(FRAGMENT).get(0) as Y.XmlElement).get(0) as Y.XmlElement).get(0) as Y.XmlElement).get(0) as Y.XmlText;
+  heading.insert(heading.length, " (team)");
+  await until(async () => (await ctx.db`select title from artifacts where id = ${ctx.id}`)[0].title === "Q1 plan (team)");
+
   // The agent's version holds what the person had typed so far. What they type next isn't in a version yet; once the
   // doc is quiet, the sweep makes one with their name.
   goals.insert(goals.length, "!");
@@ -252,7 +257,7 @@ test("live: a person types while an agent edits; both are kept, saved, and becom
   expect(v.note).toBe("Edits by yuki");
   expect(v.published_by_user).not.toBeNull();
   expect(await docs.sweep()).toBe(0);
-  want = want.replace("(draft)", "(draft)!");
+  want = want.replace("(draft)", "(draft)!").replace("# Q1 plan", "# Q1 plan (team)");
   expect((await docs.read(ctx.id)).markdown).toBe(want);
   expect(await Bun.file(`${ctx.cfg.storage.kind === "fs" ? ctx.cfg.storage.dir : ""}/a/${ctx.id}/v3/index.md`).text()).toBe(want + "\n");
   await docs.close();

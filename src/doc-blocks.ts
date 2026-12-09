@@ -162,6 +162,29 @@ function findContainer(el: Y.XmlFragment | Y.XmlElement, id: string): Y.XmlEleme
   return null;
 }
 
+const textOf = (el: Y.XmlElement): string =>
+  el
+    .toArray()
+    .map((c) => (c instanceof Y.XmlText ? (c.toDelta() as { insert: unknown }[]).map((d) => (typeof d.insert === "string" ? d.insert : "")).join("") : c instanceof Y.XmlElement ? textOf(c) : ""))
+    .join("");
+
+/**
+ * leadTitle, read straight from the live tree: cheap enough to run on every save, so a doc's title follows its
+ * first heading while people type, not only when a version is made.
+ */
+export function liveTitle(doc: Y.Doc): string | undefined {
+  const group = doc.getXmlFragment(FRAGMENT).get(0);
+  if (!(group instanceof Y.XmlElement)) return undefined;
+  for (const c of group.toArray()) {
+    const content = c instanceof Y.XmlElement ? c.get(0) : null;
+    if (!(content instanceof Y.XmlElement)) continue;
+    const text = textOf(content).trim();
+    if (!text) continue;
+    return content.nodeName === "heading" ? text.slice(0, 200) : undefined;
+  }
+  return undefined;
+}
+
 function parentOf(el: Y.XmlElement): Y.XmlElement {
   return el.parent as Y.XmlElement;
 }

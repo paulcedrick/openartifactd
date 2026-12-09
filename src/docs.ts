@@ -28,6 +28,7 @@ import {
   docText,
   docTitle,
   leadTitle,
+  liveTitle,
   markdownToBlocks,
   readBlocks,
   walk,
@@ -66,6 +67,8 @@ type Room = {
   unloadTimer?: ReturnType<typeof setTimeout>;
   /** Resolves when the last save is written. */
   saving: Promise<void>;
+  /** The title last written, from the doc's first heading. */
+  title?: string;
 };
 
 export type DocBlockView = { id: string; type: string; hash: string; markdown: string; depth: number };
@@ -336,6 +339,13 @@ export class Docs {
       await this.db`update doc_states set state = ${state}, rev = ${r.rev}, dirty_since = ${r.dirtySince},
                       dirty_users = ${this.db.array([...r.dirtyUsers], "int8")}::bigint[], updated_at = now()
                     where artifact_id = ${r.id}`;
+      // Lists show the title people are typing, before it is in a version.
+      const title = liveTitle(r.doc);
+      if (title && title !== r.title) {
+        r.title = title;
+        await this.db`update artifacts set title = ${title} where id = ${r.id} and title <> ${title}`;
+        this.artifacts.clearCache();
+      }
     }).catch((e) => console.error(`Docs: couldn't save ${r.id}:`, e));
     return r.saving;
   }
