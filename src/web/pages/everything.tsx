@@ -3,7 +3,7 @@ import { AppShell } from "@/components/shell";
 import { LayoutToggle, PageGrid, PageRows, Pager, SortMenu, useLayout } from "@/components/bits";
 import { ActiveFilter, CheckList, SearchBox, TagChips, toggle } from "@/components/filters";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { list } from "@/lib/format";
+import { atLeast, list } from "@/lib/format";
 import type { Layout } from "@/lib/urls";
 import type { EverythingSearch } from "@/lib/search";
 import type { Facets, Page, Shell, Sort } from "@/types";
@@ -14,6 +14,10 @@ export type EverythingProps = {
   shell: Shell;
   items: Page[];
   total: number;
+  /** total stopped at its cap: there are more matches. */
+  capped: boolean;
+  /** Another page follows. */
+  more: boolean;
   offset: number;
   pageSize: number;
   facets: Facets;
@@ -24,7 +28,7 @@ export type EverythingProps = {
 const NONE = "\u0000none";
 
 export default function Everything(props: EverythingProps) {
-  const { shell, items, total, offset, pageSize, facets, filter: f } = props;
+  const { shell, items, total, capped, more, offset, pageSize, facets, filter: f } = props;
   const [layout, setLayout] = useLayout("everything", props.layout);
   const projects = f.project ?? [];
   const agents = f.agent ?? [];
@@ -101,13 +105,14 @@ export default function Everything(props: EverythingProps) {
           <Pager
             shown={items.length}
             total={total}
+            capped={capped}
             offset={offset}
             prev={offset > 0 ? search({ offset: Math.max(0, offset - pageSize) || undefined }) : undefined}
-            next={offset + items.length < total ? search({ offset: offset + pageSize }) : undefined}
+            next={more ? search({ offset: offset + pageSize }) : undefined}
           />
           {filtered && items.length > 0 && (
             <p className="text-sm text-muted-foreground">
-              {total} of {facets.total} pages ·{" "}
+              {atLeast(total, capped)} of {facets.total} pages ·{" "}
               <Link to="/everything" className="text-primary hover:underline">
                 clear filters
               </Link>

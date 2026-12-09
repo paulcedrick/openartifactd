@@ -5,7 +5,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { avatarColor, bars, pageVars, projectVars } from "@/lib/colors";
-import { ago, initials } from "@/lib/format";
+import { ago, atLeast, initials } from "@/lib/format";
 import { readLayout, saveLayout, type Layout } from "@/lib/urls";
 import { PageLink, SearchLink } from "./links";
 import type { Page, Sort } from "@/types";
@@ -201,12 +201,26 @@ export function PageRows({ items, now, showProject }: { items: Page[]; now: numb
   );
 }
 
-export function Pager({ shown, total, offset, prev, next }: { shown: number; total: number; offset: number; prev?: Record<string, unknown>; next?: Record<string, unknown> }) {
+export function Pager({
+  shown,
+  total,
+  capped,
+  offset,
+  prev,
+  next,
+}: {
+  shown: number;
+  total: number;
+  capped?: boolean;
+  offset: number;
+  prev?: Record<string, unknown>;
+  next?: Record<string, unknown>;
+}) {
   if (total === 0) return null;
   return (
     <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
       <span>
-        Showing {shown === total ? shown : `${offset + 1}–${offset + shown}`} of {total}
+        Showing {shown === total && !capped ? shown : `${offset + 1}–${offset + shown}`} of {atLeast(total, capped)}
       </span>
       {(prev || next) && (
         <span className="flex gap-2">

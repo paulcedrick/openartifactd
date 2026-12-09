@@ -179,6 +179,10 @@ until an admin presses it. Admins can also read the check's result at `GET /api/
 
 Back up Postgres (`pg_dump`) and the files: the `files` volume or your bucket.
 
+Search uses Postgres's `pg_trgm` extension for its index. The official Postgres images include it, and the app
+creates it at start. On a managed database without it, search still works, only without the index (the migration
+leaves a notice in the Postgres log).
+
 The updater also takes a `pg_dump -Fc` before every update and keeps the last 5 in the `backups` volume. To
 restore one: stop the app, then `docker compose exec -T db pg_restore -U openartifactd -d openartifactd --clean
 --if-exists < the-file.dump` (copy it out of the volume first), and start the version named in the file.

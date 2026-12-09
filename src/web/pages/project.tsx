@@ -5,7 +5,7 @@ import { AvatarStack, LayoutToggle, PageGrid, PageRows, Pager, Panel, SortMenu, 
 import { CheckList, SearchBox, TagChips, toggle } from "@/components/filters";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { projectVars } from "@/lib/colors";
-import { ago, list, plural } from "@/lib/format";
+import { ago, atLeast, list, plural } from "@/lib/format";
 import type { Layout } from "@/lib/urls";
 import type { ProjectSearch } from "@/lib/search";
 import type { Change, Page, Shell, Sort } from "@/types";
@@ -17,6 +17,10 @@ export type ProjectProps = {
   project: { name: string | null; pages: number; versions: number; updated_at: string | Date | null; by: string | null; agents: string[] };
   items: Page[];
   total: number;
+  /** total stopped at its cap: there are more matches. */
+  capped: boolean;
+  /** Another page follows. */
+  more: boolean;
   offset: number;
   pageSize: number;
   changes: Change[];
@@ -27,7 +31,7 @@ export type ProjectProps = {
 };
 
 export default function ProjectPage(props: ProjectProps) {
-  const { shell, project: p, items, total, offset, pageSize, changes, facets, filter: f } = props;
+  const { shell, project: p, items, total, capped, more, offset, pageSize, changes, facets, filter: f } = props;
   const [layout, setLayout] = useLayout("project", props.layout);
   const now = shell.now;
   const label = p.name ?? "No project";
@@ -118,7 +122,7 @@ export default function ProjectPage(props: ProjectProps) {
             <SearchBox value={f.q} label={`Search in ${label}`} placeholder={`Search in ${label}`} base={search({ q: undefined })} />
           </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-3">
-            <span className="text-lg font-semibold">{plural(total, "page")}</span>
+            <span className="text-lg font-semibold">{capped ? `${atLeast(total, true)} pages` : plural(total, "page")}</span>
             <span className="text-muted-foreground">· {f.q ? `matching “${f.q}”, ` : ""}{scope}</span>
             <div className="ml-auto flex items-center gap-2">
               <SortMenu value={sort} searchFor={(s) => search({ sort: s === "updated" ? undefined : (s as Sort) })} />
@@ -148,9 +152,10 @@ export default function ProjectPage(props: ProjectProps) {
           <Pager
             shown={items.length}
             total={total}
+            capped={capped}
             offset={offset}
             prev={offset > 0 ? search({ offset: Math.max(0, offset - pageSize) || undefined }) : undefined}
-            next={offset + items.length < total ? search({ offset: offset + pageSize }) : undefined}
+            next={more ? search({ offset: offset + pageSize }) : undefined}
           />
         </main>
       </div>

@@ -70,19 +70,22 @@ export const projectData = createServerFn({ method: "GET" })
     const offset = f.offset ?? 0;
     const scope = name === null ? { noProject: true } : { projects: [name] };
     const nChanges = Math.min(f.changes ?? 8, 200);
-    const [list, all, facets, changes] = await Promise.all([
-      artifacts.search({ ...scope, q: f.q, agents: f.agent, tags: f.tag, sort: f.sort ?? "updated", limit: PAGE_SIZE, offset }),
-      artifacts.projects(),
+    const narrowed = !!(f.q || f.agent?.length || f.tag?.length);
+    const [list, info, facets, changes] = await Promise.all([
+      artifacts.search({ ...scope, q: f.q, agents: f.agent, tags: f.tag, sort: f.sort ?? "updated", limit: PAGE_SIZE, offset, count: narrowed }),
+      artifacts.projectSummary(name),
       artifacts.facets({ project: name }),
       artifacts.changes({ project: name, limit: nChanges + 1 }),
     ]);
-    const info = all.find((p) => p.name === name);
     if (!info && name !== null) throw notFound();
     return {
       shell: shellOf(context),
       project: { name, pages: info?.pages ?? 0, versions: info?.versions ?? 0, updated_at: info?.updated_at ?? null, by: changes[0]?.by ?? null, agents: info?.agents ?? [] },
       items: list.items,
-      total: list.total,
+      // Without a search or filter, every page of the project matches, and its summary has the exact number.
+      total: narrowed ? list.total! : (info?.pages ?? 0),
+      capped: narrowed && list.capped,
+      more: list.more,
       offset,
       pageSize: PAGE_SIZE,
       changes: changes.slice(0, nChanges),
@@ -99,11 +102,14 @@ export const everythingData = createServerFn({ method: "GET" })
   .handler(async ({ context, data: f }) => {
     const { artifacts } = context.svc;
     const offset = f.offset ?? 0;
+    const narrowed = !!(f.q || f.project?.length || f.none || f.agent?.length || f.tag?.length);
     const [list, facets] = await Promise.all([
-      artifacts.search({ q: f.q, projects: f.project, noProject: f.none, agents: f.agent, tags: f.tag, sort: f.sort ?? "updated", limit: PAGE_SIZE, offset }),
+      artifacts.search({ q: f.q, projects: f.project, noProject: f.none, agents: f.agent, tags: f.tag, sort: f.sort ?? "updated", limit: PAGE_SIZE, offset, count: narrowed }),
       artifacts.facets(),
     ]);
-    return { shell: shellOf(context), items: list.items, total: list.total, offset, pageSize: PAGE_SIZE, facets, filter: f, layout: layoutFrom("everything", "list") };
+    // Unfiltered, everything matches: the facet total is exact and already loaded.
+    const total = narrowed ? list.total! : facets.total;
+    return { shell: shellOf(context), items: list.items, total, capped: narrowed && list.capped, more: list.more, offset, pageSize: PAGE_SIZE, facets, filter: f, layout: layoutFrom("everything", "list") };
   });
 
 export const agentsData = createServerFn({ method: "GET" })
