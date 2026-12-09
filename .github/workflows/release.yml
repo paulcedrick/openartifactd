@@ -134,5 +134,13 @@ jobs:
         run: |
           pre=""
           [[ "$GITHUB_REF_NAME" == *-* ]] && pre="--prerelease"
+          version="${GITHUB_REF_NAME#v}"
+          # docs/releases/<version>.md, when the release has one, opens the notes: what changed, in words for the
+          # people running it. The app's update screen shows these notes to admins before they update.
+          {
+            if gh api "repos/$GITHUB_REPOSITORY/contents/docs/releases/$version.md?ref=$GITHUB_REF_NAME" \
+              -H "Accept: application/vnd.github.raw" > intro.md 2>/dev/null; then cat intro.md; echo; fi
+            echo "Image: \`$IMAGE:$version\`"
+          } > notes.md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes $pre \
-            --notes "Image: \`$IMAGE:${GITHUB_REF_NAME#v}\`"
+            --notes-file notes.md
