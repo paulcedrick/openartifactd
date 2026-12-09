@@ -28,3 +28,14 @@ jobs:
       # Builds two versions with their updaters and drives a real update, a go-back and a refused broken release.
       - name: The updater, end to end
         run: ./updater-check
+
+  # Merging a version change releases it (docs/releasing.md): the version must be new and come with its notes.
+  release:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Release check
+        run: ./release-check "origin/$GITHUB_BASE_REF"

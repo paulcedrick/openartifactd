@@ -4,12 +4,15 @@ name: release
 # - a tag v0.5.1 pushes 0.5.1, 0.5, stable and latest, and makes a GitHub release with notes
 #   (a tag with a suffix, such as v0.6.0-rc.1, pushes only 0.6.0-rc.1 and makes a pre-release)
 # - every push to main pushes edge
+# tag.yml tags a version when it's merged and starts this workflow on the tag by dispatch, which counts as a tag
+# here: a tag pushed with a workflow's own token starts nothing.
 # Self-hosted servers pick one of these with OA_VERSION in .env (see compose.yml).
 
 on:
   push:
     branches: [main]
     tags: ["v*.*.*"]
+  workflow_dispatch:
 
 permissions:
   contents: read

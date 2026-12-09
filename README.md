@@ -164,6 +164,9 @@ typechecks and runs the tests in throwaway containers (Postgres and Bun), which 
 does. With Bun installed and `TEST_DATABASE_URL` pointing at an empty Postgres database, it
 runs them directly.
 
+A pull request that raises `version` in `package.json` releases that version when it merges;
+see [releasing](docs/releasing.md).
+
 ## Roadmap
 
 - Comments on artifacts, and design option groups where people pick one
