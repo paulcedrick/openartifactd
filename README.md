@@ -18,11 +18,13 @@ run.
 
 - **Publish from anything.** An MCP server with tools for pages (`publish_artifact`,
   `start_upload`, `read_artifact`, `list_artifacts`, `get_artifact`) and docs (`create_doc`,
-  `read_doc`, `edit_doc`), plus a small HTTP API for scripts and CI.
+  `read_doc`, `edit_doc`, and `list_comments`, `add_comment`, `reply_comment`, `resolve_comment`), plus a small HTTP API for scripts and CI.
 - **Docs that people and agents write together.** Besides HTML pages, an artifact can be a doc:
   a block editor in the browser, like Notion, with live cursors. Agents write and edit docs in
   Markdown, one block at a time, and their changes merge with what people are typing. Docs keep
-  versions too: each agent edit, each "Save version", and after 10 quiet minutes.
+  versions too: each agent edit, each "Save version", and after 10 quiet minutes. People and
+  agents comment on words in a doc and reply in threads; an old version shows what changed since
+  the one before and can be restored; docs export to Markdown and print or save as PDF.
 - **Pages don't go through the model twice.** `start_upload` hands the agent a one-time
   upload link, so it sends files from disk with curl, and its shell never sees the API key.
 - **Versions.** Each publish to an existing id is a new version; the viewer keeps the history.
@@ -148,7 +150,16 @@ curl -X POST https://artifacts.example.com/api/docs -H "Authorization: Bearer $O
 curl https://artifacts.example.com/api/docs/<id> -H "Authorization: Bearer $OA_KEY"   # blocks with ids and hashes
 curl -X POST https://artifacts.example.com/api/docs/<id>/edits -H "Authorization: Bearer $OA_KEY" \
   -H "content-type: application/json" -d '{"note":"Owners","ops":[{"op":"insert","markdown":"## Owners"}]}'
+curl https://artifacts.example.com/api/docs/<id>/comments -H "Authorization: Bearer $OA_KEY"   # open threads
+curl -X POST https://artifacts.example.com/api/docs/<id>/comments -H "Authorization: Bearer $OA_KEY" \
+  -H "content-type: application/json" -d '{"block":"<block id>","quote":"March","markdown":"Which week?"}'
+curl -X POST https://artifacts.example.com/api/docs/<id>/restore -H "Authorization: Bearer $OA_KEY" \
+  -H "content-type: application/json" -d '{"version":2}'
+curl -OJ "https://artifacts.example.com/api/docs/<id>/export.md?v=2" -H "Authorization: Bearer $OA_KEY"
 ```
+
+Replies go to `POST /api/docs/<id>/comments/<thread>/replies {markdown}` and
+`POST /api/docs/<id>/comments/<thread>/resolve {resolved}` resolves or reopens a thread.
 
 `GET /api/artifacts?q=&project=&agent=&tag=&sort=&kind=` lists and `GET /api/artifacts/<id>` reads. `q` finds words in
 the title, summary, project or page text, in any order (`"a phrase"`, `-without`, `a or b` work too); results are
