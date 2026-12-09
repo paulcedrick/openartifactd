@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import * as Y from "yjs";
 import * as syncProtocol from "y-protocols/sync";
+import * as awarenessProtocol from "y-protocols/awareness";
 import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -158,6 +159,7 @@ test("MCP: create_doc, read_doc and edit_doc", async () => {
 /** A minimal Yjs WebSocket client, like the browser's. Resolves once the first sync is done. */
 function connect(url: string, headers: Record<string, string>) {
   const doc = new Y.Doc();
+  const awareness = new awarenessProtocol.Awareness(doc);
   const ws = new WebSocket(url, { headers } as never);
   ws.binaryType = "arraybuffer";
   const send = (e: encoding.Encoder) => ws.send(encoding.toUint8Array(e));
@@ -179,7 +181,9 @@ function connect(url: string, headers: Record<string, string>) {
     };
     ws.onmessage = (ev) => {
       const d = decoding.createDecoder(new Uint8Array(ev.data as ArrayBuffer));
-      if (decoding.readVarUint(d) !== 0) return;
+      const type = decoding.readVarUint(d);
+      if (type === 1) awarenessProtocol.applyAwarenessUpdate(awareness, decoding.readVarUint8Array(d), ws);
+      if (type !== 0) return;
       const e = encoding.createEncoder();
       encoding.writeVarUint(e, 0);
       const kind = syncProtocol.readSyncMessage(d, e, doc, ws);
@@ -187,7 +191,9 @@ function connect(url: string, headers: Record<string, string>) {
       if (kind === syncProtocol.messageYjsSyncStep2) resolve();
     };
   });
-  return { doc, ws, synced };
+  /** The latest version, as the server announces it to open pages. */
+  const version = () => [...awareness.getStates().values()].map((s) => (s as { version?: number }).version).find((v) => typeof v === "number");
+  return { doc, ws, synced, version };
 }
 
 const until = async (ok: () => boolean | Promise<boolean>, ms = 3000) => {
@@ -229,8 +235,9 @@ test("live: a person types while an agent edits; both are kept, saved, and becom
 
   let want = "# Q1 plan\n\n## Owners\n\nGoals for the quarter, written so the team can see them. (draft)\n\nShip docs to every team by April 7.\n\nRisks are listed below.";
   await until(async () => (await ctx.read()).markdown === want);
-  // The person's copy has the agent's edits too.
+  // The person's copy has the agent's edits too, and their page hears that v2 exists.
   await until(async () => (await readBlocks(person.doc)).some((b) => b.type === "heading" && JSON.stringify(b.content).includes("Owners")));
+  await until(() => person.version() === 2);
 
   // The agent's version holds what the person had typed so far. What they type next isn't in a version yet; once the
   // doc is quiet, the sweep makes one with their name.
@@ -288,4 +295,34 @@ test("images in docs: signed-in people upload and see them; others don't", async
   const svg = new FormData();
   svg.append("file", new File(["<svg/>"], "x.svg"));
   expect((await ctx.req(`/api/docs/${ctx.id}/files`, { method: "POST", body: svg, headers: { cookie, origin: APP } })).status).toBe(400);
+});
+
+test("the doc screen: the live doc, an old version read-only, a title from its first heading, and the Docs filter", async () => {
+  const ctx = await withDoc();
+  const cookie = await ctx.session("yuki");
+  const page = (path: string) => ctx.req(path, { headers: { cookie } }).then((r) => r.text());
+
+  const live = await page(`/a/${ctx.id}`);
+  expect(live).toContain("Save version");
+  expect(live).not.toContain("<iframe");
+
+  const d = await ctx.read();
+  expect((await ctx.edit({ ops: [{ op: "replace", id: d.blocks[0]!.id, markdown: "# Q2 plan" }] })).status).toBe(200);
+  const [a] = await ctx.db`select title from artifacts where id = ${ctx.id}`;
+  expect(a.title).toBe("Q2 plan");
+
+  const old = await page(`/a/${ctx.id}?v=1`);
+  expect(old).toContain("Old versions can");
+  expect(old).not.toContain("Save version");
+
+  await ctx.req("/api/artifacts", { method: "POST", headers: { authorization: `Bearer ${ctx.key}` }, body: (() => {
+    const f = new FormData();
+    f.set("title", "Dashboard");
+    f.set("file", new File(["<h1>hi</h1>"], "index.html", { type: "text/html" }));
+    return f;
+  })() });
+  const docsOnly = await page("/everything?kind=doc");
+  expect(docsOnly).toContain("Q2 plan");
+  expect(docsOnly).not.toContain("Dashboard");
+  expect(await page("/everything")).toContain("Dashboard");
 });

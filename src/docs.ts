@@ -27,6 +27,7 @@ import {
   docSummary,
   docText,
   docTitle,
+  leadTitle,
   markdownToBlocks,
   readBlocks,
   walk,
@@ -230,7 +231,7 @@ export class Docs {
     const total = files.reduce((n, f) => n + f.data.byteLength, 0);
     const infos = files.map((f) => ({ path: f.path, size: f.data.byteLength, type: f.type }));
 
-    return this.db.begin(async (tx) => {
+    const out = await this.db.begin(async (tx) => {
       const [a] = await tx`select latest_version from artifacts where id = ${id} and kind = 'doc' for update`;
       if (!a) throw new PublishError(`No doc with id ${id}.`, 404);
       const version = a.latest_version + 1;
@@ -238,7 +239,9 @@ export class Docs {
       for (const f of files) await this.storage.put(fileKey(id, version, f.path), f.data, f.type);
       await tx`insert into versions (artifact_id, version, entry, files, total_bytes, note, published_by_key, published_by_user)
                values (${id}, ${version}, 'index.md', ${infos}, ${total}, ${note}, ${actor.keyId ?? null}, ${actor.userId ?? null})`;
-      await tx`update artifacts set latest_version = ${version}, summary = ${docSummary(blocks)}, body = ${docText(blocks).slice(0, 100_000)},
+      // A doc that starts with a heading is titled by it, so renaming it is editing that line.
+      const title = leadTitle(blocks) ?? null;
+      await tx`update artifacts set latest_version = ${version}, title = coalesce(${title}, title), summary = ${docSummary(blocks)}, body = ${docText(blocks).slice(0, 100_000)},
                  body_version = ${version}, updated_at = now() where id = ${id}`;
       const r = this.loaded(id);
       // Changes made while this version was being written stay unsaved, for the next one.
@@ -252,6 +255,9 @@ export class Docs {
       this.artifacts.clearCache();
       return { version };
     });
+    // Open pages learn of the new version through the server's own presence state, outside the doc's history.
+    this.loaded(id)?.awareness.setLocalState({ version: out.version });
+    return out;
   }
 
   // ----- live documents in memory -----

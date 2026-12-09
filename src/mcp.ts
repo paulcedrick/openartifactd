@@ -118,8 +118,8 @@ export const tools = (site: string) => [
     inputSchema: {
       type: "object",
       properties: {
-        title: { type: "string", description: "Defaults to the first heading." },
-        markdown: { type: "string", description: "The doc's content." },
+        title: { type: "string", description: "Only for a doc that doesn't start with a heading: a doc that does is titled by it." },
+        markdown: { type: "string", description: "The doc's content. Start it with a # heading: that is the doc's title, and stays in step as people edit it." },
         project: { type: "string", description: "Project it belongs to, usually the repo or product name." },
         tags: { type: "array", items: { type: "string" } },
         note: { type: "string", description: "Note for the first version." },

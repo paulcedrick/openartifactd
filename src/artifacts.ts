@@ -126,6 +126,7 @@ export type Facets = {
   projects: [string, number][];
   agents: [string, number][];
   tags: [string, number][];
+  kinds: [Kind, number][];
 };
 
 export class PublishError extends Error {
@@ -569,7 +570,7 @@ export class Artifacts {
     const scoped = scope.project !== undefined;
     const p = scope.project ?? null;
     return this.cached(`facets:${scoped ? JSON.stringify(p) : "*"}`, async () => {
-      const [[{ n }], projects, [{ none }], agents, tags] = await Promise.all([
+      const [[{ n }], projects, [{ none }], agents, tags, kinds] = await Promise.all([
         this.db`select count(*)::int as n from artifacts a where (${!scoped} or a.project is not distinct from ${p}::text)`,
         this.db`select project as k, count(*)::int as n from artifacts where project is not null group by 1 order by 1`,
         this.db`select count(*)::int as none from artifacts where project is null`,
@@ -582,9 +583,10 @@ export class Artifacts {
           select t as k, count(*)::int as n from artifacts a, unnest(a.tags) t
           where (${!scoped} or a.project is not distinct from ${p}::text)
           group by 1 order by 2 desc, 1 limit 30`,
+        this.db`select kind as k, count(*)::int as n from artifacts a where (${!scoped} or a.project is not distinct from ${p}::text) group by 1 order by 1 desc`,
       ]);
       const pairs = (rows: { k: string; n: number }[]) => rows.map((r) => [r.k, r.n] as [string, number]);
-      return { total: n, noProject: none, projects: pairs(projects), agents: pairs(agents), tags: pairs(tags) };
+      return { total: n, noProject: none, projects: pairs(projects), agents: pairs(agents), tags: pairs(tags), kinds: pairs(kinds) as [Kind, number][] };
     });
   }
 }

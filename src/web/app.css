@@ -1,4 +1,5 @@
 @import "tailwindcss" source("./");
+@source "../../node_modules/@blocknote/shadcn/dist";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
@@ -146,4 +147,15 @@
 @keyframes oa-pending {
   from { transform: translateX(-100%); }
   to { transform: translateX(300%); }
+}
+
+/* Docs: BlockNote's editor in the app's own type and colours. */
+.bn-root.bn-container[data-color-scheme] {
+    --bn-font-family: var(--font-sans);
+    --bn-colors-editor-text: var(--foreground);
+    --bn-colors-editor-background: transparent;
+}
+.bn-container .bn-inline-content code,
+.bn-container pre code {
+    font-family: var(--font-mono);
 }

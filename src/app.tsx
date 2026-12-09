@@ -48,7 +48,7 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
   const updates = deps.updates ?? new Updates(cfg.updates, cfg.version);
   // Asks the updater service to install a release. Tests pass one that talks to a pretend updater.
   const installer = deps.installer ?? new Installer(cfg.updater, updates);
-  const svc: UiContext["svc"] = { cfg, db, artifacts, docs, auth, updates, installer };
+  const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, auth, updates, installer };
   const LOGIN_ERROR = "oa_login_error";
 
   // ---------- content host: CONTENT_HOST with the artifact id in it ----------

@@ -12,7 +12,21 @@ let dev: Promise<{ fetch: (r: Request) => Response | Promise<Response> }> | unde
 export default createServerEntry({
   async fetch(request) {
     if (!import.meta.env.DEV) return new Response("Start the server with `bun src/server.ts`.", { status: 500 });
-    dev ??= import("../boot.ts").then((m) => m.boot(ui)).then((b) => b.app);
+    dev ??= import("../boot.ts").then((m) => m.boot(ui)).then((b) => devSockets(b.app));
     return (await dev).fetch(request);
   },
 });
+
+/**
+ * Vite's dev server can't hand WebSockets to the Hono app, so in dev a small Bun server on the next port takes
+ * the doc sockets (/collab/:id), and vite.config.ts proxies them there.
+ */
+function devSockets<A extends { fetch: (r: Request, env?: unknown) => Response | Promise<Response>; websocket: object; docs: { start: () => void } }>(app: A): A {
+  const g = globalThis as { __oaDevSockets?: boolean };
+  if (typeof Bun !== "undefined" && !g.__oaDevSockets) {
+    g.__oaDevSockets = true;
+    Bun.serve({ port: Number(process.env.DEV_SOCKET_PORT ?? 8789), fetch: (r, server) => app.fetch(r, server), websocket: app.websocket as never });
+    app.docs.start();
+  }
+  return app;
+}

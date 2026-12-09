@@ -3,6 +3,7 @@ import { PageLink, SearchLink } from "@/components/links";
 import { AppShell } from "@/components/shell";
 import { AvatarStack, LayoutToggle, PageGrid, PageRows, Pager, Panel, SortMenu, sortIn, sortParam, sortsFor, useLayout } from "@/components/bits";
 import { CheckList, SearchBox, TagChips, toggle } from "@/components/filters";
+import { NewDocButton } from "@/components/new-doc";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { projectVars } from "@/lib/colors";
 import { ago, atLeast, list, plural } from "@/lib/format";
@@ -60,12 +61,15 @@ export default function ProjectPage(props: ProjectProps) {
               {p.updated_at && ` · last update ${ago(p.updated_at, now)}${p.by ? ` by ${p.by}` : ""}`}
             </p>
           </div>
-          {p.agents.length > 0 && (
-            <div className="flex items-center gap-2.5">
-              <AvatarStack names={p.agents} size={32} ring="border-2 border-(--field) dark:border-(--field-d)" />
-              <span>{p.agents.join(", ")}</span>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+            {p.agents.length > 0 && (
+              <div className="flex items-center gap-2.5">
+                <AvatarStack names={p.agents} size={32} ring="border-2 border-(--field) dark:border-(--field-d)" />
+                <span>{p.agents.join(", ")}</span>
+              </div>
+            )}
+            <NewDocButton project={p.name} className="h-10 border-transparent bg-card/90 px-4 text-foreground hover:bg-card" />
+          </div>
         </div>
       </section>
 

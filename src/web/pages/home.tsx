@@ -59,7 +59,7 @@ export default function Home(props: HomeProps) {
             {recent.map((r) => (
               <li key={r.id}>
                 <PageLink id={r.id} className="flex items-center gap-3 rounded-xl border bg-card p-2.5 transition-colors hover:border-primary">
-                  <PageThumb id={r.id} compact className="h-[50px] w-[72px] shrink-0 rounded-[7px]" />
+                  <PageThumb id={r.id} kind={r.kind} compact className="h-[50px] w-[72px] shrink-0 rounded-[7px]" />
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span className="truncate font-semibold">{r.title}</span>
                     <span className="truncate text-[13px] text-muted-foreground">

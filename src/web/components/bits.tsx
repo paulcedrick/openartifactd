@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ArrowDownWideNarrowIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, LayoutGridIcon, ListIcon } from "lucide-react";
+import { ArrowDownWideNarrowIcon, CheckIcon, FileTextIcon, ChevronDownIcon, ChevronRightIcon, LayoutGridIcon, ListIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -34,8 +34,9 @@ export function AvatarStack({ names, size = 22, ring }: { names: string[]; size?
 }
 
 /** The abstract page preview used on cards and rows, tinted per page. */
-export function PageThumb({ id, version, className, compact }: { id: string; version?: number; className?: string; compact?: boolean }) {
+export function PageThumb({ id, version, className, compact, kind }: { id: string; version?: number; className?: string; compact?: boolean; kind?: "page" | "doc" }) {
   const [a, b, c] = bars(id);
+  if (kind === "doc") return <DocThumb id={id} version={version} className={className} compact={compact} />;
   return (
     <span style={pageVars(id)} className={cn("relative flex flex-col gap-2 bg-(--tint) dark:bg-(--tint-d)", compact ? "gap-1 p-2" : "p-4", className)} aria-hidden="true">
       <span className={cn("block w-1/2 rounded-[3px] bg-(--ink) dark:bg-(--ink-d)", compact ? "h-1.5" : "h-2.5")} />
@@ -44,6 +45,28 @@ export function PageThumb({ id, version, className, compact }: { id: string; ver
         {[a, b, c].map((h, i) => (
           <span key={i} className="block flex-1 rounded-[3px] bg-(--ac)" style={{ height: `${h}%` }} />
         ))}
+      </span>
+      {version !== undefined && (
+        <span className="absolute top-2.5 right-2.5 rounded-md bg-white px-1.5 py-0.5 font-mono text-xs font-medium text-stone-900 dark:bg-stone-900 dark:text-stone-100">v{version}</span>
+      )}
+    </span>
+  );
+}
+
+/** A doc's preview: a sheet of text lines with a heading, tinted per doc. */
+function DocThumb({ id, version, className, compact }: { id: string; version?: number; className?: string; compact?: boolean }) {
+  const widths = bars(id + "doc").map((h) => 55 + (h % 40));
+  return (
+    <span style={pageVars(id)} className={cn("relative flex flex-col bg-(--tint) dark:bg-(--tint-d)", compact ? "px-2 pt-1.5" : "px-5 pt-4", className)} aria-hidden="true">
+      <span className={cn("flex flex-1 flex-col rounded-t-md bg-white shadow-[0_1px_2px_rgba(0,0,0,.06)] dark:bg-white/10", compact ? "gap-[3px] rounded-t-[3px] p-1.5" : "gap-2 p-3.5")}>
+        <span className={cn("flex items-center gap-1.5", compact && "gap-1")}>
+          <FileTextIcon className={cn("shrink-0 text-(--ac)", compact ? "size-2" : "size-3.5")} />
+          <span className={cn("block w-1/2 rounded-[3px] bg-(--ink) dark:bg-(--ink-d)", compact ? "h-1" : "h-2.5")} />
+        </span>
+        {widths.map((w, i) => (
+          <span key={i} className={cn("block rounded-[2px] bg-stone-200 dark:bg-white/20", compact ? "h-[3px]" : "h-1.5")} style={{ width: `${w}%` }} />
+        ))}
+        {!compact && <span className="block h-1.5 w-[70%] rounded-[2px] bg-stone-200 dark:bg-white/20" />}
       </span>
       {version !== undefined && (
         <span className="absolute top-2.5 right-2.5 rounded-md bg-white px-1.5 py-0.5 font-mono text-xs font-medium text-stone-900 dark:bg-stone-900 dark:text-stone-100">v{version}</span>
@@ -183,7 +206,7 @@ export function PageGrid({ items, now, showProject }: { items: Page[]; now: numb
       {items.map((it) => (
         <li key={it.id}>
           <PageLink id={it.id} className="group flex h-full flex-col overflow-hidden rounded-2xl bg-card ring-1 ring-transparent transition-shadow hover:ring-2 hover:ring-primary">
-            <PageThumb id={it.id} version={it.latest_version} className="h-36" />
+            <PageThumb id={it.id} kind={it.kind} version={it.latest_version} className="h-36" />
             <span className="flex flex-1 flex-col gap-1.5 px-3.5 pt-3 pb-3.5">
               <h3 className="text-[15px] leading-snug font-semibold">{it.title}</h3>
               {it.snippet && <Snippet text={it.snippet} className="line-clamp-3 text-[13px] text-muted-foreground" />}
@@ -205,7 +228,7 @@ export function PageRows({ items, now, showProject }: { items: Page[]; now: numb
       {items.map((it) => (
         <li key={it.id} className="border-b border-border/60 last:border-0">
           <PageLink id={it.id} className="grid grid-cols-[72px_minmax(0,1fr)_auto] items-center gap-4 px-4 py-3 transition-colors hover:bg-accent sm:grid-cols-[88px_minmax(0,1fr)_auto]">
-            <PageThumb id={it.id} compact className="h-14 rounded-lg sm:h-16" />
+            <PageThumb id={it.id} kind={it.kind} compact className="h-14 rounded-lg sm:h-16" />
             <span className="flex min-w-0 flex-col gap-0.5">
               <h3 className="truncate font-semibold">{it.title}</h3>
               {it.snippet ? (
@@ -276,5 +299,17 @@ export function Panel({ children, className, ...rest }: { children: ReactNode; c
     <section className={cn("flex flex-col gap-4 rounded-2xl bg-card p-4", className)} {...rest}>
       {children}
     </section>
+  );
+}
+
+/** Placeholder lines while a doc loads. */
+export function DocLines() {
+  return (
+    <div className="flex animate-pulse flex-col gap-3 px-[54px] py-1" aria-label="Loading the doc" role="status">
+      <span className="h-8 w-2/3 rounded-md bg-muted" />
+      <span className="h-4 w-full rounded bg-muted" />
+      <span className="h-4 w-11/12 rounded bg-muted" />
+      <span className="h-4 w-4/5 rounded bg-muted" />
+    </div>
   );
 }

@@ -39,9 +39,10 @@ export const projectSearch = (r: Raw): ProjectSearch => ({
   offset: count(r.offset),
 });
 
-export type EverythingSearch = { q?: string; project?: string[]; none?: boolean; agent?: string[]; tag?: string[]; sort?: Sort; offset?: number };
+export type EverythingSearch = { q?: string; kind?: ("page" | "doc")[]; project?: string[]; none?: boolean; agent?: string[]; tag?: string[]; sort?: Sort; offset?: number };
 export const everythingSearch = (r: Raw): EverythingSearch => ({
   q: text(r.q),
+  kind: many(r.kind)?.filter((k): k is "page" | "doc" => k === "page" || k === "doc"),
   project: many(r.project),
   none: one(r.none) === "1" || one(r.none) === true || undefined,
   agent: many(r.agent),

@@ -23,7 +23,10 @@ Keep `{id}` a single label directly under a domain you control, as in
 
 Point `artifacts.example.com` and `*.example-content.net` at your server. The proxy in front
 of openartifactd must pass the original `Host` header through, because that's how the app
-tells the two kinds of request apart. All three options below do that by default.
+tells the two kinds of request apart. Docs are edited live over a WebSocket on the app domain
+(`/collab/<id>`), so the proxy must also pass WebSocket upgrades through. All three options below
+do both by default; with nginx, add `proxy_http_version 1.1` and the `Upgrade` and `Connection`
+headers.
 
 Wildcard certificates need a DNS challenge (or a CDN that issues them for you). Three common
 setups:

@@ -16,9 +16,13 @@ run.
 
 ## Features
 
-- **Publish from anything.** An MCP server with five tools (`publish_artifact`,
-  `start_upload`, `read_artifact`, `list_artifacts`, `get_artifact`), plus a small HTTP API for
-  scripts and CI.
+- **Publish from anything.** An MCP server with tools for pages (`publish_artifact`,
+  `start_upload`, `read_artifact`, `list_artifacts`, `get_artifact`) and docs (`create_doc`,
+  `read_doc`, `edit_doc`), plus a small HTTP API for scripts and CI.
+- **Docs that people and agents write together.** Besides HTML pages, an artifact can be a doc:
+  a block editor in the browser, like Notion, with live cursors. Agents write and edit docs in
+  Markdown, one block at a time, and their changes merge with what people are typing. Docs keep
+  versions too: each agent edit, each "Save version", and after 10 quiet minutes.
 - **Pages don't go through the model twice.** `start_upload` hands the agent a one-time
   upload link, so it sends files from disk with curl, and its shell never sees the API key.
 - **Versions.** Each publish to an existing id is a new version; the viewer keeps the history.
@@ -79,7 +83,9 @@ The screens are a [TanStack Start](https://tanstack.com/start) app in `src/web`,
   check, sign-in, the API and MCP are all handled there first. Only then does a request reach the
   UI, with the signed-in user and the app's services in its request context.
 
-`bun run dev` runs Vite with hot reload, with the same Hono app in front. `bun run build` writes
+`bun run dev` runs Vite with hot reload, with the same Hono app in front (Vite can't hand doc
+sockets to it, so in dev they go to a second Bun server on port 8789, `DEV_SOCKET_PORT`, through
+Vite's proxy). `bun run build` writes
 the UI to `dist/`, which `bun src/server.ts` serves in production. Add more shadcn components with
 `bunx shadcn@latest add <name>`.
 
@@ -134,7 +140,17 @@ curl -X POST https://artifacts.example.com/api/artifacts/<id>/versions \
   -H "Authorization: Bearer $OA_KEY" -F note="Shorter intro" -F file=@index.html
 ```
 
-`GET /api/artifacts?q=&project=&agent=&tag=&sort=` lists and `GET /api/artifacts/<id>` reads. `q` finds words in
+Docs have their own routes. Write Markdown; edits are ops on blocks, as `edit_doc` describes:
+
+```bash
+curl -X POST https://artifacts.example.com/api/docs -H "Authorization: Bearer $OA_KEY" \
+  -H "content-type: application/json" -d '{"project":"roadmap","markdown":"# Q1 plan\n\nGoals…"}'
+curl https://artifacts.example.com/api/docs/<id> -H "Authorization: Bearer $OA_KEY"   # blocks with ids and hashes
+curl -X POST https://artifacts.example.com/api/docs/<id>/edits -H "Authorization: Bearer $OA_KEY" \
+  -H "content-type: application/json" -d '{"note":"Owners","ops":[{"op":"insert","markdown":"## Owners"}]}'
+```
+
+`GET /api/artifacts?q=&project=&agent=&tag=&sort=&kind=` lists and `GET /api/artifacts/<id>` reads. `q` finds words in
 the title, summary, project or page text, in any order (`"a phrase"`, `-without`, `a or b` work too); results are
 newest first, or best match first with `sort=relevance`.
 Pages may contain HTML, CSS, JS, JSON, text, images and fonts: up to 200 files and

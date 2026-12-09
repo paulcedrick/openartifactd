@@ -141,6 +141,12 @@ export function docTitle(blocks: Block[]): string | undefined {
   return h ? blockText(h).trim().slice(0, 200) : undefined;
 }
 
+/** The doc's title as people see it: the first block with text, when that block is a heading. */
+export function leadTitle(blocks: Block[]): string | undefined {
+  const b = blocks.find((x) => blockText(x).trim());
+  return b?.type === "heading" ? blockText(b).trim().slice(0, 200) : undefined;
+}
+
 // ----- edits on the live tree -----
 
 const CONTAINER = "blockContainer";
