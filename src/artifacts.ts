@@ -18,8 +18,12 @@ export type PublishInput = {
 
 export type FileInfo = { path: string; size: number; type: string };
 
+/** page: a set of files, published whole. doc: a live document people and agents edit together (docs.ts). */
+export type Kind = "page" | "doc";
+
 export type Artifact = {
   id: string;
+  kind: Kind;
   title: string;
   summary: string;
   project: string | null;
@@ -62,6 +66,7 @@ export type SearchFilter = {
   noProject?: boolean;
   agents?: string[];
   tags?: string[];
+  kinds?: Kind[];
   /** relevance: best match first, the default when there is a search (`q`). Without one it means updated. */
   sort?: "updated" | "created" | "title" | "relevance";
   limit?: number;
@@ -86,7 +91,7 @@ export type SearchResult = {
   capped: boolean;
 };
 
-export type RecentPage = { id: string; title: string; latest_version: number; updated_at: Date; by: string | null };
+export type RecentPage = { id: string; kind: Kind; title: string; latest_version: number; updated_at: Date; by: string | null };
 
 export type ProjectSummary = {
   /** null: pages published without a project. */
@@ -258,8 +263,9 @@ export class Artifacts {
     let created = false;
 
     if (id) {
-      const [row] = await this.db`select latest_version from artifacts where id = ${id}`;
+      const [row] = await this.db`select latest_version, kind from artifacts where id = ${id}`;
       if (!row) throw new PublishError(`No artifact with id ${id}.`, 404);
+      if (row.kind === "doc") throw new PublishError(`${id} is a doc, not a page. Change it with edit_doc (or POST /api/docs/${id}/edits).`);
       version = row.latest_version + 1;
     } else {
       const title = input.title?.trim() || titleFromHtml(entryHtml);
@@ -274,8 +280,8 @@ export class Artifacts {
 
     await this.db.begin(async (tx) => {
       if (created) {
-        await tx`insert into artifacts (id, title, summary, body, body_version, project, tags, created_by_key, created_by_user)
-                 values (${id}, ${input.title!}, ${summary}, ${body}, ${version}, ${input.project?.trim() || null}, ${tx.array(tags ?? [], "text")},
+        await tx`insert into artifacts (id, kind, title, summary, body, body_version, project, tags, created_by_key, created_by_user)
+                 values (${id}, 'page', ${input.title!}, ${summary}, ${body}, ${version}, ${input.project?.trim() || null}, ${tx.array(tags ?? [], "text")},
                          ${actor.keyId ?? null}, ${actor.userId ?? null})`;
       } else {
         const [row] = await tx`select latest_version from artifacts where id = ${id} for update`;
@@ -301,7 +307,7 @@ export class Artifacts {
   }
 
   /** Simple listing for the API and MCP: one value per filter. */
-  async list(f: { q?: string; project?: string; agent?: string; tag?: string; limit?: number; sort?: "updated" | "relevance" } = {}): Promise<ListedArtifact[]> {
+  async list(f: { q?: string; project?: string; agent?: string; tag?: string; kind?: Kind; limit?: number; sort?: "updated" | "relevance" } = {}): Promise<ListedArtifact[]> {
     const { items } = await this.search({
       q: f.q,
       // Newest first, as the API and MCP tool have always listed, unless the caller asks for best match.
@@ -309,6 +315,7 @@ export class Artifacts {
       projects: f.project ? [f.project] : undefined,
       agents: f.agent ? [f.agent] : undefined,
       tags: f.tag ? [f.tag] : undefined,
+      kinds: f.kind ? [f.kind] : undefined,
       limit: f.limit,
     });
     return items;
@@ -342,10 +349,10 @@ export class Artifacts {
             : db`a.updated_at desc, a.id`;
     const page = db`
       with a as (
-        select a.id, a.title, a.summary, a.project, a.tags, a.latest_version, a.created_by_key, a.created_by_user,
+        select a.id, a.kind, a.title, a.summary, a.project, a.tags, a.latest_version, a.created_by_key, a.created_by_user,
                a.created_at, a.updated_at, ${tsq ? db`ts_rank(a.search_head, ${tsq})` : db`0`} as rank
         from artifacts a where ${where} order by ${order(true)} limit ${limit + 1} offset ${offset})
-      select a.id, a.title, a.summary, a.project, a.tags, a.latest_version, k.label as agent,
+      select a.id, a.kind, a.title, a.summary, a.project, a.tags, a.latest_version, k.label as agent,
              coalesce(vk.label, vu.login, k.label, u.login) as by, a.created_at, a.updated_at,
              ${
                tsq
@@ -406,6 +413,7 @@ export class Artifacts {
                or (a.created_by_key is null and a.created_by_user in (select id from users where login = any(${agents}::text[]))))`);
     }
     if (f.tags?.length) conds.push(db`a.tags && ${db.array(f.tags, "text")}::text[]`);
+    if (f.kinds?.length) conds.push(db`a.kind = any(${db.array(f.kinds, "text")}::text[])`);
     return conds.reduce((all, c) => db`${all} and ${c}`);
   }
 
@@ -420,7 +428,7 @@ export class Artifacts {
       const rows = await this.db`
         select a.id, a.latest_version as version, v.entry
         from artifacts a join versions v on v.artifact_id = a.id and v.version = a.latest_version
-        where a.body_version is distinct from a.latest_version
+        where a.kind = 'page' and a.body_version is distinct from a.latest_version
         order by a.id limit ${batch}`;
       if (!rows.length) return filled;
       for (const r of rows as { id: string; version: number; entry: string }[]) {
@@ -432,6 +440,11 @@ export class Artifacts {
       }
       if (filled) this.cache.clear();
     }
+  }
+
+  /** Forgets cached lists, after a change made elsewhere (a doc's new version). */
+  clearCache() {
+    this.cache.clear();
   }
 
   /** Lists that only change when someone publishes are kept briefly; publish() clears them. */
@@ -452,7 +465,7 @@ export class Artifacts {
         this.projectSummaries(),
         this.db`
           select * from (
-            select a.id, a.title, a.project, a.latest_version, a.updated_at,
+            select a.id, a.kind, a.title, a.project, a.latest_version, a.updated_at,
                    row_number() over (partition by a.project order by a.updated_at desc) as n
             from artifacts a
           ) x where n <= 3 order by updated_at desc`,
@@ -474,7 +487,7 @@ export class Artifacts {
         ...p,
         recent: recent
           .filter((r: { project: string | null }) => r.project === p.name)
-          .map((r: RecentPage & { project: string | null }) => ({ id: r.id, title: r.title, latest_version: r.latest_version, updated_at: r.updated_at, by: by.get(r.id) ?? null })),
+          .map((r: RecentPage & { project: string | null }) => ({ id: r.id, kind: r.kind, title: r.title, latest_version: r.latest_version, updated_at: r.updated_at, by: by.get(r.id) ?? null })),
       }));
     });
   }
@@ -541,7 +554,7 @@ export class Artifacts {
 
   async get(id: string): Promise<(Artifact & { versions: Version[] }) | null> {
     const [a] = await this.db`
-      select a.id, a.title, a.summary, a.project, a.tags, a.latest_version, k.label as agent, a.created_at, a.updated_at
+      select a.id, a.kind, a.title, a.summary, a.project, a.tags, a.latest_version, k.label as agent, a.created_at, a.updated_at
       from artifacts a left join api_keys k on k.id = a.created_by_key where a.id = ${id.toLowerCase()}`;
     if (!a) return null;
     const versions = await this.db`

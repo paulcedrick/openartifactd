@@ -5,16 +5,19 @@ import type { Storage } from "./storage.ts";
 import { fileKey } from "./storage.ts";
 import { Artifacts, PublishError, typeFor, type Actor } from "./artifacts.ts";
 import { Auth, safeNext, type ProviderId, type User } from "./auth.ts";
-import { checkViewToken, makeViewToken } from "./crypto.ts";
+import { checkViewToken, makeViewToken, randomString } from "./crypto.ts";
 import { McpServer } from "./mcp.ts";
 import { Uploads } from "./uploads.ts";
 import { Updates } from "./updates.ts";
 import { Installer } from "./installer.ts";
+import { DocEditError, Docs, type Op, type SocketData } from "./docs.ts";
 import { fromForm, fromJson } from "./publish-input.ts";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Ui, UiContext } from "./web/context.ts";
 
 type Env = { Variables: { user: User | null } };
+
+const randomName = () => randomString(20);
 
 /**
  * The web UI is a TanStack Start app (src/web). Hono stays in front of it: every request passes the
@@ -23,12 +26,14 @@ type Env = { Variables: { user: User | null } };
  */
 export type Web = { ui: Ui; clientDir?: URL };
 
-export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps: { updates?: Updates; installer?: Installer } = {}) {
+export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps: { updates?: Updates; installer?: Installer; docs?: Docs } = {}) {
   const artifacts = new Artifacts(db, storage, cfg.maxUploadBytes);
+  const docs = deps.docs ?? new Docs(db, storage, artifacts);
   const auth = new Auth(db, cfg);
   const uploads = new Uploads(db);
   const mcp = new McpServer({
     artifacts,
+    docs,
     uploads,
     storage,
     appUrl: cfg.appUrl,
@@ -36,12 +41,14 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
     siteName: cfg.siteName,
     filesBase: (id, version) => `${contentOrigin(cfg, id)}/t/${makeViewToken(cfg.secret, id, version)}/`,
   });
-  const app = new Hono<Env>();
+  const app = new Hono<Env>() as Hono<Env> & { docs: Docs; websocket: Docs["websocket"] };
+  app.docs = docs;
+  app.websocket = docs.websocket;
   // boot() passes one that checks daily; without it nothing is fetched unless asked.
   const updates = deps.updates ?? new Updates(cfg.updates, cfg.version);
   // Asks the updater service to install a release. Tests pass one that talks to a pretend updater.
   const installer = deps.installer ?? new Installer(cfg.updater, updates);
-  const svc: UiContext["svc"] = { cfg, db, artifacts, auth, updates, installer };
+  const svc: UiContext["svc"] = { cfg, db, artifacts, docs, auth, updates, installer };
   const LOGIN_ERROR = "oa_login_error";
 
   // ---------- content host: CONTENT_HOST with the artifact id in it ----------
@@ -191,8 +198,9 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
     throw e;
   };
 
-  const view = (a: { id: string; title: string; project: string | null; tags: string[]; latest_version: number; agent: string | null; updated_at: Date; created_at: Date; summary?: string }) => ({
+  const view = (a: { id: string; kind?: string; title: string; project: string | null; tags: string[]; latest_version: number; agent: string | null; updated_at: Date; created_at: Date; summary?: string }) => ({
     id: a.id,
+    kind: a.kind ?? "page",
     title: a.title,
     project: a.project,
     tags: a.tags,
@@ -265,7 +273,8 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
   app.get("/api/artifacts", async (c) => {
     if (!(await actorFor(c))) return unauthorized(c);
     const q = c.req.query();
-    const rows = await artifacts.list({ q: q.q, project: q.project, agent: q.agent, tag: q.tag, limit: Number(q.limit ?? 50), sort: q.sort === "relevance" ? "relevance" : undefined });
+    const kind = q.kind === "doc" || q.kind === "page" ? q.kind : undefined;
+    const rows = await artifacts.list({ q: q.q, project: q.project, agent: q.agent, tag: q.tag, kind, limit: Number(q.limit ?? 50), sort: q.sort === "relevance" ? "relevance" : undefined });
     return c.json({ artifacts: rows.map(view) });
   });
   app.get("/api/projects", async (c) => {
@@ -281,6 +290,109 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
       ...view(a),
       versions: a.versions.map((v) => ({ version: v.version, entry: v.entry, files: v.files, total_bytes: v.total_bytes, note: v.note, by: v.agent ?? v.user_login, created_at: v.created_at })),
     });
+  });
+
+  // ----- docs (API key or session) -----
+  const docError = (c: Context, e: unknown) => {
+    if (e instanceof DocEditError) return c.json({ error: e.message, ...(e.block ? { block: e.block } : {}) }, e.block ? 409 : 400);
+    return publishError(c, e);
+  };
+  const isDoc = async (id: string) => (await db`select 1 from artifacts where id = ${id.toLowerCase()} and kind = 'doc'`).length > 0;
+  app.post("/api/docs", async (c) => {
+    const actor = await actorFor(c);
+    if (!actor) return unauthorized(c);
+    try {
+      const b = (await c.req.json()) as Record<string, unknown>;
+      const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+      const r = await docs.create(
+        {
+          title: str(b.title),
+          markdown: str(b.markdown),
+          project: b.project === undefined ? undefined : (str(b.project) ?? null),
+          tags: Array.isArray(b.tags) ? b.tags.map(String) : typeof b.tags === "string" ? b.tags.split(",") : undefined,
+          note: str(b.note) ?? null,
+        },
+        actor,
+      );
+      return c.json({ id: r.id, version: r.version, url: `${cfg.appUrl}/a/${r.id}` }, 201);
+    } catch (e) {
+      return docError(c, e);
+    }
+  });
+  app.get("/api/docs/:id", async (c) => {
+    if (!(await actorFor(c))) return unauthorized(c);
+    const id = c.req.param("id");
+    if (!(await isDoc(id))) return c.json({ error: `No doc with id ${id}.` }, 404);
+    return c.json(await docs.read(id));
+  });
+  app.post("/api/docs/:id/edits", async (c) => {
+    const actor = await actorFor(c);
+    if (!actor) return unauthorized(c);
+    const id = c.req.param("id");
+    if (!(await isDoc(id))) return c.json({ error: `No doc with id ${id}.` }, 404);
+    try {
+      const b = (await c.req.json()) as { ops?: Op[]; note?: string };
+      const r = await docs.edit(id, b.ops ?? [], actor, b.note);
+      return c.json({ id: id.toLowerCase(), version: r.version, rev: r.rev, url: `${cfg.appUrl}/a/${id.toLowerCase()}` });
+    } catch (e) {
+      return docError(c, e);
+    }
+  });
+  app.post("/api/docs/:id/save", async (c) => {
+    const actor = await actorFor(c);
+    if (!actor) return unauthorized(c);
+    const id = c.req.param("id");
+    if (!(await isDoc(id))) return c.json({ error: `No doc with id ${id}.` }, 404);
+    const b = (await c.req.json().catch(() => ({}))) as { note?: string };
+    const r = await docs.saveVersion(id, actor, typeof b.note === "string" ? b.note : null);
+    return r ? c.json({ version: r.version }) : c.json({ version: null, message: "Nothing changed since the last version." });
+  });
+
+  // Images in docs: uploaded from the editor, shown only to signed-in people, from this host.
+  const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+  app.post("/api/docs/:id/files", async (c) => {
+    if (!c.get("user") || c.req.header("authorization")) return c.json({ error: "Sign in to add images." }, 401);
+    const id = c.req.param("id").toLowerCase();
+    if (!(await isDoc(id))) return c.json({ error: `No doc with id ${id}.` }, 404);
+    const big = tooLarge(c);
+    if (big) return big;
+    const form = await c.req.formData().catch(() => null);
+    const file = form?.get("file");
+    if (!(file instanceof File)) return c.json({ error: "Send the image as `file`." }, 400);
+    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+    const type = IMAGE_TYPES[ext];
+    if (!type) return c.json({ error: "Images only: PNG, JPEG, GIF or WebP." }, 400);
+    if (file.size > cfg.maxUploadBytes) return c.json({ error: `Too large (limit ${cfg.maxUploadBytes / 1048576} MB).` }, 413);
+    const name = `${randomName()}.${ext === "jpeg" ? "jpg" : ext}`;
+    await storage.put(`a/${id}/files/${name}`, new Uint8Array(await file.arrayBuffer()), type);
+    return c.json({ url: `${cfg.appUrl}/docs/${id}/files/${name}` }, 201);
+  });
+  app.get("/docs/:id/files/:name", async (c) => {
+    if (!c.get("user")) return c.text("Sign in to see this image.", 401);
+    const { id, name } = c.req.param();
+    const m = name.match(/^[A-Za-z0-9]{20}\.(png|jpg|gif|webp)$/);
+    if (!m || !/^[a-z][a-z0-9]{0,62}$/.test(id)) return c.text("Not found", 404);
+    const data = await storage.get(`a/${id}/files/${name}`);
+    if (!data) return c.text("Not found", 404);
+    return c.body(data as Uint8Array<ArrayBuffer>, 200, {
+      "content-type": IMAGE_TYPES[m[1]!]!,
+      "cache-control": "private, max-age=31536000, immutable",
+      "content-security-policy": "default-src 'none'; sandbox",
+    });
+  });
+
+  // Live editing: the Yjs sync protocol over a WebSocket, for signed-in people, from the app's own pages.
+  app.get("/collab/:id", async (c) => {
+    const user = c.get("user");
+    if (!user) return c.text("Sign in first.", 401);
+    if (c.req.header("origin") !== cfg.appUrl) return c.text("Cross-site socket refused", 403);
+    const id = c.req.param("id").toLowerCase();
+    if (!(await isDoc(id))) return c.text("Not found", 404);
+    const server = (c.env as { upgrade?: (req: Request, o: { data: SocketData }) => boolean } | undefined) ?? undefined;
+    if (!server?.upgrade) return c.text("Live editing needs the Bun server.", 426);
+    const data: SocketData = { kind: "doc", id, userId: user.id, login: user.login, canEdit: true };
+    // After a successful upgrade Bun ignores the response.
+    return server.upgrade(c.req.raw, { data }) ? new Response(null) : c.text("Expected a WebSocket.", 426);
   });
 
   // ----- MCP -----
@@ -308,7 +420,7 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
     for (const cookie of c.res.headers.getSetCookie()) out.headers.append("set-cookie", cookie);
     return out;
   }
-  const isApi = (path: string) => path.startsWith("/api/") || path.startsWith("/u/") || path === "/mcp";
+  const isApi = (path: string) => path.startsWith("/api/") || path.startsWith("/u/") || path === "/mcp" || path.startsWith("/collab/");
   app.all("*", async (c) => {
     if (isApi(c.req.path)) return c.json({ error: "Not found" }, 404);
     // Pages need a session; server function calls check for themselves and send the browser to sign in.

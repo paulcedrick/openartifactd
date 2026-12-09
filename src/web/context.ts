@@ -1,4 +1,5 @@
 import type { Artifacts } from "../artifacts.ts";
+import type { Docs } from "../docs.ts";
 import type { Auth, User } from "../auth.ts";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
@@ -11,7 +12,7 @@ import type { Installer } from "../installer.ts";
  */
 export type UiContext = {
   user: User | null;
-  svc: { cfg: Config; db: Db; artifacts: Artifacts; auth: Auth; updates: Updates; installer: Installer };
+  svc: { cfg: Config; db: Db; artifacts: Artifacts; docs: Docs; auth: Auth; updates: Updates; installer: Installer };
   /** A refused sign-in, shown once on the sign-in page. */
   loginError?: string;
 };

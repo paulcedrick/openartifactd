@@ -5,6 +5,7 @@ import type { Artifacts, Actor, FileInfo } from "./artifacts.ts";
 import { PublishError } from "./artifacts.ts";
 import { fromJson } from "./publish-input.ts";
 import { fileKey, type Storage } from "./storage.ts";
+import { DocEditError, type Docs, type Op } from "./docs.ts";
 import { UPLOAD_TTL_MINUTES, type UploadMeta, type Uploads } from "./uploads.ts";
 
 /** read_artifact returns text files inline up to this many bytes in total. */
@@ -97,6 +98,7 @@ export const tools = (site: string) => [
         sort: { type: "string", enum: ["updated", "relevance"], description: "updated (default): newest first. relevance: best match first." },
         project: { type: "string" },
         tag: { type: "string" },
+        kind: { type: "string", enum: ["page", "doc"], description: "Only pages (HTML) or only docs (live documents)." },
         limit: { type: "number", description: "Default 20, at most 100." },
       },
     },
@@ -106,6 +108,72 @@ export const tools = (site: string) => [
     description: "Details and version history of one artifact.",
     inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
   },
+  {
+    name: "create_doc",
+    description:
+      `Create a doc on ${site}: a live document that people edit in the browser like Notion (blocks, drag and drop, live cursors) and that you edit with edit_doc. ` +
+      "Use a doc for writing people will keep working on (plans, specs, notes, reports); use publish_artifact for designed or interactive HTML pages. " +
+      "Write the content as Markdown: headings, paragraphs, bullet, numbered and check lists, tables, quotes, code blocks, links, bold and italic. " +
+      "Returns the doc's link and id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Defaults to the first heading." },
+        markdown: { type: "string", description: "The doc's content." },
+        project: { type: "string", description: "Project it belongs to, usually the repo or product name." },
+        tags: { type: "array", items: { type: "string" } },
+        note: { type: "string", description: "Note for the first version." },
+      },
+      required: ["markdown"],
+    },
+  },
+  {
+    name: "read_doc",
+    description:
+      "Read a doc as it stands now, including edits people are making right now. Returns every block with its id, its hash and its Markdown, then the whole doc as Markdown. " +
+      "Use the ids and hashes with edit_doc.",
+    inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+    _meta: { "anthropic/maxResultSizeChars": 500_000 },
+  },
+  {
+    name: "edit_doc",
+    description:
+      "Change part of a doc without rewriting it; people with the doc open see the change arrive, and their own typing is kept. Read the doc first with read_doc. " +
+      "Ops run in order, all or none: " +
+      "insert {markdown, after?|before?} adds blocks after or before a block id, or at the end; " +
+      "replace {id, markdown, if_hash} rewrites one block (one block for one keeps its id); " +
+      "delete {id, if_hash}; " +
+      "find {text, with, in?} replaces words in place, keeping their formatting and anything typed around them (in: a block id); " +
+      "move {id, after?|before?}. " +
+      "Pass each block's hash from read_doc as if_hash: if a person changed that block since you read it, nothing is changed and the reply shows the block as it is now. " +
+      "Each call saves a version with your note.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        ops: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              op: { type: "string", enum: ["insert", "replace", "delete", "find", "move"] },
+              id: { type: "string", description: "The block to replace, delete or move." },
+              markdown: { type: "string", description: "New content, for insert and replace." },
+              after: { type: "string", description: "Block id to insert or move after." },
+              before: { type: "string", description: "Block id to insert or move before." },
+              if_hash: { type: "string", description: "The block's hash from read_doc." },
+              text: { type: "string", description: "Words to find, for find." },
+              with: { type: "string", description: "What replaces them, for find." },
+              in: { type: "string", description: "Only look in this block, for find." },
+            },
+            required: ["op"],
+          },
+        },
+        note: { type: "string", description: "What changed, shown in the doc's history." },
+      },
+      required: ["id", "ops"],
+    },
+  },
 ];
 
 const TEXT_TYPE = /^(text\/|application\/json|image\/svg\+xml)/;
@@ -114,6 +182,7 @@ const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 
 export type McpDeps = {
   artifacts: Artifacts;
+  docs: Docs;
   uploads: Uploads;
   storage: Storage;
   appUrl: string;
@@ -156,6 +225,7 @@ export class McpServer {
           serverInfo: { name: "openartifactd", version: "0.1.0" },
           instructions:
             `Publish HTML pages to ${this.deps.siteName} with publish_artifact and share the returned link. ` +
+            "For writing people will keep editing (plans, specs, notes), make a doc with create_doc and change it with read_doc and edit_doc. " +
             "Reuse an artifact's id to publish a new version instead of creating duplicates. " +
             "When the page is already saved as files, use start_upload and curl instead of publish_artifact. " +
             "To change an existing page, read_artifact it to disk, edit, and upload a new version.",
@@ -195,10 +265,12 @@ export class McpServer {
           sort: args.sort === "relevance" ? "relevance" : undefined,
           project: typeof args.project === "string" ? args.project : undefined,
           tag: typeof args.tag === "string" ? args.tag.toLowerCase() : undefined,
+          kind: args.kind === "doc" || args.kind === "page" ? args.kind : undefined,
           limit: Math.min(Number(args.limit ?? 20) || 20, 100),
         });
         const items = rows.map((a) => ({
           id: a.id,
+          kind: a.kind,
           title: a.title,
           project: a.project,
           tags: a.tags,
@@ -206,7 +278,7 @@ export class McpServer {
           updated_at: a.updated_at,
           url: `${this.appUrl}/a/${a.id}`,
         }));
-        const lines = items.map((a) => `- ${a.title} (id ${a.id}, v${a.version}${a.project ? `, ${a.project}` : ""}): ${a.url}`);
+        const lines = items.map((a) => `- ${a.title} (${a.kind === "doc" ? "doc, " : ""}id ${a.id}, v${a.version}${a.project ? `, ${a.project}` : ""}): ${a.url}`);
         return text(lines.length ? lines.join("\n") : "No artifacts match.", { artifacts: items });
       }
       if (name === "get_artifact") {
@@ -214,6 +286,7 @@ export class McpServer {
         if (!a) return text(`No artifact with id ${args.id}.`, undefined, true);
         const info = {
           id: a.id,
+          kind: a.kind,
           title: a.title,
           project: a.project,
           tags: a.tags,
@@ -222,8 +295,46 @@ export class McpServer {
         };
         return text(JSON.stringify(info, null, 2), info);
       }
+      if (name === "create_doc") {
+        const r = await this.deps.docs.create(
+          {
+            title: str(args.title),
+            markdown: typeof args.markdown === "string" ? args.markdown : "",
+            project: args.project === undefined ? undefined : (str(args.project) ?? null),
+            tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
+            note: str(args.note) ?? null,
+          },
+          actor,
+        );
+        const url = `${this.appUrl}/a/${r.id}`;
+        return text(`Created ${url} (id ${r.id}). Read it with read_doc before editing it with edit_doc.`, { id: r.id, version: r.version, url });
+      }
+      if (name === "read_doc" || name === "edit_doc") {
+        const a = await this.artifacts.get(String(args.id ?? ""));
+        if (!a) return text(`No artifact with id ${args.id}.`, undefined, true);
+        if (a.kind !== "doc") return text(`${a.id} is a page, not a doc. Use read_artifact, and publish a new version with start_upload.`, undefined, true);
+        const url = `${this.appUrl}/a/${a.id}`;
+        if (name === "read_doc") {
+          const d = await this.deps.docs.read(a.id);
+          const out = [
+            `${a.title} (doc ${a.id}), ${url}, latest saved version ${a.latest_version}, live revision ${d.rev}`,
+            "",
+            "Blocks (id · hash · type, then its Markdown; nested blocks are indented):",
+            ...d.blocks.map((b) => `${"  ".repeat(b.depth)}[${b.id} · ${b.hash} · ${b.type}] ${b.markdown.replace(/\n/g, "\n" + "  ".repeat(b.depth) + "  ")}`),
+            "",
+            "===== Whole doc as Markdown =====",
+            d.markdown,
+          ];
+          return text(out.join("\n"), d);
+        }
+        const r = await this.deps.docs.edit(a.id, (Array.isArray(args.ops) ? args.ops : []) as Op[], actor, str(args.note) ?? null);
+        return text(`Saved version ${r.version} of ${url}.`, { id: a.id, version: r.version, rev: r.rev, url });
+      }
       return text(`Unknown tool: ${name}`, undefined, true);
     } catch (e) {
+      if (e instanceof DocEditError) {
+        return text(e.block ? `${e.message}\n\n[${e.block.id} · ${e.block.hash}] ${e.block.markdown}` : e.message, e.block ? { block: e.block } : undefined, true);
+      }
       if (e instanceof PublishError) return text(e.message, undefined, true);
       throw e;
     }
