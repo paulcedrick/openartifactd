@@ -128,10 +128,18 @@ export function LayoutToggle({ value, onChange }: { value: Layout; onChange: (v:
   );
 }
 
-export const SORTS: Record<Sort, string> = { updated: "Recently updated", created: "Newest first", title: "Title A–Z" };
+export const SORTS: Partial<Record<Sort, string>> = { updated: "Recently updated", created: "Newest first", title: "Title A–Z" };
+
+/** With a search, results come best match first unless another order is picked; without one, newest change first. */
+export const defaultSort = (searching: boolean): Sort => (searching ? "relevance" : "updated");
+export const sortsFor = (searching: boolean): Partial<Record<Sort, string>> => (searching ? { relevance: "Best match", ...SORTS } : SORTS);
+/** The sort in effect for a filter (a best-match sort left over from a cleared search falls back). */
+export const sortIn = (f: { q?: string; sort?: Sort }): Sort => (f.sort && (f.sort !== "relevance" || f.q) ? f.sort : defaultSort(!!f.q));
+/** The URL value for a picked sort: none for the default. */
+export const sortParam = (s: string, searching: boolean): Sort | undefined => (s === defaultSort(searching) ? undefined : (s as Sort));
 
 /** Sort menu; each choice is a link to the same screen with another sort. */
-export function SortMenu({ value, searchFor, options = SORTS }: { value: string; searchFor: (s: string) => Record<string, unknown>; options?: Record<string, string> }) {
+export function SortMenu({ value, searchFor, options = SORTS }: { value: string; searchFor: (s: string) => Record<string, unknown>; options?: Partial<Record<string, string>> }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-9 bg-card")}>
@@ -151,6 +159,24 @@ export function SortMenu({ value, searchFor, options = SORTS }: { value: string;
   );
 }
 
+/** A passage of page text with the words found marked. The text is plain: matches come between ⟦ and ⟧. */
+export function Snippet({ text, className }: { text: string; className?: string }) {
+  const parts = text.split(/(\u27e6[^\u27e7]*\u27e7)/);
+  return (
+    <span className={className}>
+      {parts.map((p, i) =>
+        p.startsWith("\u27e6") ? (
+          <mark key={i} className="rounded-[3px] bg-primary/15 px-0.5 text-foreground">
+            {p.slice(1, -1)}
+          </mark>
+        ) : (
+          p
+        ),
+      )}
+    </span>
+  );
+}
+
 export function PageGrid({ items, now, showProject }: { items: Page[]; now: number; showProject?: boolean }) {
   return (
     <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,240px),1fr))] gap-4">
@@ -160,6 +186,7 @@ export function PageGrid({ items, now, showProject }: { items: Page[]; now: numb
             <PageThumb id={it.id} version={it.latest_version} className="h-36" />
             <span className="flex flex-1 flex-col gap-1.5 px-3.5 pt-3 pb-3.5">
               <h3 className="text-[15px] leading-snug font-semibold">{it.title}</h3>
+              {it.snippet && <Snippet text={it.snippet} className="line-clamp-3 text-[13px] text-muted-foreground" />}
               <span className="mt-auto flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
                 {it.by && <AgentAvatar name={it.by} size={18} ring="" />}
                 <span className="truncate">{[showProject ? (it.project ?? "No project") : null, it.by, ago(it.updated_at, now)].filter(Boolean).join(" · ")}</span>
@@ -181,7 +208,11 @@ export function PageRows({ items, now, showProject }: { items: Page[]; now: numb
             <PageThumb id={it.id} compact className="h-14 rounded-lg sm:h-16" />
             <span className="flex min-w-0 flex-col gap-0.5">
               <h3 className="truncate font-semibold">{it.title}</h3>
-              {it.summary && <span className="truncate text-[13px] text-muted-foreground">{it.summary}</span>}
+              {it.snippet ? (
+                <Snippet text={it.snippet} className="line-clamp-2 text-[13px] text-muted-foreground" />
+              ) : (
+                it.summary && <span className="truncate text-[13px] text-muted-foreground">{it.summary}</span>
+              )}
               <span className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
                 {it.by && <AgentAvatar name={it.by} size={16} ring="" />}
                 <span className="truncate">

@@ -21,6 +21,8 @@ export type Page = {
   by: string | null;
   created_at: When;
   updated_at: When;
+  /** With a search: the page text around the words found, matches between ⟦ and ⟧. */
+  snippet?: string | null;
 };
 
 export type ProjectInfo = {
@@ -36,4 +38,4 @@ export type Change = { id: string; title: string; project: string | null; versio
 
 export type Facets = { total: number; noProject: number; projects: [string, number][]; agents: [string, number][]; tags: [string, number][] };
 
-export type Sort = "updated" | "created" | "title";
+export type Sort = "updated" | "created" | "title" | "relevance";

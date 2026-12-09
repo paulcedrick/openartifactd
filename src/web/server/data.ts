@@ -72,7 +72,7 @@ export const projectData = createServerFn({ method: "GET" })
     const nChanges = Math.min(f.changes ?? 8, 200);
     const narrowed = !!(f.q || f.agent?.length || f.tag?.length);
     const [list, info, facets, changes] = await Promise.all([
-      artifacts.search({ ...scope, q: f.q, agents: f.agent, tags: f.tag, sort: f.sort ?? "updated", limit: PAGE_SIZE, offset, count: narrowed }),
+      artifacts.search({ ...scope, q: f.q, agents: f.agent, tags: f.tag, sort: f.sort, limit: PAGE_SIZE, offset, count: narrowed }),
       artifacts.projectSummary(name),
       artifacts.facets({ project: name }),
       artifacts.changes({ project: name, limit: nChanges + 1 }),
@@ -104,7 +104,7 @@ export const everythingData = createServerFn({ method: "GET" })
     const offset = f.offset ?? 0;
     const narrowed = !!(f.q || f.project?.length || f.none || f.agent?.length || f.tag?.length);
     const [list, facets] = await Promise.all([
-      artifacts.search({ q: f.q, projects: f.project, noProject: f.none, agents: f.agent, tags: f.tag, sort: f.sort ?? "updated", limit: PAGE_SIZE, offset, count: narrowed }),
+      artifacts.search({ q: f.q, projects: f.project, noProject: f.none, agents: f.agent, tags: f.tag, sort: f.sort, limit: PAGE_SIZE, offset, count: narrowed }),
       artifacts.facets(),
     ]);
     // Unfiltered, everything matches: the facet total is exact and already loaded.
