@@ -1,0 +1,38 @@
+name: tag
+
+# Releases a version when it's merged: a push to main that changes the version in package.json tags the
+# pushed commit vX.Y.Z and starts the release workflow on that tag (see docs/releasing.md).
+# A tag pushed with the workflow's own token starts no workflow by itself, so this starts release.yml
+# by dispatch, the one way that token may. Run it by hand to tag the current version of main if a run failed.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tag
+  cancel-in-progress: false
+
+env:
+  # The repository uses SHA-256 object ids; actions/checkout's `git init` needs to match (see ci.yml).
+  GIT_DEFAULT_HASH: sha256
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the tag
+      actions: write # starting release.yml
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - name: Tag and release a new version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: ./release-tag

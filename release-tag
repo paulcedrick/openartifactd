@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Run by .github/workflows/tag.yml on each push to main. When the push changed the version in package.json
+# and v<version> isn't tagged yet, tags HEAD v<version> and starts release.yml on the tag.
+#
+#   BEFORE=<commit before the push> ./release-tag     only if the push changed the version
+#   ./release-tag                                     whatever the push changed (a run by hand)
+#
+# Needs git with push access to origin, and gh with GH_TOKEN allowed to start workflows.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+repo="${GITHUB_REPOSITORY:-paulcedrick/openartifactd}"
+version=$(jq -r .version package.json)
+tag="v$version"
+summary() { echo "$1"; [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] && echo "$1" >> "$GITHUB_STEP_SUMMARY"; return 0; }
+
+if [[ -n "${BEFORE:-}" && ! "$BEFORE" =~ ^0+$ ]]; then
+  # The commit before the push may be missing from a shallow clone after a force-push; fetch it.
+  git cat-file -e "$BEFORE^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$BEFORE"
+  was=$(git show "$BEFORE:package.json" | jq -r .version)
+  if [[ "$was" == "$version" ]]; then
+    summary "Version stays $version: nothing to tag."
+    exit 0
+  fi
+fi
+
+if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+  summary "$tag is already tagged: nothing to do."
+  exit 0
+fi
+
+git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+  tag -a "$tag" -m "openartifactd $version" HEAD
+git push origin "refs/tags/$tag"
+gh api -X POST "repos/$repo/actions/workflows/release.yml/dispatches" -f ref="$tag" >/dev/null
+summary "Tagged $(git rev-parse --short HEAD) $tag and started the release workflow on it."

@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Checks a pull request's release, before it merges. Merging a change to the version in package.json
+# releases that version (see docs/releasing.md), so a PR that changes it must name a new, higher version
+# and bring its notes. A PR that changes the app without changing the version only gets a warning:
+# it goes to the edge image, and a later version bump releases it.
+#
+#   ./release-check [base]      base defaults to origin/main
+#
+# Tags are read from origin. Exits 1 with one line per problem.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+base="${1:-origin/main}"
+problems=()
+say() { echo "$1"; [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] && echo "$1" >> "$GITHUB_STEP_SUMMARY"; return 0; }
+
+version=$(jq -r .version package.json)
+before=$(git show "$base:package.json" | jq -r .version)
+changed=$(git diff --name-only "$base"...HEAD)
+
+if [[ "$version" == "$before" ]]; then
+  if grep -qE '^(src/|plugins/|Dockerfile$|compose\.yml$|package\.json$|bun\.lock$)' <<< "$changed"; then
+    msg="This PR changes the app but keeps version $version, so merging it builds edge only and releases nothing."
+    say "$msg To release it, bump the version in package.json and add docs/releases/<version>.md."
+    [[ -n "${GITHUB_ACTIONS:-}" ]] && echo "::warning title=No release::$msg"
+  else
+    say "Version stays $version: nothing to release."
+  fi
+  exit 0
+fi
+
+semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
+[[ "$version" =~ $semver ]] || problems+=("Version $version in package.json is not X.Y.Z or X.Y.Z-suffix.")
+core="${version%%-*}"
+
+tags=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/v||')
+tagged=""
+grep -qxF "$version" <<< "$tags" && tagged=1 && problems+=("v$version is already tagged. Pick the next version.")
+
+# Compared with the newest stable release: a pre-release such as 0.4.0-rc.1 doesn't hold back 0.4.0.
+latest=$(grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' <<< "$tags" | sort -V | tail -1 || true)
+if [[ -n "$latest" && -z "$tagged" ]]; then
+  if [[ "$core" == "$latest" || "$(printf '%s\n%s\n' "$latest" "$core" | sort -V | tail -1)" != "$core" ]]; then
+    problems+=("Version $version is not higher than the latest release, $latest.")
+  fi
+fi
+
+notes="docs/releases/$version.md"
+if [[ ! -s "$notes" ]]; then
+  # Pre-releases may go without notes: the GitHub release then shows only the list of merged PRs.
+  [[ "$version" == *-* ]] || problems+=("$notes is missing. The update screen shows it to admins before they update.")
+elif grep -q '`' "$notes"; then
+  problems+=("$notes has backticks, which the update screen shows as they are. Write plain text.")
+fi
+
+if (( ${#problems[@]} )); then
+  say "Releasing $version on merge is blocked:"
+  for p in "${problems[@]}"; do
+    say "- $p"
+    [[ -n "${GITHUB_ACTIONS:-}" ]] && echo "::error title=Release check::$p"
+  done
+  exit 1
+fi
+with="with the notes in $notes"; [[ -s "$notes" ]] || with="with no notes of its own (a pre-release)"
+say "Merging this releases v$version (latest release: ${latest:-none}), $with."
