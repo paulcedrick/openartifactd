@@ -35,7 +35,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
     if (!open) return;
     const ctl = new AbortController();
     const t = setTimeout(() => {
-      fetch(`/api/artifacts${query({ q: q.trim(), limit: 8 })}`, { credentials: "same-origin", signal: ctl.signal })
+      fetch(`/api/artifacts${query({ q: q.trim(), limit: 8, sort: "relevance" })}`, { credentials: "same-origin", signal: ctl.signal })
         .then((r) => (r.ok ? r.json() : { artifacts: [] }))
         .then((d: { artifacts: Hit[] }) => setHits(d.artifacts))
         .catch(() => {});

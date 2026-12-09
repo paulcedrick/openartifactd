@@ -90,7 +90,11 @@ export const tools = (site: string) => [
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Words in the title, summary or project." },
+        query: {
+          type: "string",
+          description: 'Words to find in the title, summary, project or page text, in any order. "Quotes" for a phrase, -word to leave out, "or" for either.',
+        },
+        sort: { type: "string", enum: ["updated", "relevance"], description: "updated (default): newest first. relevance: best match first." },
         project: { type: "string" },
         tag: { type: "string" },
         limit: { type: "number", description: "Default 20, at most 100." },
@@ -188,6 +192,7 @@ export class McpServer {
       if (name === "list_artifacts") {
         const rows = await this.artifacts.list({
           q: typeof args.query === "string" ? args.query : undefined,
+          sort: args.sort === "relevance" ? "relevance" : undefined,
           project: typeof args.project === "string" ? args.project : undefined,
           tag: typeof args.tag === "string" ? args.tag.toLowerCase() : undefined,
           limit: Math.min(Number(args.limit ?? 20) || 20, 100),

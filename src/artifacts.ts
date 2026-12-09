@@ -41,8 +41,19 @@ export type Version = {
   created_at: Date;
 };
 
-/** A row in page listings: `by` is whoever published the latest version. */
-export type ListedArtifact = Artifact & { by: string | null };
+/**
+ * A row in page listings: `by` is whoever published the latest version. With a search, `snippet` is a passage of the
+ * page's text around the words found, each match between SNIP_START and SNIP_END; it is null when the page's text
+ * doesn't contain them (they matched the title, summary or project).
+ */
+export type ListedArtifact = Artifact & { by: string | null; snippet?: string | null };
+
+/** Marks around matched words in a snippet. Characters that page text almost never has, and that are easy to split on. */
+export const SNIP_START = "\u27e6";
+export const SNIP_END = "\u27e7";
+
+/** Page text kept for search, in characters. Enough for long reports; past it, the start of the page is searched. */
+const BODY_CHARS = 100_000;
 
 export type SearchFilter = {
   q?: string;
@@ -51,7 +62,8 @@ export type SearchFilter = {
   noProject?: boolean;
   agents?: string[];
   tags?: string[];
-  sort?: "updated" | "created" | "title";
+  /** relevance: best match first, the default when there is a search (`q`). Without one it means updated. */
+  sort?: "updated" | "created" | "title" | "relevance";
   limit?: number;
   offset?: number;
   /** Also count the matches, up to COUNT_CAP. */
@@ -175,6 +187,32 @@ export function summarize(html: string): string {
   return body.length > 220 ? body.slice(0, 217).trimEnd() + "…" : body;
 }
 
+/** The readable text of a page, for search: no tags, scripts, styles or head, entities decoded, spaces collapsed. */
+export function pageText(html: string): string {
+  return decodeEntities(
+    html
+      .replace(/<!--[\s\S]*?-->/g, " ")
+      .replace(/<(script|style|head|title|noscript|template|svg)\b[\s\S]*?<\/\1\s*>/gi, " ")
+      .replace(/<[^>]+>/g, " "),
+  )
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, BODY_CHARS);
+}
+
+function decodeEntities(s: string): string {
+  return s
+    .replace(/&nbsp;/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&#(\d+);/g, (m, n) => safeChar(Number(n)) ?? m)
+    .replace(/&#x([0-9a-f]+);/gi, (m, n) => safeChar(parseInt(n, 16)) ?? m)
+    .replace(/&amp;/g, "&");
+}
+const safeChar = (n: number) => (n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : undefined);
+
 export function titleFromHtml(html: string): string | undefined {
   return html.match(/<title[^>]*>([^<]{1,200})<\/title>/i)?.[1]?.trim() || undefined;
 }
@@ -212,6 +250,7 @@ export class Artifacts {
     const { entry, infos, total } = this.validate(input.files);
     const entryHtml = new TextDecoder().decode(input.files.find((f) => f.path === entry)!.data);
     const summary = summarize(entryHtml);
+    const body = pageText(entryHtml);
     const tags = input.tags === undefined ? undefined : normalizeTags(input.tags);
 
     let id = input.id?.toLowerCase();
@@ -235,8 +274,8 @@ export class Artifacts {
 
     await this.db.begin(async (tx) => {
       if (created) {
-        await tx`insert into artifacts (id, title, summary, project, tags, created_by_key, created_by_user)
-                 values (${id}, ${input.title!}, ${summary}, ${input.project?.trim() || null}, ${tx.array(tags ?? [], "text")},
+        await tx`insert into artifacts (id, title, summary, body, body_version, project, tags, created_by_key, created_by_user)
+                 values (${id}, ${input.title!}, ${summary}, ${body}, ${version}, ${input.project?.trim() || null}, ${tx.array(tags ?? [], "text")},
                          ${actor.keyId ?? null}, ${actor.userId ?? null})`;
       } else {
         const [row] = await tx`select latest_version from artifacts where id = ${id} for update`;
@@ -244,6 +283,8 @@ export class Artifacts {
         await tx`update artifacts set
                    latest_version = ${version},
                    summary = ${summary},
+                   body = ${body},
+                   body_version = ${version},
                    title = coalesce(${input.title?.trim() || null}, title),
                    project = case when ${input.project !== undefined} then ${input.project?.trim() || null} else project end,
                    tags = coalesce(${tags ? tx.array(tags, "text") : null}::text[], tags),
@@ -260,9 +301,11 @@ export class Artifacts {
   }
 
   /** Simple listing for the API and MCP: one value per filter. */
-  async list(f: { q?: string; project?: string; agent?: string; tag?: string; limit?: number } = {}): Promise<Artifact[]> {
+  async list(f: { q?: string; project?: string; agent?: string; tag?: string; limit?: number; sort?: "updated" | "relevance" } = {}): Promise<ListedArtifact[]> {
     const { items } = await this.search({
       q: f.q,
+      // Newest first, as the API and MCP tool have always listed, unless the caller asks for best match.
+      sort: f.sort ?? "updated",
       projects: f.project ? [f.project] : undefined,
       agents: f.agent ? [f.agent] : undefined,
       tags: f.tag ? [f.tag] : undefined,
@@ -280,45 +323,79 @@ export class Artifacts {
    * another page follows. With `count`, `total` counts the matches up to COUNT_CAP; past it, `capped` is true.
    */
   async search(f: SearchFilter = {}): Promise<SearchResult> {
+    const db = this.db;
     const limit = Math.min(Math.max(f.limit ?? 200, 1), 500);
     const offset = Math.max(f.offset ?? 0, 0);
-    const where = this.where(f);
-    const order =
-      f.sort === "title"
-        ? this.db`lower(a.title) asc, a.updated_at desc, a.id`
-        : f.sort === "created"
-          ? this.db`a.created_at desc, a.updated_at desc, a.id`
-          : this.db`a.updated_at desc, a.id`;
-    const page = this.db`
-      with a as (select a.* from artifacts a where ${where} order by ${order} limit ${limit + 1} offset ${offset})
+    const tsq = this.tsquery(f.q);
+    const where = this.where(f, tsq);
+    const sort = f.sort === "relevance" || (!f.sort && tsq) ? (tsq ? "relevance" : "updated") : (f.sort ?? "updated");
+    // Inside the CTE `rank` is its own output column; outside, a column of `a`.
+    const order = (inner: boolean) =>
+      sort === "relevance"
+        ? inner
+          ? db`rank desc, a.updated_at desc, a.id`
+          : db`a.rank desc, a.updated_at desc, a.id`
+        : sort === "title"
+          ? db`lower(a.title) asc, a.updated_at desc, a.id`
+          : sort === "created"
+            ? db`a.created_at desc, a.updated_at desc, a.id`
+            : db`a.updated_at desc, a.id`;
+    const page = db`
+      with a as (
+        select a.id, a.title, a.summary, a.project, a.tags, a.latest_version, a.created_by_key, a.created_by_user,
+               a.created_at, a.updated_at, ${tsq ? db`ts_rank(a.search_head, ${tsq})` : db`0`} as rank
+        from artifacts a where ${where} order by ${order(true)} limit ${limit + 1} offset ${offset})
       select a.id, a.title, a.summary, a.project, a.tags, a.latest_version, k.label as agent,
-             coalesce(vk.label, vu.login, k.label, u.login) as by, a.created_at, a.updated_at
+             coalesce(vk.label, vu.login, k.label, u.login) as by, a.created_at, a.updated_at,
+             ${
+               tsq
+                 ? db`(select ts_headline('english', left(x.body, 20000), ${tsq},
+                        ${`MaxFragments=1, MaxWords=20, MinWords=8, StartSel=${SNIP_START}, StopSel=${SNIP_END}`})
+                       from artifacts x where x.id = a.id)`
+                 : db`null`
+             } as snippet
       from a
         left join api_keys k on k.id = a.created_by_key
         left join users u on u.id = a.created_by_user
         left join versions v on v.artifact_id = a.id and v.version = a.latest_version
         left join api_keys vk on vk.id = v.published_by_key
         left join users vu on vu.id = v.published_by_user
-      order by ${order}`;
+      order by ${order(false)}`;
     const [rows, counted] = await Promise.all([
       page,
-      f.count ? this.db`select count(*)::int as n from (select 1 from artifacts a where ${where} limit ${COUNT_CAP + 1}) x` : null,
+      f.count ? db`select count(*)::int as n from (select 1 from artifacts a where ${where} limit ${COUNT_CAP + 1}) x` : null,
     ]);
-    const items = (rows as ListedArtifact[]).slice(0, limit);
+    const items = (rows as ListedArtifact[]).slice(0, limit).map((r) => {
+      // Without a match in the page text, ts_headline returns its first words, unmarked: no snippet then.
+      const snippet = typeof r.snippet === "string" && r.snippet.includes(SNIP_START) ? r.snippet : null;
+      return tsq ? { ...r, snippet } : (({ snippet: _, ...rest }) => rest)(r);
+    });
     const n: number | null = counted ? counted[0].n : null;
     return { items, more: rows.length > limit, total: n === null ? null : Math.min(n, COUNT_CAP), capped: n !== null && n > COUNT_CAP };
+  }
+
+  /**
+   * The words of a search as a text-search query. Plain words all have to match, each as a prefix, so results follow
+   * typing ("pri" finds "pricing"). With quotes, "or" or a leading "-", it is read as a web search: "exact phrase",
+   * a or b, -without. Null when there is no search; `false` when it has no words to look for.
+   */
+  private tsquery(q: string | undefined) {
+    const text = q?.trim();
+    if (!text) return null;
+    if (/["\u201c\u201d]|(^|\s)-[\p{L}\p{N}]|\sor\s/iu.test(text)) return this.db`websearch_to_tsquery('english', ${text})`;
+    const words = text.match(/[\p{L}\p{N}]+/gu) ?? [];
+    if (!words.length) return this.db`''::tsquery`;
+    return this.db`to_tsquery('english', ${words.map((w) => `${w}:*`).join(" & ")})`;
   }
 
   /**
    * The WHERE clause shared by a page of results and its count. Only the filters in use go into the SQL: a
    * `$1 is null or …` condition would keep a reused (generic) query plan from using the indexes.
    */
-  private where(f: SearchFilter) {
+  private where(f: SearchFilter, tsq: ReturnType<Artifacts["tsquery"]>) {
     const db = this.db;
     const conds = [db`true`];
-    const q = f.q?.trim();
-    // Title, summary and project as one text, which artifacts_search_trgm indexes. Keep the two in step.
-    if (q) conds.push(db`(a.title || ' ' || a.summary || ' ' || coalesce(a.project, '')) ilike ${`%${q.replace(/[%_\\]/g, "\\$&")}%`}`);
+    if (tsq) conds.push(db`a.search @@ ${tsq}`);
     const projects = f.projects?.length ? db.array(f.projects, "text") : null;
     if (projects && f.noProject) conds.push(db`(a.project = any(${projects}::text[]) or a.project is null)`);
     else if (projects) conds.push(db`a.project = any(${projects}::text[])`);
@@ -330,6 +407,31 @@ export class Artifacts {
     }
     if (f.tags?.length) conds.push(db`a.tags && ${db.array(f.tags, "text")}::text[]`);
     return conds.reduce((all, c) => db`${all} and ${c}`);
+  }
+
+  /**
+   * Reads the entry page of every page whose stored text isn't from its latest version: pages from before full-text
+   * search, and pages an older release published during an update. Runs in the background at start; returns how many
+   * it filled. A page whose file can't be read gets empty text, so it isn't tried again until its next version.
+   */
+  async fillPageText(batch = 50): Promise<number> {
+    let filled = 0;
+    for (;;) {
+      const rows = await this.db`
+        select a.id, a.latest_version as version, v.entry
+        from artifacts a join versions v on v.artifact_id = a.id and v.version = a.latest_version
+        where a.body_version is distinct from a.latest_version
+        order by a.id limit ${batch}`;
+      if (!rows.length) return filled;
+      for (const r of rows as { id: string; version: number; entry: string }[]) {
+        const data = await this.storage.get(fileKey(r.id, r.version, r.entry)).catch(() => null);
+        const body = data ? pageText(new TextDecoder().decode(data)) : "";
+        // Only if no one published a newer version meanwhile; that publish wrote its own text.
+        await this.db`update artifacts set body = ${body}, body_version = ${r.version} where id = ${r.id} and latest_version = ${r.version}`;
+        filled++;
+      }
+      if (filled) this.cache.clear();
+    }
   }
 
   /** Lists that only change when someone publishes are kept briefly; publish() clears them. */

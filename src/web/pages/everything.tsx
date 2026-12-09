@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { AppShell } from "@/components/shell";
-import { LayoutToggle, PageGrid, PageRows, Pager, SortMenu, useLayout } from "@/components/bits";
+import { LayoutToggle, PageGrid, PageRows, Pager, SortMenu, sortIn, sortParam, sortsFor, useLayout } from "@/components/bits";
 import { ActiveFilter, CheckList, SearchBox, TagChips, toggle } from "@/components/filters";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { atLeast, list } from "@/lib/format";
@@ -33,7 +33,7 @@ export default function Everything(props: EverythingProps) {
   const projects = f.project ?? [];
   const agents = f.agent ?? [];
   const tags = f.tag ?? [];
-  const sort = f.sort ?? "updated";
+  const sort = sortIn(f);
   /** The search with some filters changed; any change goes back to the first page. */
   const search = (over: EverythingSearch): EverythingSearch => ({ ...f, offset: undefined, ...over });
   const projectsOn = [...projects, ...(f.none ? [NONE] : [])];
@@ -62,11 +62,11 @@ export default function Everything(props: EverythingProps) {
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <h1 className="text-[34px] leading-[1.05] font-semibold tracking-[-0.02em] sm:text-[40px]">Everything</h1>
-              <p className="mt-2 text-muted-foreground">Every page across projects, {sort === "title" ? "by title" : sort === "created" ? "newest first" : "most recently updated first"}.</p>
+              <p className="mt-2 text-muted-foreground">Every page across projects, {sort === "title" ? "by title" : sort === "created" ? "newest first" : sort === "relevance" ? "best match first" : "most recently updated first"}.</p>
             </div>
             <div className="flex items-center gap-2">
               <LayoutToggle value={layout} onChange={setLayout} />
-              <SortMenu value={sort} searchFor={(s) => search({ sort: s === "updated" ? undefined : (s as Sort) })} />
+              <SortMenu value={sort} options={sortsFor(!!f.q)} searchFor={(s) => search({ sort: sortParam(s, !!f.q) })} />
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">

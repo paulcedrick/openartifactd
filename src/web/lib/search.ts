@@ -19,7 +19,8 @@ const count = (v: unknown) => {
   const n = Math.floor(Number(one(v)));
   return Number.isFinite(n) && n > 0 ? n : undefined;
 };
-const sortOf = (v: unknown): Sort | undefined => (one(v) === "created" || one(v) === "title" ? (one(v) as Sort) : undefined);
+const SORTS_OK = ["updated", "created", "title", "relevance"];
+const sortOf = (v: unknown): Sort | undefined => (SORTS_OK.includes(String(one(v))) ? (one(v) as Sort) : undefined);
 
 export type HomeSort = "activity" | "name" | "pages";
 export type HomeSearch = { sort?: Exclude<HomeSort, "activity"> };

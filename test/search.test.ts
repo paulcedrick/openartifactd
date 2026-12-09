@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Artifacts, COUNT_CAP } from "../src/artifacts.ts";
+import { Artifacts, COUNT_CAP, pageText } from "../src/artifacts.ts";
 import { makeStorage } from "../src/storage.ts";
 import { json, setup } from "./helpers.ts";
 
@@ -20,7 +20,7 @@ async function library() {
 }
 
 describe("search", () => {
-  test("matches title, summary and project, any case, and escapes LIKE wildcards", async () => {
+  test("matches title, summary and project, any case, and ignores punctuation-only searches", async () => {
     const { artifacts, ids } = await library();
     const ids_ = async (q: string) => (await artifacts.search({ q })).items.map((a) => a.id).sort();
     expect(await ids_("INFRA PLAN")).toEqual([ids.plan]);
@@ -89,14 +89,87 @@ describe("search", () => {
 
   test("the search index exists and Postgres uses it", async () => {
     const { db } = await library();
-    const [idx] = await db`select indexname from pg_indexes where tablename = 'artifacts' and indexname = 'artifacts_search_trgm'`;
-    expect(idx?.indexname).toBe("artifacts_search_trgm");
+    const names = (await db`select indexname from pg_indexes where tablename = 'artifacts'`).map((r: { indexname: string }) => r.indexname);
+    expect(names).toContain("artifacts_search_idx");
+    expect(names).not.toContain("artifacts_search_trgm");
     // Three rows are cheaper to read than an index, so make the planner prefer the index, as it would with many.
     const plan = await db.begin(async (tx) => {
       await tx`set local enable_seqscan = off`;
-      const rows = await tx.unsafe(`explain select id from artifacts a where (a.title || ' ' || a.summary || ' ' || coalesce(a.project, '')) ilike '%infra%'`);
+      const rows = await tx.unsafe(`explain select id from artifacts a where a.search @@ to_tsquery('english', 'infra:*')`);
       return rows.map((r: { "QUERY PLAN": string }) => r["QUERY PLAN"]).join("\n");
     });
-    expect(plan).toContain("artifacts_search_trgm");
+    expect(plan).toContain("artifacts_search_idx");
+  });
+});
+
+describe("full-text search", () => {
+  const long = "Background. ".repeat(40); // pushes later words past the 220-character summary
+  async function texts() {
+    const ctx = await library();
+    const more = {
+      body: await ctx.publish({ html: page("Storage costs review", `${long} The kubernetes clusters are oversized for the nightly batch.`), project: "infra" }),
+      phrase: await ctx.publish({ html: page("Launch checklist", `${long} Rollout plans for the mobile app, and a pricing page.`) }),
+    };
+    return { ...ctx, ids: { ...ctx.ids, ...more } };
+  }
+  const found = async (a: Artifacts, q: string, f: Parameters<Artifacts["search"]>[0] = {}) => (await a.search({ q, ...f })).items.map((x) => x.id);
+
+  test("finds words in any order, as prefixes, in other forms, and in the page text", async () => {
+    const { artifacts, ids } = await texts();
+    expect(await found(artifacts, "plan infra")).toEqual([ids.plan]);
+    expect(await found(artifacts, "pri")).toEqual(expect.arrayContaining([ids.notes, ids.phrase]));
+    expect(await found(artifacts, "kubernetes")).toEqual([ids.body]); // only in the page text, past the summary
+    expect(await found(artifacts, "kubernetes cluster")).toEqual([ids.body]); // "clusters" in the page
+    expect(await found(artifacts, "nightly kubernetes")).toEqual([ids.body]);
+    expect(await found(artifacts, "kubernetes pricing")).toEqual([]);
+  });
+
+  test("reads quotes, or and minus as a web search", async () => {
+    const { artifacts, ids } = await texts();
+    expect(await found(artifacts, '"rollout plans"')).toEqual([ids.phrase]);
+    expect(await found(artifacts, '"plans rollout"')).toEqual([]);
+    expect((await found(artifacts, "kubernetes or churn")).sort()).toEqual([ids.body, ids.report].sort());
+    expect(await found(artifacts, "pricing -launch")).toEqual([ids.notes]);
+  });
+
+  test("puts the best match first, and marks matches in the page text", async () => {
+    const { artifacts, ids } = await texts();
+    // "pricing" is in the notes' summary (weight B) but only in the launch checklist's page text (weight C).
+    const r = await artifacts.search({ q: "pricing" });
+    expect(r.items.map((x) => x.id)).toEqual([ids.notes, ids.phrase]);
+    const body = (await artifacts.search({ q: "kubernetes" })).items[0]!;
+    expect(body.snippet).toContain("\u27e6kubernetes\u27e7");
+    // A match in the title alone has no passage of page text to show.
+    const title = (await artifacts.search({ q: "storage" })).items.find((x) => x.id === ids.body)!;
+    expect(title.snippet).toBeNull();
+    // Other orders still apply when asked for, and the API keeps newest first unless told otherwise.
+    expect((await artifacts.search({ q: "pricing", sort: "updated" })).items.map((x) => x.id)).toEqual([ids.phrase, ids.notes]);
+  });
+
+  test("the API and the Everything page search the page text", async () => {
+    const { req, key, ids, session } = await texts();
+    const api = async (qs: string) => ((await (await req(`/api/artifacts?${qs}`, { headers: { authorization: `Bearer ${key}` } })).json()) as { artifacts: { id: string }[] }).artifacts.map((a) => a.id);
+    expect(await api("q=pricing")).toEqual([ids.phrase, ids.notes]);
+    expect(await api("q=pricing&sort=relevance")).toEqual([ids.notes, ids.phrase]);
+    const cookie = await session();
+    const html = await (await req("/everything?q=kubernetes", { headers: { cookie } })).text();
+    expect(html).toContain("Storage costs review");
+    expect(html).toContain("<mark");
+    expect(html).toContain("Best match");
+  });
+
+  test("pages without stored text are filled in from their files", async () => {
+    const { artifacts, db, ids } = await texts();
+    await db`update artifacts set body = '', body_version = null`;
+    expect(await found(artifacts, "kubernetes")).toEqual([]);
+    expect(await artifacts.fillPageText(2)).toBe(5);
+    expect(await found(artifacts, "kubernetes")).toEqual([ids.body]);
+    expect(await artifacts.fillPageText()).toBe(0);
+  });
+
+  test("page text leaves out markup, scripts and styles", () => {
+    const text = pageText(`<!doctype html><title>Plan</title><html><head><title>T</title><style>.a{color:red}</style></head><body><!-- note --><h1>Q3&nbsp;plan</h1>
+      <script>var secret = 1</script><p>Costs &amp; risks &#8211; &lt;draft&gt;</p><svg><text>chart</text></svg></body></html>`);
+    expect(text).toBe("Q3 plan Costs & risks \u2013 <draft>");
   });
 });

@@ -1,4 +1,5 @@
 import { createApp } from "./app.tsx";
+import { Artifacts } from "./artifacts.ts";
 import { loadConfig } from "./config.ts";
 import { openDb } from "./db.ts";
 import { makeStorage } from "./storage.ts";
@@ -9,7 +10,13 @@ import type { Ui } from "./web/context.ts";
 export async function boot(ui: Ui, clientDir?: URL) {
   const cfg = loadConfig();
   const db = await openDb(cfg.databaseUrl);
+  const storage = makeStorage(cfg.storage);
   const updates = new Updates(cfg.updates, cfg.version);
   updates.start();
-  return { cfg, app: createApp(cfg, db, makeStorage(cfg.storage), { ui, clientDir }, { updates }) };
+  // Full-text search needs each page's text; pages from before it, or from an older release, are read in the background.
+  void new Artifacts(db, storage, cfg.maxUploadBytes)
+    .fillPageText()
+    .then((n) => n && console.log(`Search: read the text of ${n} page${n === 1 ? "" : "s"}`))
+    .catch((e) => console.error("Search: couldn't read page text:", e));
+  return { cfg, app: createApp(cfg, db, storage, { ui, clientDir }, { updates }) };
 }

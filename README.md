@@ -132,7 +132,9 @@ curl -X POST https://artifacts.example.com/api/artifacts/<id>/versions \
   -H "Authorization: Bearer $OA_KEY" -F note="Shorter intro" -F file=@index.html
 ```
 
-`GET /api/artifacts?q=&project=&agent=&tag=` lists and `GET /api/artifacts/<id>` reads.
+`GET /api/artifacts?q=&project=&agent=&tag=&sort=` lists and `GET /api/artifacts/<id>` reads. `q` finds words in
+the title, summary, project or page text, in any order (`"a phrase"`, `-without`, `a or b` work too); results are
+newest first, or best match first with `sort=relevance`.
 Pages may contain HTML, CSS, JS, JSON, text, images and fonts: up to 200 files and
 `MAX_UPLOAD_MB` (10 MB by default) per version.
 

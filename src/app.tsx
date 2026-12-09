@@ -265,7 +265,7 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
   app.get("/api/artifacts", async (c) => {
     if (!(await actorFor(c))) return unauthorized(c);
     const q = c.req.query();
-    const rows = await artifacts.list({ q: q.q, project: q.project, agent: q.agent, tag: q.tag, limit: Number(q.limit ?? 50) });
+    const rows = await artifacts.list({ q: q.q, project: q.project, agent: q.agent, tag: q.tag, limit: Number(q.limit ?? 50), sort: q.sort === "relevance" ? "relevance" : undefined });
     return c.json({ artifacts: rows.map(view) });
   });
   app.get("/api/projects", async (c) => {

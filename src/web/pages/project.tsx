@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { PageLink, SearchLink } from "@/components/links";
 import { AppShell } from "@/components/shell";
-import { AvatarStack, LayoutToggle, PageGrid, PageRows, Pager, Panel, SortMenu, useLayout } from "@/components/bits";
+import { AvatarStack, LayoutToggle, PageGrid, PageRows, Pager, Panel, SortMenu, sortIn, sortParam, sortsFor, useLayout } from "@/components/bits";
 import { CheckList, SearchBox, TagChips, toggle } from "@/components/filters";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { projectVars } from "@/lib/colors";
@@ -37,7 +37,7 @@ export default function ProjectPage(props: ProjectProps) {
   const label = p.name ?? "No project";
   const agents = f.agent ?? [];
   const tags = f.tag ?? [];
-  const sort = f.sort ?? "updated";
+  const sort = sortIn(f);
   /** The search for the same screen with some filters changed; any change goes back to the first page. */
   const search = (over: ProjectSearch): ProjectSearch => ({ ...f, offset: undefined, ...over });
   const filtered = !!(f.q || agents.length || tags.length);
@@ -125,7 +125,7 @@ export default function ProjectPage(props: ProjectProps) {
             <span className="text-lg font-semibold">{capped ? `${atLeast(total, true)} pages` : plural(total, "page")}</span>
             <span className="text-muted-foreground">· {f.q ? `matching “${f.q}”, ` : ""}{scope}</span>
             <div className="ml-auto flex items-center gap-2">
-              <SortMenu value={sort} searchFor={(s) => search({ sort: s === "updated" ? undefined : (s as Sort) })} />
+              <SortMenu value={sort} options={sortsFor(!!f.q)} searchFor={(s) => search({ sort: sortParam(s, !!f.q) })} />
               <LayoutToggle value={layout} onChange={setLayout} />
             </div>
           </div>
