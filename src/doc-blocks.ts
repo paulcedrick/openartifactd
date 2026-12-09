@@ -44,9 +44,20 @@ export class DocEditError extends Error {
 }
 
 let server: Promise<ServerBlockNoteEditor> | null = null;
-/** BlockNote for blocks, Yjs and ProseMirror conversions, which need no DOM. Loaded on first use. */
+/**
+ * BlockNote for blocks, Yjs and ProseMirror conversions, which need no DOM. Loaded on first use.
+ *
+ * Its schema must know every mark people's editors write: y-prosemirror deletes a text run it can't read (it takes it
+ * for a conflict), so reading a doc with a schema that lacks the comment mark would erase the commented words. The
+ * comments extension is here for its mark; its thread store is never used.
+ */
 export function blockEditor(): Promise<ServerBlockNoteEditor> {
-  server ??= import("@blocknote/server-util").then(({ ServerBlockNoteEditor }) => ServerBlockNoteEditor.create() as ServerBlockNoteEditor);
+  server ??= Promise.all([import("@blocknote/server-util"), import("@blocknote/core/comments"), import("@blocknote/core/yjs")]).then(
+    ([{ ServerBlockNoteEditor }, { CommentsExtension, DefaultThreadStoreAuth }, { YjsThreadStore }]) => {
+      const threadStore = new YjsThreadStore("server", new Y.Doc().getMap("threads"), new DefaultThreadStoreAuth("server", "editor"));
+      return ServerBlockNoteEditor.create({ extensions: [CommentsExtension({ threadStore, resolveUsers: async () => [] })] } as never) as ServerBlockNoteEditor;
+    },
+  );
   return server;
 }
 
@@ -152,7 +163,7 @@ export function leadTitle(blocks: Block[]): string | undefined {
 const CONTAINER = "blockContainer";
 const GROUP = "blockGroup";
 
-function findContainer(el: Y.XmlFragment | Y.XmlElement, id: string): Y.XmlElement | null {
+export function findContainer(el: Y.XmlFragment | Y.XmlElement, id: string): Y.XmlElement | null {
   for (const child of el.toArray()) {
     if (!(child instanceof Y.XmlElement)) continue;
     if (child.nodeName === CONTAINER && child.getAttribute("id") === id) return child;
@@ -321,5 +332,16 @@ export async function applyOps(doc: Y.Doc, ops: Op[], origin: unknown = "agent")
         if (!replaceText(root, o.text, o.with)) throw new DocEditError(`"${o.text}" isn't in the doc${o.in ? ` block ${o.in}` : ""}.`);
       }
     });
+  }, origin);
+}
+
+/**
+ * Puts a saved version's blocks back as the live doc. A deliberate whole-doc change: blocks that are the same stay as
+ * they are, and the rest become the version's.
+ */
+export async function restoreBlocks(doc: Y.Doc, blocks: Block[], origin: unknown): Promise<void> {
+  const pm = (await blockEditor())._blocksToProsemirrorNode((blocks.length ? blocks : [{ type: "paragraph" }]) as never) as PmNode;
+  doc.transact(() => {
+    updateYFragment(doc, doc.getXmlFragment(FRAGMENT), pm, { mapping: new Map(), isOMark: new Map() });
   }, origin);
 }

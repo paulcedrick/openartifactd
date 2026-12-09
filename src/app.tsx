@@ -348,6 +348,68 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
     return r ? c.json({ version: r.version }) : c.json({ version: null, message: "Nothing changed since the last version." });
   });
 
+  /** A doc route for agents and people: checks who is asking and that the id is a doc, and turns errors into replies. */
+  const docRoute = (run: (c: Context<Env>, id: string, actor: Actor) => Promise<Response>) => async (c: Context<Env>) => {
+    const actor = await actorFor(c);
+    if (!actor) return unauthorized(c);
+    const id = c.req.param("id")!.toLowerCase();
+    if (!(await isDoc(id))) return c.json({ error: `No doc with id ${id}.` }, 404);
+    try {
+      return await run(c, id, actor);
+    } catch (e) {
+      return docError(c, e);
+    }
+  };
+  const body = async (c: Context<Env>) => ((await c.req.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
+
+  // Comments: threads on words in the doc, the same ones people make in the editor.
+  app.get("/api/docs/:id/comments", docRoute(async (c, id) => c.json({ threads: await docs.comments(id, { resolved: c.req.query("resolved") === "1" }) })));
+  app.post(
+    "/api/docs/:id/comments",
+    docRoute(async (c, id, actor) => {
+      const b = await body(c);
+      return c.json(await docs.comment(id, { block: String(b.block ?? ""), quote: typeof b.quote === "string" ? b.quote : undefined, markdown: String(b.markdown ?? "") }, actor), 201);
+    }),
+  );
+  app.post(
+    "/api/docs/:id/comments/:thread/replies",
+    docRoute(async (c, id, actor) => {
+      await docs.reply(id, c.req.param("thread")!, String((await body(c)).markdown ?? ""), actor);
+      return c.json({ ok: true }, 201);
+    }),
+  );
+  app.post(
+    "/api/docs/:id/comments/:thread/resolve",
+    docRoute(async (c, id, actor) => {
+      await docs.resolve(id, c.req.param("thread")!, (await body(c)).resolved !== false, actor);
+      return c.json({ ok: true });
+    }),
+  );
+
+  // History: an old version back as the live doc.
+  app.post(
+    "/api/docs/:id/restore",
+    docRoute(async (c, id, actor) => {
+      const v = Number((await body(c)).version);
+      if (!Number.isInteger(v) || v < 1) return c.json({ error: "Say which `version` to restore." }, 400);
+      const r = await docs.restore(id, v, actor);
+      return c.json({ version: r.version, url: `${cfg.appUrl}/a/${id}` });
+    }),
+  );
+
+  // Export: a version (or the live doc) as Markdown, to download.
+  app.get(
+    "/api/docs/:id/export.md",
+    docRoute(async (c, id) => {
+      const q = Number(c.req.query("v"));
+      const [a] = await db`select title, latest_version from artifacts where id = ${id}`;
+      const v = Number.isInteger(q) && q >= 1 && q <= a.latest_version ? q : null;
+      const md = v ? new TextDecoder().decode((await storage.get(fileKey(id, v, "index.md"))) ?? new Uint8Array()) : (await docs.read(id)).markdown + "\n";
+      const name = (String(a.title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "doc") + (v ? `-v${v}` : "") + ".md";
+      return c.body(md, 200, { "content-type": "text/markdown; charset=utf-8", "content-disposition": `attachment; filename="${name}"` });
+    }),
+  );
+
   // Images in docs: uploaded from the editor, shown only to signed-in people, from this host.
   const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
   app.post("/api/docs/:id/files", async (c) => {
