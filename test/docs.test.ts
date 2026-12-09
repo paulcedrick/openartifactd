@@ -359,6 +359,8 @@ test("comments: agents add, list, reply and resolve threads that people see in t
   expect(ours).toEqual(editorKey);
 
   await ctx.req(`/api/docs/${ctx.id}/comments/${thread}/replies`, json({ markdown: "The platform team." }, ctx.key));
+  // An agent edit applies blocks through the server's schema: it must keep the commented words and their mark.
+  await ctx.edit({ ops: [{ op: "find", text: "Goals", with: "Aims" }, { op: "insert", markdown: "More later." }] });
   let list = (await (await ctx.req(`/api/docs/${ctx.id}/comments`, { headers: auth })).json()) as { threads: { id: string; block: string; quote: string; comments: { by: string; markdown: string }[] }[] };
   expect(list.threads).toMatchObject([{ id: thread, block: goals.id, quote: "the team", comments: [{ by: "agent:claude-yuki", markdown: "Which **team**?" }, { markdown: "The platform team." }] }]);
   expect((await ctx.read()).markdown).toContain("written so the team can see them");
@@ -374,7 +376,7 @@ test("comments: agents add, list, reply and resolve threads that people see in t
   await ctx.app.docs.close();
   expect(await docs.sweep()).toBe(0);
   const [{ n }] = await ctx.db`select count(*)::int as n from versions where artifact_id = ${ctx.id}`;
-  expect(n).toBe(1);
+  expect(n).toBe(2);
   expect((await ctx.db`select dirty_since from doc_states where artifact_id = ${ctx.id}`)[0].dirty_since).toBeNull();
   await docs.close();
 });
