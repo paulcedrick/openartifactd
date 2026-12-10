@@ -253,9 +253,11 @@ export class Docs {
         if (await this.autoVersion(r.id, [...r.dirtyUsers])) made++;
       }
     }
+    // The database's clock, which also wrote updated_at: Postgres keeps microseconds, so a state saved in the same
+    // millisecond as a JS cutoff would look newer than it, and a clock difference between the two hosts would skew it.
     const rows = await this.db`
       select artifact_id as id, dirty_users from doc_states
-      where dirty_since is not null and updated_at <= ${new Date(cutoff)}`;
+      where dirty_since is not null and updated_at <= now() - ${this.autoVersionMs} * interval '1 millisecond'`;
     for (const row of rows as { id: string; dirty_users: (number | string)[] }[]) {
       if (this.rooms.has(row.id)) continue;
       if (await this.autoVersion(row.id, row.dirty_users.map(Number))) made++;
