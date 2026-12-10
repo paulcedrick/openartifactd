@@ -6,7 +6,7 @@
     {
       "name": "openartifactd",
       "source": "./plugins/claude-code",
-      "description": "Publish, read and edit pages on your openartifactd server"
+      "description": "Publish, read and edit pages, and write docs with people, on your openartifactd server"
     }
   ]
 }

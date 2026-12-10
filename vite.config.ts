@@ -7,7 +7,8 @@ import tailwindcss from "@tailwindcss/vite";
 // dist/server (the UI's request handler, which src/app.tsx calls after its own routes).
 export default defineConfig({
   resolve: { tsconfigPaths: true },
-  server: { port: 8787 },
+  // Doc sockets go to the Bun server that src/web/server-entry.ts starts in dev.
+  server: { port: 8787, proxy: { "/collab": { target: `http://localhost:${process.env.DEV_SOCKET_PORT ?? 8789}`, ws: true } } },
   plugins: [tailwindcss(), tanstackStart({ srcDirectory: "src/web", server: { entry: "server-entry.ts" } }), viteReact()],
   ssr: { external: ["bun"] },
   build: { rollupOptions: { external: ["bun"] } },

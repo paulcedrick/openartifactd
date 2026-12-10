@@ -1,7 +1,10 @@
-import { Link } from "@tanstack/react-router";
+import { ClientOnly, Link, useRouter } from "@tanstack/react-router";
 import { PageLink, ProjectLink } from "@/components/links";
-import { useState } from "react";
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ExternalLinkIcon, HomeIcon, LinkIcon, MonitorIcon, PanelRightIcon, SearchIcon, SmartphoneIcon, TabletIcon } from "lucide-react";
+import { lazy, Suspense, useCallback, useState } from "react";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ExternalLinkIcon, FileTextIcon, HomeIcon, LinkIcon, MonitorIcon, PanelRightIcon, SearchIcon, SmartphoneIcon, TabletIcon } from "lucide-react";
+import { DocLines } from "@/components/bits";
+import { SaveVersion } from "@/components/save-version";
+import type { Presence, Status } from "@/components/doc-editor";
 import { AppShell, useCommandMenu } from "@/components/shell";
 import { CommandMenu } from "@/components/command-menu";
 import { AgentAvatar, PageThumb } from "@/components/bits";
@@ -19,19 +22,25 @@ type Version = { version: number; entry: string; files: { path: string; size: nu
 
 export type ViewerProps = {
   shell: Shell;
-  artifact: { id: string; title: string; project: string | null; tags: string[]; latest_version: number; agent: string | null; created_at: When; updated_at: When; versions: Version[] };
+  artifact: { id: string; kind: "page" | "doc"; title: string; project: string | null; tags: string[]; latest_version: number; agent: string | null; created_at: When; updated_at: When; versions: Version[] };
   version: number;
+  /** For a doc: whether this is the live doc, or the saved blocks of an older version. */
+  doc: { live: boolean; blocks: string | null } | null;
   frameUrl: string;
   link: string;
-  more: { id: string; title: string; updated_at: When }[];
+  more: { id: string; kind: "page" | "doc"; title: string; updated_at: When }[];
 };
 
 type Width = "full" | "tablet" | "phone";
 const WIDTHS: Record<Width, string> = { full: "100%", tablet: "820px", phone: "390px" };
+// The editor is only downloaded on a doc's screen, and only in the browser.
+const LiveDoc = lazy(() => import("@/components/doc-editor").then((m) => ({ default: m.LiveDoc })));
+const SavedDoc = lazy(() => import("@/components/doc-editor").then((m) => ({ default: m.SavedDoc })));
+
 const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads";
 
 export default function Viewer(props: ViewerProps) {
-  const { shell, artifact: a, frameUrl, link, more } = props;
+  const { shell, artifact: a, frameUrl, link, more, doc } = props;
   const now = shell.now;
   const v = a.versions.find((x) => x.version === props.version) ?? a.versions[0]!;
   const by = (x: Version) => x.agent ?? x.user_login ?? "unknown";
@@ -40,6 +49,14 @@ export default function Viewer(props: ViewerProps) {
   const [cmd, setCmd] = useCommandMenu();
   const copy = () => copyText(link, `Link to v${v.version} copied`);
   const versionLabel = (x: Version) => (x.version === a.latest_version ? "latest" : ago(x.created_at, now));
+  const [status, setStatus] = useState<Status>("connecting");
+  const [people, setPeople] = useState<Presence>([]);
+  const [liveTitle, setLiveTitle] = useState<string | null>(null);
+  const onTitle = useCallback((t: string | null) => setLiveTitle(t), []);
+  const router = useRouter();
+  // A version made elsewhere (an agent's edit, a quiet spell, someone's Save version): reload the version list.
+  const onVersion = useCallback((n: number) => void (n > a.latest_version && router.invalidate()), [a.latest_version, router]);
+  const title = (doc?.live && liveTitle) || a.title;
 
   return (
     <AppShell shell={shell} active={null} bare>
@@ -71,12 +88,14 @@ export default function Viewer(props: ViewerProps) {
                 /
               </li>
               <li className="min-w-0 max-lg:w-full">
-                <strong className="block truncate font-semibold" aria-current="page">
-                  {a.title}
+                <strong className="flex min-w-0 items-center gap-1.5 font-semibold" aria-current="page">
+                  {doc && <FileTextIcon className="size-4 shrink-0 text-primary" aria-label="Doc" />}
+                  <span className="truncate">{title}</span>
                 </strong>
               </li>
             </ol>
           </nav>
+          {doc?.live && <LiveState status={status} people={people} />}
           <DropdownMenu>
             <DropdownMenuTrigger aria-label="Version" className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-9 shrink-0 gap-2 font-mono")}>
               v{v.version}
@@ -88,7 +107,7 @@ export default function Viewer(props: ViewerProps) {
                 <DropdownMenuItem key={x.version} render={<PageLink id={a.id} version={x.version === a.latest_version ? undefined : x.version} />} className="items-start">
                   <span className="w-8 font-mono font-semibold text-primary">v{x.version}</span>
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate">{x.note ?? (x.version === 1 ? "First version" : "No note")}</span>
+                    <span className="truncate">{noteOf(x)}</span>
                     <span className="text-xs text-muted-foreground">
                       {by(x)} · {ago(x.created_at, now)}
                     </span>
@@ -98,7 +117,9 @@ export default function Viewer(props: ViewerProps) {
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
+          {doc?.live && <SaveVersion id={a.id} className="max-sm:hidden" />}
           <div className="hidden items-center gap-2 lg:flex">
+            {!doc && (
             <ToggleGroup aria-label="Frame width" value={[width]} onValueChange={(x) => x[0] && setWidth(x[0] as Width)} spacing={0} className="rounded-lg bg-secondary p-0.5">
               {(
                 [
@@ -112,16 +133,19 @@ export default function Viewer(props: ViewerProps) {
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
+            )}
             <IconButton label="Search (⌘K)" onClick={() => setCmd(true)}>
               <SearchIcon />
             </IconButton>
             <IconButton label="Copy link" onClick={copy}>
               <LinkIcon />
             </IconButton>
-            <a href={frameUrl} target="_blank" rel="noopener" className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-9")}>
-              Open full page
-              <ExternalLinkIcon />
-            </a>
+            {!doc && (
+              <a href={frameUrl} target="_blank" rel="noopener" className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-9")}>
+                Open full page
+                <ExternalLinkIcon />
+              </a>
+            )}
             <IconButton label={details ? "Hide details" : "Show details"} onClick={() => setDetails((d) => !d)} pressed={details}>
               <PanelRightIcon />
             </IconButton>
@@ -129,6 +153,31 @@ export default function Viewer(props: ViewerProps) {
         </header>
 
         <div className="flex min-h-0 flex-1 max-lg:flex-col">
+          {doc ? (
+            <div className="min-w-0 flex-1 overflow-auto bg-card max-lg:min-h-[72svh] max-lg:flex-none">
+              {!doc.live && (
+                <div role="status" className="sticky top-0 z-10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b bg-amber-50 px-4 py-2 text-[13px] text-amber-950 dark:bg-amber-950/60 dark:text-amber-100">
+                  <span>
+                    You're reading v{v.version}, saved {ago(v.created_at, now)} by {by(v)}. Old versions can't be edited.
+                  </span>
+                  <PageLink id={a.id} className="font-medium underline underline-offset-2">
+                    Go to the live doc
+                  </PageLink>
+                </div>
+              )}
+              <article className="mx-auto w-full max-w-[860px] px-1 pt-10 pb-[30vh] sm:px-6 lg:pt-14">
+                <ClientOnly fallback={<DocLines />}>
+                  <Suspense fallback={<DocLines />}>
+                    {doc.live ? (
+                      <LiveDoc key={a.id} id={a.id} login={shell.user?.login ?? "guest"} onStatus={setStatus} onPresence={setPeople} onTitle={onTitle} onVersion={onVersion} />
+                    ) : (
+                      <SavedDoc key={v.version} blocks={savedBlocks(doc.blocks)} />
+                    )}
+                  </Suspense>
+                </ClientOnly>
+              </article>
+            </div>
+          ) : (
           <div className="flex min-w-0 flex-1 justify-center overflow-auto bg-muted/60 p-2.5 max-lg:h-[72svh] max-lg:flex-none lg:p-4">
             <iframe
               src={frameUrl}
@@ -140,6 +189,7 @@ export default function Viewer(props: ViewerProps) {
               className="h-full max-w-full rounded-[10px] border-0 bg-white shadow-[0_1px_3px_rgba(0,0,0,.08)] transition-[width] duration-200"
             />
           </div>
+          )}
           <aside
             aria-label="Details"
             className={cn(
@@ -152,14 +202,18 @@ export default function Viewer(props: ViewerProps) {
                 <LinkIcon />
                 Copy link
               </Button>
-              <a href={frameUrl} target="_blank" rel="noopener" className={cn(buttonVariants({ size: "lg" }), "h-11")}>
-                Open full page
-              </a>
+              {doc ? (
+                doc.live && <SaveVersion id={a.id} className="h-11" />
+              ) : (
+                <a href={frameUrl} target="_blank" rel="noopener" className={cn(buttonVariants({ size: "lg" }), "h-11")}>
+                  Open full page
+                </a>
+              )}
             </div>
             <section className="flex flex-col gap-3">
               <h2 className="font-semibold">About</h2>
               <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-[13px]">
-                <dt className="text-muted-foreground">Published by</dt>
+                <dt className="text-muted-foreground">{doc ? "Saved by" : "Published by"}</dt>
                 <dd className="flex min-w-0 items-center gap-1.5">
                   <AgentAvatar name={by(v)} size={18} ring="" />
                   <span className="truncate">{by(v)}</span>
@@ -172,10 +226,8 @@ export default function Viewer(props: ViewerProps) {
                     {a.project ?? "No project"}
                   </ProjectLink>
                 </dd>
-                <dt className="text-muted-foreground">Files</dt>
-                <dd>
-                  {v.files.length} · {bytes(v.total_bytes)}
-                </dd>
+                <dt className="text-muted-foreground">{doc ? "Type" : "Files"}</dt>
+                <dd>{doc ? `Doc · ${bytes(v.total_bytes)}` : `${v.files.length} · ${bytes(v.total_bytes)}`}</dd>
                 <dt className="text-muted-foreground">ID</dt>
                 <dd className="font-mono">{a.id}</dd>
               </dl>
@@ -206,7 +258,7 @@ export default function Viewer(props: ViewerProps) {
                       >
                         <span className="font-mono text-[13px] font-semibold text-primary">v{x.version}</span>
                         <span className="flex min-w-0 flex-col">
-                          <span className="truncate">{x.note ?? (x.version === 1 ? "First version" : "No note")}</span>
+                          <span className="truncate">{noteOf(x)}</span>
                           <span className="text-[13px] text-muted-foreground">
                             {by(x)} · {ago(x.created_at, now)}
                           </span>
@@ -222,7 +274,7 @@ export default function Viewer(props: ViewerProps) {
                 <h2 className="mb-1 font-semibold">More in {a.project ?? "No project"}</h2>
                 {more.map((m) => (
                   <PageLink key={m.id} id={m.id} className="flex items-center gap-2.5 rounded-lg py-1.5 hover:text-primary">
-                    <PageThumb id={m.id} compact className="h-8 w-11 shrink-0 rounded-[5px] p-1!" />
+                    <PageThumb id={m.id} kind={m.kind} compact className="h-8 w-11 shrink-0 rounded-[5px] p-1!" />
                     <span className="flex min-w-0 flex-col">
                       <span className="truncate font-medium">{m.title}</span>
                       <span className="text-[13px] text-muted-foreground">{ago(m.updated_at, now)}</span>
@@ -239,6 +291,50 @@ export default function Viewer(props: ViewerProps) {
       </div>
       <CommandMenu open={cmd} onOpenChange={setCmd} />
     </AppShell>
+  );
+}
+
+/** An old version's blocks; one that was empty says so instead of showing nothing. */
+const savedBlocks = (json: string | null): unknown[] => {
+  const blocks = JSON.parse(json ?? "[]") as { content?: unknown; children?: unknown[] }[];
+  const empty = blocks.every((b) => Array.isArray(b.content) && !b.content.length && !b.children?.length);
+  return empty ? [{ type: "paragraph", content: [{ type: "text", text: "This version was empty.", styles: { italic: true } }] }] : blocks;
+};
+
+const noteOf = (x: Version) => x.note ?? (x.version === 1 ? "First version" : "No note");
+
+/** Who has the doc open, and whether edits are reaching the server. */
+function LiveState({ status, people }: { status: Status; people: Presence }) {
+  const label = status === "live" ? "Live" : status === "connecting" ? "Connecting" : "Offline";
+  const tip =
+    status === "live"
+      ? "Changes save as you type. A version is kept after 10 quiet minutes, or when you save one."
+      : status === "connecting"
+        ? "Connecting to the doc"
+        : "Offline. Keep typing: your changes sync when the connection is back.";
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      <span className="flex max-sm:hidden" aria-label={`${people.length} here: ${people.map((p) => p.name).join(", ")}`}>
+        {people.slice(0, 4).map((p, i) => (
+          <span key={p.name} title={p.self ? `${p.name} (you)` : p.name} className={cn("rounded-full ring-2", i && "-ml-1.5")} style={{ ["--tw-ring-color" as string]: p.color }}>
+            <AgentAvatar name={p.name} size={24} ring="border-2 border-card" />
+          </span>
+        ))}
+      </span>
+      <Tooltip>
+        <TooltipTrigger
+          render={<span role="status" />}
+          className={cn(
+            "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium",
+            status === "live" ? "bg-primary/10 text-primary" : status === "connecting" ? "bg-muted text-muted-foreground" : "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-100",
+          )}
+        >
+          <span className={cn("size-1.5 rounded-full bg-current", status === "connecting" && "animate-pulse")} aria-hidden="true" />
+          {label}
+        </TooltipTrigger>
+        <TooltipContent className="max-w-64">{tip}</TooltipContent>
+      </Tooltip>
+    </div>
   );
 }
 

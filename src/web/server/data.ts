@@ -4,6 +4,7 @@ import { notFound, redirect } from "@tanstack/react-router";
 import { safeNext } from "../../auth.ts";
 import { accessNote, contentOrigin } from "../../config.ts";
 import { makeViewToken } from "../../crypto.ts";
+import { fileKey } from "../../storage.ts";
 import type { UiContext } from "../context";
 import { layoutCookie, type Layout } from "../lib/urls";
 import { everythingSearch, homeSearch, loginSearch, projectSearch, viewerSearch } from "../lib/search";
@@ -102,9 +103,9 @@ export const everythingData = createServerFn({ method: "GET" })
   .handler(async ({ context, data: f }) => {
     const { artifacts } = context.svc;
     const offset = f.offset ?? 0;
-    const narrowed = !!(f.q || f.project?.length || f.none || f.agent?.length || f.tag?.length);
+    const narrowed = !!(f.q || f.kind?.length || f.project?.length || f.none || f.agent?.length || f.tag?.length);
     const [list, facets] = await Promise.all([
-      artifacts.search({ q: f.q, projects: f.project, noProject: f.none, agents: f.agent, tags: f.tag, sort: f.sort, limit: PAGE_SIZE, offset, count: narrowed }),
+      artifacts.search({ q: f.q, kinds: f.kind, projects: f.project, noProject: f.none, agents: f.agent, tags: f.tag, sort: f.sort, limit: PAGE_SIZE, offset, count: narrowed }),
       artifacts.facets(),
     ]);
     // Unfiltered, everything matches: the facet total is exact and already loaded.
@@ -127,16 +128,41 @@ export const viewerData = createServerFn({ method: "GET" })
     const more = (await artifacts.search(a.project === null ? { noProject: true, limit: 4 } : { projects: [a.project], limit: 4 })).items
       .filter((x) => x.id !== a.id)
       .slice(0, 3)
-      .map((x) => ({ id: x.id, title: x.title, updated_at: x.updated_at }));
+      .map((x) => ({ id: x.id, kind: x.kind, title: x.title, updated_at: x.updated_at }));
+    // A doc: the latest version is the live doc, edited over /collab; an older one is its saved blocks.
+    let doc: { live: boolean; blocks: string | null } | null = null;
+    if (a.kind === "doc") {
+      const live = v.version === a.latest_version;
+      const raw = live ? null : await context.svc.storage.get(fileKey(a.id, v.version, "doc.json"));
+      doc = { live, blocks: raw ? new TextDecoder().decode(raw) : null };
+    }
     return {
       shell: shellOf(context),
       artifact: a,
       version: v.version,
+      doc,
       frameUrl: `${contentOrigin(cfg, a.id)}/t/${makeViewToken(cfg.secret, a.id, v.version)}/${v.entry}`,
       link: `${cfg.appUrl}/a/${a.id}${v.version === a.latest_version ? "" : `?v=${v.version}`}`,
       more,
     };
   });
+
+/** "Save version" on a doc: the live doc as the next version, with the person's note. */
+export const saveDocVersion = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .validator((input: { id: string; note?: string }) => ({ id: String(input.id), note: String(input.note ?? "").trim().slice(0, 500) || null }))
+  .handler(async ({ context, data }) => {
+    const { artifacts, docs } = context.svc;
+    const a = await artifacts.get(data.id);
+    if (!a || a.kind !== "doc") throw notFound();
+    return docs.saveVersion(a.id, { userId: context.user!.id }, data.note);
+  });
+
+/** "New doc": an empty doc in a project, made by the person. */
+export const createDoc = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .validator((input: { project?: string | null }) => ({ project: input.project ? String(input.project).slice(0, 100) : null }))
+  .handler(({ context, data }) => context.svc.docs.create({ title: "Untitled doc", markdown: "", project: data.project }, { userId: context.user!.id }));
 
 export const keysData = createServerFn({ method: "GET" })
   .middleware([signedIn])
