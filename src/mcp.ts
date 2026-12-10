@@ -6,6 +6,7 @@ import { PublishError } from "./artifacts.ts";
 import { fromJson } from "./publish-input.ts";
 import { fileKey, type Storage } from "./storage.ts";
 import { DocEditError, type Docs, type Op } from "./docs.ts";
+import type { ThreadView } from "./doc-comments.ts";
 import { UPLOAD_TTL_MINUTES, type UploadMeta, type Uploads } from "./uploads.ts";
 
 /** read_artifact returns text files inline up to this many bytes in total. */
@@ -174,7 +175,48 @@ export const tools = (site: string) => [
       required: ["id", "ops"],
     },
   },
+  {
+    name: "list_comments",
+    description:
+      "The comment threads on a doc, made by people in the editor or by agents: each with its id, the block and words it is on, and its comments as Markdown. " +
+      "Open threads only, unless resolved is true. Use it when someone asks you to look at, answer or act on comments.",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, resolved: { type: "boolean", description: "Include resolved threads." } }, required: ["id"] },
+  },
+  {
+    name: "add_comment",
+    description:
+      "Start a comment thread on a doc, on a block (an id from read_doc) or on some words in it. People see it beside the text, and can reply or resolve it. " +
+      "Use it to raise a question or suggest a change without making it; to make the change, use edit_doc.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        block: { type: "string", description: "The block's id from read_doc." },
+        quote: { type: "string", description: "Words in that block to put the comment on, exactly as written. Default: the whole block." },
+        markdown: { type: "string", description: "The comment." },
+      },
+      required: ["id", "block", "markdown"],
+    },
+  },
+  {
+    name: "reply_comment",
+    description: "Reply in a comment thread on a doc (thread ids come from list_comments or read_doc).",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, thread: { type: "string" }, markdown: { type: "string" } }, required: ["id", "thread", "markdown"] },
+  },
+  {
+    name: "resolve_comment",
+    description: "Resolve a comment thread on a doc once it is dealt with (or reopen it with resolved: false).",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, thread: { type: "string" }, resolved: { type: "boolean", description: "Default true." } }, required: ["id", "thread"] },
+  },
 ];
+
+/** Threads as text for agents: where each is, and what was said. */
+function threadsText(threads: ThreadView[]): string[] {
+  return threads.flatMap((t) => [
+    `[thread ${t.id}${t.resolved ? ", resolved" : ""}] on ${t.block ? `block ${t.block}` : "deleted text"}${t.quote ? `: "${t.quote}"` : ""}`,
+    ...t.comments.map((c) => `  ${c.by.replace(/^agent:/, "")} (${c.at.slice(0, 16).replace("T", " ")}): ${c.markdown.replace(/\n/g, "\n    ")}`),
+  ]);
+}
 
 const TEXT_TYPE = /^(text\/|application\/json|image\/svg\+xml)/;
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
@@ -309,7 +351,7 @@ export class McpServer {
         const url = `${this.appUrl}/a/${r.id}`;
         return text(`Created ${url} (id ${r.id}). Read it with read_doc before editing it with edit_doc.`, { id: r.id, version: r.version, url });
       }
-      if (name === "read_doc" || name === "edit_doc") {
+      if (name === "read_doc" || name === "edit_doc" || name.endsWith("_comment") || name === "list_comments") {
         const a = await this.artifacts.get(String(args.id ?? ""));
         if (!a) return text(`No artifact with id ${args.id}.`, undefined, true);
         if (a.kind !== "doc") return text(`${a.id} is a page, not a doc. Use read_artifact, and publish a new version with start_upload.`, undefined, true);
@@ -325,7 +367,25 @@ export class McpServer {
             "===== Whole doc as Markdown =====",
             d.markdown,
           ];
+          const open = await this.deps.docs.comments(a.id);
+          if (open.length) out.push("", `===== Open comments (${open.length}): reply_comment, resolve_comment =====`, ...threadsText(open));
           return text(out.join("\n"), d);
+        }
+        if (name === "list_comments") {
+          const threads = await this.deps.docs.comments(a.id, { resolved: args.resolved === true });
+          return text(threads.length ? threadsText(threads).join("\n") : "No open comments.", { threads });
+        }
+        if (name === "add_comment") {
+          const r = await this.deps.docs.comment(a.id, { block: String(args.block ?? ""), quote: str(args.quote), markdown: String(args.markdown ?? "") }, actor);
+          return text(`Comment added (thread ${r.thread}) on ${url}.`, r);
+        }
+        if (name === "reply_comment") {
+          await this.deps.docs.reply(a.id, String(args.thread ?? ""), String(args.markdown ?? ""), actor);
+          return text(`Replied in thread ${args.thread}.`);
+        }
+        if (name === "resolve_comment") {
+          await this.deps.docs.resolve(a.id, String(args.thread ?? ""), args.resolved !== false, actor);
+          return text(`Thread ${args.thread} ${args.resolved === false ? "reopened" : "resolved"}.`);
         }
         const r = await this.deps.docs.edit(a.id, (Array.isArray(args.ops) ? args.ops : []) as Op[], actor, str(args.note) ?? null);
         return text(`Saved version ${r.version} of ${url}.`, { id: a.id, version: r.version, rev: r.rev, url });

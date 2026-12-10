@@ -31,10 +31,12 @@ import {
   liveTitle,
   markdownToBlocks,
   readBlocks,
+  restoreBlocks,
   walk,
   type Block,
   type Op,
 } from "./doc-blocks.ts";
+import { addThread, listThreads, reply, resolve, type ThreadView } from "./doc-comments.ts";
 
 /** Saved this long after the last change. */
 const SAVE_MS = 1000;
@@ -129,7 +131,7 @@ export class Docs {
                        ${actor.keyId ?? null}, ${actor.userId ?? null})`;
       await tx`insert into doc_states (artifact_id, state) values (${id}, ${state})`;
     });
-    const v = await this.snapshot(id, actor, input.note?.trim() || null);
+    const v = (await this.snapshot(id, actor, input.note?.trim() || null))!;
     return { id, version: v.version };
   }
 
@@ -158,8 +160,74 @@ export class Docs {
       this.idle(r);
     }
     await this.save(r);
-    const v = await this.snapshot(id, actor, note?.trim() || null);
+    const v = (await this.snapshot(id, actor, note?.trim() || null))!;
     return { version: v.version, rev: r.rev };
+  }
+
+  /** Puts an old version back as the live doc, and saves that as a new version. */
+  async restore(id: string, version: number, actor: Actor): Promise<{ version: number }> {
+    const raw = await this.storage.get(fileKey(id, version, "doc.json"));
+    if (!raw) throw new PublishError(`No version ${version} of ${id}.`, 404);
+    const r = await this.open(id);
+    try {
+      await restoreBlocks(r.doc, JSON.parse(new TextDecoder().decode(raw)) as Block[], "restore");
+    } finally {
+      this.idle(r);
+    }
+    await this.save(r);
+    return (await this.snapshot(id, actor, `Restored v${version}`))!;
+  }
+
+  // ----- comments -----
+
+  /** Who a comment is from: a person's login, or an agent's key name after "agent:". */
+  private async author(actor: Actor): Promise<string> {
+    if (actor.keyId) {
+      const [k] = await this.db`select label from api_keys where id = ${actor.keyId}`;
+      return `agent:${k?.label ?? "agent"}`;
+    }
+    const [u] = await this.db`select login from users where id = ${actor.userId ?? 0}`;
+    return u?.login ?? "someone";
+  }
+
+  async comments(id: string, opts: { resolved?: boolean } = {}): Promise<ThreadView[]> {
+    const r = await this.open(id);
+    this.idle(r);
+    return listThreads(r.doc, opts);
+  }
+
+  async comment(id: string, input: { block: string; quote?: string; markdown: string }, actor: Actor): Promise<{ thread: string }> {
+    const body = await this.commentBody(input.markdown);
+    const r = await this.open(id);
+    try {
+      return { thread: addThread(r.doc, String(input.block ?? ""), input.quote || undefined, body, await this.author(actor), "agent") };
+    } finally {
+      this.idle(r);
+    }
+  }
+
+  async reply(id: string, thread: string, markdown: string, actor: Actor): Promise<void> {
+    const body = await this.commentBody(markdown);
+    const r = await this.open(id);
+    try {
+      reply(r.doc, thread, body, await this.author(actor), "agent");
+    } finally {
+      this.idle(r);
+    }
+  }
+
+  async resolve(id: string, thread: string, resolved: boolean, actor: Actor): Promise<void> {
+    const r = await this.open(id);
+    try {
+      resolve(r.doc, thread, resolved, await this.author(actor), "agent");
+    } finally {
+      this.idle(r);
+    }
+  }
+
+  private async commentBody(markdown: unknown): Promise<Block[]> {
+    if (typeof markdown !== "string" || !markdown.trim()) throw new DocEditError("Write the comment in `markdown`.");
+    return markdownToBlocks(markdown.trim());
   }
 
   /** Save version: whatever the doc holds now becomes a version. Refused when nothing changed since the last one. */
@@ -168,7 +236,7 @@ export class Docs {
     this.idle(r);
     if (!r.dirtySince) return null;
     await this.save(r);
-    return this.snapshot(id, actor, note?.trim() || null);
+    return this.snapshot(id, actor, note?.trim() || null, { unlessSame: true });
   }
 
   /**
@@ -182,33 +250,33 @@ export class Docs {
       const r = await p.catch(() => null);
       if (r?.dirtySince && r.lastChange <= cutoff) {
         await this.save(r);
-        await this.autoVersion(r.id, [...r.dirtyUsers]);
-        made++;
+        if (await this.autoVersion(r.id, [...r.dirtyUsers])) made++;
       }
     }
+    // The database's clock, which also wrote updated_at: Postgres keeps microseconds, so a state saved in the same
+    // millisecond as a JS cutoff would look newer than it, and a clock difference between the two hosts would skew it.
     const rows = await this.db`
       select artifact_id as id, dirty_users from doc_states
-      where dirty_since is not null and updated_at <= ${new Date(cutoff)}`;
+      where dirty_since is not null and updated_at <= now() - ${this.autoVersionMs} * interval '1 millisecond'`;
     for (const row of rows as { id: string; dirty_users: (number | string)[] }[]) {
       if (this.rooms.has(row.id)) continue;
-      await this.autoVersion(row.id, row.dirty_users.map(Number));
-      made++;
+      if (await this.autoVersion(row.id, row.dirty_users.map(Number))) made++;
     }
     return made;
   }
 
-  private async autoVersion(id: string, users: number[]) {
+  private async autoVersion(id: string, users: number[]): Promise<boolean> {
     const logins: string[] = users.length
       ? (await this.db`select login from users where id = any(${this.db.array(users, "int8")}::bigint[]) order by login`).map((u: { login: string }) => u.login)
       : [];
-    await this.snapshot(id, { userId: users[0] }, logins.length ? `Edits by ${logins.join(", ")}` : "Edits");
+    return !!(await this.snapshot(id, { userId: users[0] }, logins.length ? `Edits by ${logins.join(", ")}` : "Edits", { unlessSame: true }));
   }
 
   /**
    * Writes the doc as it stands as the next version: doc.json and index.md in storage, a versions row, and the
    * artifact's summary and search text.
    */
-  private async snapshot(id: string, actor: Actor, note: string | null): Promise<{ version: number }> {
+  private async snapshot(id: string, actor: Actor, note: string | null, opts: { unlessSame?: boolean } = {}): Promise<{ version: number } | null> {
     // The live doc when it is open here; else the saved state.
     const live = this.loaded(id);
     let blocks: Block[];
@@ -225,11 +293,21 @@ export class Docs {
       blocks = await readBlocks(doc);
       doc.destroy();
     }
+    const json = JSON.stringify(blocks);
+    // Only comments changed (they aren't part of a version): nothing to keep, and nothing left unsaved.
+    if (opts.unlessSame) {
+      const [a] = await this.db`select latest_version from artifacts where id = ${id}`;
+      const prev = a ? await this.storage.get(fileKey(id, a.latest_version, "doc.json")) : null;
+      if (prev && new TextDecoder().decode(prev) === json) {
+        await this.clearDirty(id, rev);
+        return null;
+      }
+    }
     const markdown = await blocksToMarkdown(blocks);
     const enc = new TextEncoder();
     const files = [
       { path: "index.md", data: enc.encode(markdown + "\n"), type: "text/markdown; charset=utf-8" },
-      { path: "doc.json", data: enc.encode(JSON.stringify(blocks)), type: "application/json" },
+      { path: "doc.json", data: enc.encode(json), type: "application/json" },
     ];
     const total = files.reduce((n, f) => n + f.data.byteLength, 0);
     const infos = files.map((f) => ({ path: f.path, size: f.data.byteLength, type: f.type }));
@@ -246,15 +324,7 @@ export class Docs {
       const title = leadTitle(blocks) ?? null;
       await tx`update artifacts set latest_version = ${version}, title = coalesce(${title}, title), summary = ${docSummary(blocks)}, body = ${docText(blocks).slice(0, 100_000)},
                  body_version = ${version}, updated_at = now() where id = ${id}`;
-      const r = this.loaded(id);
-      // Changes made while this version was being written stay unsaved, for the next one.
-      if (!r || r.rev === rev) {
-        await tx`update doc_states set dirty_since = null, dirty_users = '{}' where artifact_id = ${id}`;
-        if (r) {
-          r.dirtySince = null;
-          r.dirtyUsers.clear();
-        }
-      }
+      await this.clearDirty(id, rev, tx);
       this.artifacts.clearCache();
       return { version };
     });
@@ -263,7 +333,18 @@ export class Docs {
     return out;
   }
 
-  // ----- live documents in memory -----
+  /** Nothing left to put in a version. Changes made while a version was being written stay unsaved, for the next one. */
+  private async clearDirty(id: string, rev: number | null, db: Db = this.db) {
+    const r = this.loaded(id);
+    if (r && r.rev !== rev) return;
+    await db`update doc_states set dirty_since = null, dirty_users = '{}' where artifact_id = ${id}`;
+    if (r) {
+      r.dirtySince = null;
+      r.dirtyUsers.clear();
+    }
+  }
+
+    // ----- live documents in memory -----
 
   private loaded(id: string): Room | null {
     const p = this.rooms.get(id) as (Promise<Room> & { value?: Room }) | undefined;

@@ -130,11 +130,15 @@ export const viewerData = createServerFn({ method: "GET" })
       .slice(0, 3)
       .map((x) => ({ id: x.id, kind: x.kind, title: x.title, updated_at: x.updated_at }));
     // A doc: the latest version is the live doc, edited over /collab; an older one is its saved blocks.
-    let doc: { live: boolean; blocks: string | null } | null = null;
+    // An old version also brings the one before it, to show what changed.
+    let doc: { live: boolean; blocks: string | null; prev: string | null } | null = null;
     if (a.kind === "doc") {
       const live = v.version === a.latest_version;
-      const raw = live ? null : await context.svc.storage.get(fileKey(a.id, v.version, "doc.json"));
-      doc = { live, blocks: raw ? new TextDecoder().decode(raw) : null };
+      const read = async (n: number) => {
+        const raw = await context.svc.storage.get(fileKey(a.id, n, "doc.json"));
+        return raw ? new TextDecoder().decode(raw) : null;
+      };
+      doc = { live, blocks: live ? null : await read(v.version), prev: live || v.version === 1 ? null : await read(v.version - 1) };
     }
     return {
       shell: shellOf(context),
@@ -156,6 +160,17 @@ export const saveDocVersion = createServerFn({ method: "POST" })
     const a = await artifacts.get(data.id);
     if (!a || a.kind !== "doc") throw notFound();
     return docs.saveVersion(a.id, { userId: context.user!.id }, data.note);
+  });
+
+/** "Restore": an old version back as the live doc, saved as a new version. */
+export const restoreDocVersion = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .validator((input: { id: string; version: number }) => ({ id: String(input.id), version: Number(input.version) }))
+  .handler(async ({ context, data }) => {
+    const { artifacts, docs } = context.svc;
+    const a = await artifacts.get(data.id);
+    if (!a || a.kind !== "doc") throw notFound();
+    return docs.restore(a.id, data.version, { userId: context.user!.id });
   });
 
 /** "New doc": an empty doc in a project, made by the person. */

@@ -1,9 +1,9 @@
 import { ClientOnly, Link, useRouter } from "@tanstack/react-router";
 import { PageLink, ProjectLink } from "@/components/links";
 import { lazy, Suspense, useCallback, useState } from "react";
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ExternalLinkIcon, FileTextIcon, HomeIcon, LinkIcon, MonitorIcon, PanelRightIcon, SearchIcon, SmartphoneIcon, TabletIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, DownloadIcon, ExternalLinkIcon, FileDownIcon, FileTextIcon, MessageSquareIcon, PrinterIcon, HomeIcon, LinkIcon, MonitorIcon, PanelRightIcon, SearchIcon, SmartphoneIcon, TabletIcon } from "lucide-react";
 import { DocLines } from "@/components/bits";
-import { SaveVersion } from "@/components/save-version";
+import { RestoreVersion, SaveVersion } from "@/components/save-version";
 import type { Presence, Status } from "@/components/doc-editor";
 import { AppShell, useCommandMenu } from "@/components/shell";
 import { CommandMenu } from "@/components/command-menu";
@@ -25,7 +25,7 @@ export type ViewerProps = {
   artifact: { id: string; kind: "page" | "doc"; title: string; project: string | null; tags: string[]; latest_version: number; agent: string | null; created_at: When; updated_at: When; versions: Version[] };
   version: number;
   /** For a doc: whether this is the live doc, or the saved blocks of an older version. */
-  doc: { live: boolean; blocks: string | null } | null;
+  doc: { live: boolean; blocks: string | null; prev: string | null } | null;
   frameUrl: string;
   link: string;
   more: { id: string; kind: "page" | "doc"; title: string; updated_at: When }[];
@@ -57,11 +57,15 @@ export default function Viewer(props: ViewerProps) {
   // A version made elsewhere (an agent's edit, a quiet spell, someone's Save version): reload the version list.
   const onVersion = useCallback((n: number) => void (n > a.latest_version && router.invalidate()), [a.latest_version, router]);
   const title = (doc?.live && liveTitle) || a.title;
+  const [showChanges, setShowChanges] = useState(true);
+  const [commentsEl, setCommentsEl] = useState<HTMLElement | null>(null);
+  const [commentFilter, setCommentFilter] = useState<"open" | "resolved">("open");
+  const exportUrl = `/api/docs/${a.id}/export.md${doc?.live ? "" : `?v=${v.version}`}`;
 
   return (
     <AppShell shell={shell} active={null} bare>
-      <div className="flex h-svh flex-col max-lg:h-auto max-lg:min-h-svh">
-        <header className="flex items-center gap-2 border-b bg-card px-2 py-1.5 sm:gap-3 sm:px-4">
+      <div className="flex h-svh flex-col max-lg:h-auto max-lg:min-h-svh print:h-auto">
+        <header className="flex items-center gap-2 border-b bg-card px-2 py-1.5 sm:gap-3 sm:px-4 print:hidden">
           <ProjectLink name={a.project} aria-label={`Back to ${a.project ?? "No project"}`} className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-muted lg:hidden">
             <ChevronLeftIcon className="size-5" />
           </ProjectLink>
@@ -117,6 +121,24 @@ export default function Viewer(props: ViewerProps) {
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
+          {doc && (
+            <DropdownMenu>
+              <DropdownMenuTrigger aria-label="Export" className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-9 shrink-0 max-sm:hidden")}>
+                <DownloadIcon />
+                Export
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuItem render={<a href={exportUrl} download />}>
+                  <FileDownIcon />
+                  Markdown (.md)
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => window.print()}>
+                  <PrinterIcon />
+                  Print or save as PDF
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {doc?.live && <SaveVersion id={a.id} className="max-sm:hidden" />}
           <div className="hidden items-center gap-2 lg:flex">
             {!doc && (
@@ -154,24 +176,51 @@ export default function Viewer(props: ViewerProps) {
 
         <div className="flex min-h-0 flex-1 max-lg:flex-col">
           {doc ? (
-            <div className="min-w-0 flex-1 overflow-auto bg-card max-lg:min-h-[72svh] max-lg:flex-none">
+            <div className="min-w-0 flex-1 overflow-auto bg-card max-lg:min-h-[72svh] max-lg:flex-none print:overflow-visible">
               {!doc.live && (
-                <div role="status" className="sticky top-0 z-10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b bg-amber-50 px-4 py-2 text-[13px] text-amber-950 dark:bg-amber-950/60 dark:text-amber-100">
+                <div role="status" className="sticky top-0 z-10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 border-b bg-amber-50 px-4 py-2 text-[13px] text-amber-950 print:hidden dark:bg-amber-950/60 dark:text-amber-100">
                   <span>
                     You're reading v{v.version}, saved {ago(v.created_at, now)} by {by(v)}. Old versions can't be edited.
                   </span>
+                  {doc.prev && (
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={showChanges} onChange={(e) => setShowChanges(e.target.checked)} className="accent-amber-700" />
+                      Show changes from v{v.version - 1}
+                    </label>
+                  )}
+                  {doc.prev && showChanges && (
+                    <span className="flex items-center gap-2" aria-label="Key">
+                      <i className="size-2.5 rounded-sm bg-green-600" aria-hidden="true" />
+                      added
+                      <i className="size-2.5 rounded-sm bg-amber-600" aria-hidden="true" />
+                      changed
+                      <i className="size-2.5 rounded-sm bg-red-600" aria-hidden="true" />
+                      removed
+                    </span>
+                  )}
+                  <RestoreVersion id={a.id} version={v.version} />
                   <PageLink id={a.id} className="font-medium underline underline-offset-2">
                     Go to the live doc
                   </PageLink>
                 </div>
               )}
-              <article className="mx-auto w-full max-w-[860px] px-1 pt-10 pb-[30vh] sm:px-6 lg:pt-14">
+              <article className="mx-auto w-full max-w-[860px] px-1 pt-10 pb-[30vh] sm:px-6 lg:pt-14 print:p-0">
                 <ClientOnly fallback={<DocLines />}>
                   <Suspense fallback={<DocLines />}>
                     {doc.live ? (
-                      <LiveDoc key={a.id} id={a.id} login={shell.user?.login ?? "guest"} onStatus={setStatus} onPresence={setPeople} onTitle={onTitle} onVersion={onVersion} />
+                      <LiveDoc
+                        key={a.id}
+                        id={a.id}
+                        login={shell.user?.login ?? "guest"}
+                        onStatus={setStatus}
+                        onPresence={setPeople}
+                        onTitle={onTitle}
+                        onVersion={onVersion}
+                        comments={details ? commentsEl : null}
+                        commentFilter={commentFilter}
+                      />
                     ) : (
-                      <SavedDoc key={v.version} blocks={savedBlocks(doc.blocks)} />
+                      <SavedDoc key={v.version} blocks={savedBlocks(doc.blocks)} prev={showChanges && doc.prev ? (JSON.parse(doc.prev) as unknown[]) : null} />
                     )}
                   </Suspense>
                 </ClientOnly>
@@ -193,7 +242,7 @@ export default function Viewer(props: ViewerProps) {
           <aside
             aria-label="Details"
             className={cn(
-              "flex flex-col gap-6 overflow-y-auto bg-card p-5 max-lg:rounded-t-[20px] max-lg:shadow-[0_-10px_30px_rgba(0,0,0,.08)] lg:w-[340px] lg:shrink-0 lg:border-l",
+              "flex flex-col gap-6 overflow-y-auto bg-card p-5 print:hidden max-lg:rounded-t-[20px] max-lg:shadow-[0_-10px_30px_rgba(0,0,0,.08)] lg:w-[340px] lg:shrink-0 lg:border-l",
               !details && "lg:hidden",
             )}
           >
@@ -210,6 +259,25 @@ export default function Viewer(props: ViewerProps) {
                 </a>
               )}
             </div>
+            {doc?.live && (
+              <section className="flex flex-col gap-2 print:hidden" aria-labelledby="comments-h">
+                <div className="flex items-center justify-between">
+                  <h2 id="comments-h" className="flex items-center gap-1.5 font-semibold">
+                    <MessageSquareIcon className="size-4 text-primary" />
+                    Comments
+                  </h2>
+                  <ToggleGroup aria-label="Which comments" value={[commentFilter]} onValueChange={(x) => x[0] && setCommentFilter(x[0] as "open" | "resolved")} spacing={0} className="rounded-lg bg-secondary p-0.5">
+                    {(["open", "resolved"] as const).map((f) => (
+                      <ToggleGroupItem key={f} value={f} className="h-7 rounded-md! border-0 px-2.5 text-xs text-muted-foreground capitalize hover:bg-transparent data-pressed:bg-card data-pressed:text-foreground data-pressed:shadow-xs">
+                        {f}
+                      </ToggleGroupItem>
+                    ))}
+                  </ToggleGroup>
+                </div>
+                <div ref={setCommentsEl} className="doc-comments" />
+                <p className="text-[13px] text-muted-foreground">Select text and press the comment button to start a thread. Agents comment with add_comment.</p>
+              </section>
+            )}
             <section className="flex flex-col gap-3">
               <h2 className="font-semibold">About</h2>
               <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-[13px]">

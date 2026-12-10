@@ -331,3 +331,72 @@ test("the doc screen: the live doc, an old version read-only, a title from its f
   expect(docsOnly).not.toContain("Dashboard");
   expect(await page("/everything")).toContain("Dashboard");
 });
+
+test("comments: agents add, list, reply and resolve threads that people see in the editor, and they make no version", async () => {
+  const ctx = await withDoc();
+  const d = await ctx.read();
+  const goals = d.blocks[1]!;
+  const auth = { authorization: `Bearer ${ctx.key}` };
+
+  const made = await ctx.req(`/api/docs/${ctx.id}/comments`, json({ block: goals.id, quote: "the team", markdown: "Which **team**?" }, ctx.key));
+  expect(made.status).toBe(201);
+  const { thread } = (await made.json()) as { thread: string };
+  expect((await ctx.req(`/api/docs/${ctx.id}/comments`, json({ block: goals.id, quote: "nowhere", markdown: "x" }, ctx.key))).status).toBe(400);
+
+  // The mark is the one the editor itself writes for a comment, so people see the thread on those words.
+  const { blockEditor } = await import("../src/doc-blocks.ts");
+  const { updateYFragment } = await import("y-prosemirror");
+  const editor = (await blockEditor()).editor;
+  const mark = editor.pmSchema.mark("comment", { orphan: false, threadId: thread });
+  const ydoc = new Y.Doc();
+  updateYFragment(ydoc, ydoc.getXmlFragment("x"), editor.pmSchema.node("paragraph", null, [editor.pmSchema.text("hi", [mark])]), { mapping: new Map(), isOMark: new Map() });
+  const editorKey = Object.keys((ydoc.getXmlFragment("x").get(0) as Y.XmlText).toDelta()[0].attributes);
+  const r = await ctx.app.docs.open(ctx.id);
+  const ours = (r.doc.getXmlFragment(FRAGMENT).toArray() as Y.XmlElement[])
+    .flatMap((g) => g.toArray() as Y.XmlElement[])
+    .flatMap((c) => ((c.get(0) as Y.XmlElement).get(0) as Y.XmlText).toDelta() as { attributes?: Record<string, unknown> }[])
+    .flatMap((x) => Object.keys(x.attributes ?? {}));
+  expect(ours).toEqual(editorKey);
+
+  await ctx.req(`/api/docs/${ctx.id}/comments/${thread}/replies`, json({ markdown: "The platform team." }, ctx.key));
+  // An agent edit applies blocks through the server's schema: it must keep the commented words and their mark.
+  await ctx.edit({ ops: [{ op: "find", text: "Goals", with: "Aims" }, { op: "insert", markdown: "More later." }] });
+  let list = (await (await ctx.req(`/api/docs/${ctx.id}/comments`, { headers: auth })).json()) as { threads: { id: string; block: string; quote: string; comments: { by: string; markdown: string }[] }[] };
+  expect(list.threads).toMatchObject([{ id: thread, block: goals.id, quote: "the team", comments: [{ by: "agent:claude-yuki", markdown: "Which **team**?" }, { markdown: "The platform team." }] }]);
+  expect((await ctx.read()).markdown).toContain("written so the team can see them");
+
+  await ctx.req(`/api/docs/${ctx.id}/comments/${thread}/resolve`, json({}, ctx.key));
+  list = (await (await ctx.req(`/api/docs/${ctx.id}/comments`, { headers: auth })).json()) as typeof list;
+  expect(list.threads).toEqual([]);
+  list = (await (await ctx.req(`/api/docs/${ctx.id}/comments?resolved=1`, { headers: auth })).json()) as typeof list;
+  expect(list.threads).toHaveLength(1);
+
+  // Comments aren't content: the quiet-time sweep makes no version for them.
+  const docs = new Docs(ctx.db, makeStorage(ctx.cfg.storage), new Artifacts(ctx.db, makeStorage(ctx.cfg.storage), 1e6), { autoVersionMs: 0 });
+  await ctx.app.docs.close();
+  expect(await docs.sweep()).toBe(0);
+  const [{ n }] = await ctx.db`select count(*)::int as n from versions where artifact_id = ${ctx.id}`;
+  expect(n).toBe(2);
+  expect((await ctx.db`select dirty_since from doc_states where artifact_id = ${ctx.id}`)[0].dirty_since).toBeNull();
+  await docs.close();
+});
+
+test("history: an old version restored becomes the live doc and a new version; Markdown export of any version", async () => {
+  const ctx = await withDoc();
+  const d = await ctx.read();
+  await ctx.edit({ ops: [{ op: "delete", id: d.blocks[3]!.id }, { op: "insert", markdown: "Owners: Maya." }] });
+  const auth = { authorization: `Bearer ${ctx.key}` };
+
+  const v1 = await ctx.req(`/api/docs/${ctx.id}/export.md?v=1`, { headers: auth });
+  expect(v1.headers.get("content-disposition")).toBe('attachment; filename="q1-plan-v1.md"');
+  expect(await v1.text()).toBe(PLAN);
+  expect(await (await ctx.req(`/api/docs/${ctx.id}/export.md`, { headers: auth })).text()).toContain("Owners: Maya.");
+
+  const res = await ctx.req(`/api/docs/${ctx.id}/restore`, json({ version: 1 }, ctx.key));
+  expect(res.status).toBe(200);
+  expect(((await res.json()) as { version: number }).version).toBe(3);
+  expect((await ctx.read()).markdown + "\n").toBe(PLAN);
+  const [v] = await ctx.db`select note from versions where artifact_id = ${ctx.id} and version = 3`;
+  expect(v.note).toBe("Restored v1");
+  expect((await ctx.req(`/api/docs/${ctx.id}/restore`, json({ version: 9 }, ctx.key))).status).toBe(404);
+});

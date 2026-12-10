@@ -159,3 +159,9 @@
 .bn-container pre code {
     font-family: var(--font-mono);
 }
+
+/* Print or save as PDF: white paper, no comment highlights. */
+@media print {
+    html, body { background: #fff !important; }
+    .bn-container .bn-thread-mark { background: none !important; }
+}

@@ -6,7 +6,7 @@ description: Write or edit a doc on the user's openartifactd server, a live docu
 # Write a doc on openartifactd
 
 A doc is an artifact people edit in the browser like Notion: blocks, drag and drop, live cursors.
-You write and change it in Markdown with three tools, and your edits merge with what people are
+You write and change it in Markdown, and your edits merge with what people are
 typing at the same moment. Use a doc for writing people will keep working on; use
 `/openartifactd:publish` for designed or interactive HTML pages.
 
@@ -37,6 +37,22 @@ https://github.com/paulcedrick/openartifactd/tree/main/plugins/claude-code
 3. If the reply says a block changed since you read it, nothing was changed: someone edited
    it. Look at the block as it is now (the reply shows it), keep their words, and try again.
 
+## Comments
+
+People comment on words in a doc, and `read_doc` lists the open threads at the end, each with
+its id, the block and words it is on, and the comments.
+
+- When asked to work through the comments, make the change with `edit_doc`, then answer with
+  `reply_comment` {id, thread, markdown} saying what you did, and `resolve_comment` {id, thread}
+  when it is dealt with. Leave a thread open if the person still has to decide something.
+- To ask a question or flag something on specific words, use `add_comment` {id, block, quote,
+  markdown} instead of writing it into the doc. `quote` must be words in that block exactly as
+  written; leave it out to comment on the whole block.
+- `list_comments` {id, resolved: true} shows resolved threads too.
+
+## Versions
+
 Each `edit_doc` call saves a version with your note, so one call per meaningful change is
 better than many tiny ones. Docs hold text, lists, check lists, tables, quotes, code and links;
-images are added by people in the browser.
+images are added by people in the browser. People can open an old version, see what changed
+since the one before, and restore it; restoring makes a new version, so nothing is lost.
