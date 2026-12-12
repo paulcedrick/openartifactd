@@ -3,15 +3,18 @@
 #
 #   curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/install.sh | sh
 #
-# It makes a folder (./openartifactd), downloads the release's compose.yml into it, asks for your two domains and
-# how people sign in (email and password needs no setup), writes a short .env with a new SESSION_SECRET and database
-# password, and starts the app.
-# Run it again in the same place to start the app again; it keeps the .env it wrote.
+# It makes a folder (./openartifactd), downloads the release's compose.yml and Caddyfile into it, asks for the app's
+# address, where pages go, how to get HTTPS and how people sign in (email and password needs no setup), writes a
+# short .env with a new SESSION_SECRET and database password, and starts the app. Run it again in the same place to
+# start the app again; it keeps the .env.
 #
 # Without a terminal (automation), give the answers as environment variables instead of typing them:
-#   APP_DOMAIN=artifacts.example.com PAGES_DOMAIN=example-content.net \
+#   APP_DOMAIN=artifacts.example.com PAGES_HOST=pages.example.com \
 #   GITHUB_CLIENT_ID=… GITHUB_CLIENT_SECRET=… GITHUB_USERS=alice,bob   (or OIDC_ISSUER, OIDC_CLIENT_ID, …)
 # With neither, people sign in with an email and password: the first account is made in the browser.
+# Pages: PAGES_HOST=<one host> serves every page from that host (no wildcard). PAGES_DOMAIN=<domain> instead gives
+# each page its own subdomain there (wildcard DNS and certificate needed).
+#   OA_PROXY    caddy: the bundled Caddy gets certificates (default with PAGES_HOST); own: your reverse proxy
 # Other settings:
 #   OA_DIR      where to install (default: ./openartifactd)
 #   OA_RELEASE  which release's compose.yml to download, e.g. 0.6.0 (default: the latest release)
@@ -89,6 +92,10 @@ bold "Installing openartifactd in $(pwd)"
 
 download compose.yml compose.yml
 say "Downloaded compose.yml ($RELEASE release)."
+# The Caddyfile is yours to change (an email for Let's Encrypt, more sites), so a later run keeps it.
+if [ ! -f Caddyfile ]; then
+  ( download Caddyfile Caddyfile ) 2>/dev/null || say "This release has no Caddyfile, so no bundled HTTPS: use your own proxy."
+fi
 
 # ---- .env: only on the first run ----
 
@@ -96,16 +103,65 @@ if [ -f .env ]; then
   say "Keeping the .env that's already here. Edit it to change settings."
 else
   say ""
-  say "Two domains: one for the app, and a separate one for uploaded pages. Pages run their own"
-  say "JavaScript, so each gets its own subdomain there and can't read the app's cookies."
   ask APP_DOMAIN "App address (e.g. artifacts.example.com)"
-  ask PAGES_DOMAIN "Domain for pages, not the app's domain (e.g. example-content.net)"
   APP_DOMAIN=$(bare "$APP_DOMAIN")
-  PAGES_DOMAIN=$(bare "$PAGES_DOMAIN")
-  PAGES_DOMAIN=${PAGES_DOMAIN#\*.}
-  if [ "$(site "$APP_DOMAIN")" = "$(site "$PAGES_DOMAIN")" ]; then
-    die "pages need a different domain from the app ($PAGES_DOMAIN and $APP_DOMAIN are both under $(site "$APP_DOMAIN"))"
+
+  # Where pages go. PAGES_DOMAIN (wildcard) or PAGES_HOST (one host) in the environment skips the question.
+  if [ -n "${PAGES_DOMAIN:-}" ]; then PAGES=2
+  elif [ -n "${PAGES_HOST:-}" ]; then PAGES=1
+  elif [ -z "$TTY" ]; then die "set PAGES_HOST (one host for all pages, e.g. pages.example.com) or PAGES_DOMAIN (a subdomain per page)"
+  else
+    say ""
+    say "Uploaded pages run their own JavaScript, so they're served from a host of their own. Where?"
+    say "  1) One host for all pages, e.g. pages.example.com (simplest). Two ordinary DNS records, no"
+    say "     wildcard, and it may share the app's domain. Pages run sealed off from the app and from each"
+    say "     other, so browser storage (localStorage) only lasts while a page is open."
+    say "  2) A subdomain for every page on a separate domain, e.g. <id>.example-content.net. Each page"
+    say "     keeps its own storage, but you need a second domain, wildcard DNS and a wildcard certificate."
+    ask PAGES "Pick 1 or 2" 1
   fi
+  case "$PAGES" in
+    1)
+      # Next to the app: artifacts.example.com suggests pages.example.com.
+      parent=${APP_DOMAIN#*.}
+      case "$parent" in *.*) suggest=pages.$parent ;; *) suggest=pages.$APP_DOMAIN ;; esac
+      ask PAGES_HOST "Host for pages (e.g. pages.example.com)" "$suggest"
+      PAGES_HOST=$(bare "$PAGES_HOST")
+      [ "$PAGES_HOST" != "$APP_DOMAIN" ] || die "pages need a host of their own, not the app's ($APP_DOMAIN)"
+      CONTENT_HOST=$PAGES_HOST ;;
+    2)
+      ask PAGES_DOMAIN "Domain for pages, not the app's domain (e.g. example-content.net)"
+      PAGES_DOMAIN=$(bare "$PAGES_DOMAIN")
+      PAGES_DOMAIN=${PAGES_DOMAIN#\*.}
+      if [ "$(site "$APP_DOMAIN")" = "$(site "$PAGES_DOMAIN")" ]; then
+        die "a subdomain per page needs a different domain from the app ($PAGES_DOMAIN and $APP_DOMAIN are both under $(site "$APP_DOMAIN")). Or pick one host for pages, which may share it"
+      fi
+      CONTENT_HOST={id}.$PAGES_DOMAIN ;;
+    *) die "pick 1 (one host for pages) or 2 (a subdomain per page)" ;;
+  esac
+
+  # HTTPS. The bundled Caddy can only do one host for pages: a wildcard certificate needs a DNS challenge.
+  if [ "$PAGES" = 1 ]; then
+    if [ -z "${OA_PROXY:-}" ] && [ -n "$TTY" ]; then
+      say ""
+      say "HTTPS:"
+      say "  1) Bundled: Caddy runs next to the app and gets certificates by itself. Ports 80 and 443 on"
+      say "     this server must be free and reachable from the internet."
+      say "  2) My own: you already run a reverse proxy (nginx, Traefik, Coolify, a Cloudflare Tunnel…)."
+      ask PROXY_PICK "Pick 1 or 2" 1
+      case "$PROXY_PICK" in 1) OA_PROXY=caddy ;; 2) OA_PROXY=own ;; *) die "pick 1 (bundled) or 2 (your own)" ;; esac
+    fi
+    OA_PROXY=${OA_PROXY:-caddy}
+  else
+    [ "${OA_PROXY:-own}" = own ] || die "the bundled Caddy needs one host for pages (PAGES_HOST): a subdomain per page needs a wildcard certificate"
+    OA_PROXY=own
+  fi
+  case "$OA_PROXY" in caddy|own) ;; *) die "OA_PROXY must be caddy or own, not $OA_PROXY" ;; esac
+  if [ "$OA_PROXY" = caddy ]; then PROFILE_ENV="
+# The bundled Caddy (HTTPS with automatic certificates). Remove this line to use your own reverse proxy.
+COMPOSE_PROFILES=proxy"
+  else PROFILE_ENV=""; fi
+
   # APP_URL in the environment wins, e.g. for a server only reachable over http on a private network.
   APP_URL=${APP_URL:-https://$APP_DOMAIN}
 
@@ -163,9 +219,10 @@ OIDC_ALLOW_ANY_USER=${OIDC_ALLOW_ANY_USER:-}" ;;
 # https://github.com/$REPO/blob/main/docs/configuration.md
 # After a change: docker compose up -d
 
-# The app, and where uploaded pages are served ({id} becomes each page's id).
+# The app, and where uploaded pages are served: one host for all of them, or {id}.<domain> for one each.
 APP_URL=$APP_URL
-CONTENT_HOST={id}.$PAGES_DOMAIN
+CONTENT_HOST=$CONTENT_HOST
+$PROFILE_ENV
 
 # Generated for this server. Keep them secret.
 SESSION_SECRET=$(secret 64)
@@ -188,6 +245,16 @@ fi
 
 # ---- Start ----
 
+# The bundled Caddy needs ports 80 and 443. Say so plainly before compose fails on it (unless it's ours, from before).
+if grep -q '^COMPOSE_PROFILES=.*proxy' .env && [ -z "$(docker compose ps -q proxy 2>/dev/null)" ]; then
+  for port in 80 443; do
+    code=0; curl -s -o /dev/null --max-time 3 "http://127.0.0.1:$port/" || code=$?
+    if [ "$code" != 7 ]; then
+      die "port $port is already in use on this server, and the bundled Caddy needs it. Stop what's using it, or use your own proxy: remove the COMPOSE_PROFILES line from $(pwd)/.env and run this again"
+    fi
+  done
+fi
+
 say ""
 say "Starting (the first start downloads the images)…"
 if [ "${OA_PULL:-yes}" != no ]; then
@@ -209,16 +276,30 @@ until curl -fsS http://127.0.0.1:8787/healthz >/dev/null 2>&1; do
 done
 
 app_url=$(sed -n 's/^APP_URL=//p' .env)
+app_host=$(bare "$app_url")
 content=$(sed -n 's/^CONTENT_HOST=//p' .env)
 version=$(curl -fsS http://127.0.0.1:8787/healthz | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
 say ""
 bold "openartifactd $version is running on 127.0.0.1:8787."
 say ""
 say "What's left, once per server:"
-say "  1. DNS: point ${app_url#https://} and *.${content#\{id\}.} at this server."
-say "  2. HTTPS: put a reverse proxy in front that sends both to 127.0.0.1:8787 and keeps the"
-say "     Host header. The pages domain needs a wildcard certificate. Caddy, Cloudflare and"
-say "     Traefik setups: https://github.com/$REPO/blob/main/docs/self-hosting.md#2-dns-and-tls"
+case "$content" in
+  *"{id}"*)
+    say "  1. DNS: point $app_host and *.${content#\{id\}.} at this server."
+    say "  2. HTTPS: put a reverse proxy in front that sends both to 127.0.0.1:8787 and keeps the"
+    say "     Host header. The pages domain needs a wildcard certificate. Caddy, Cloudflare and"
+    say "     Traefik setups: https://github.com/$REPO/blob/main/docs/self-hosting.md#2-dns-and-tls" ;;
+  *)
+    say "  1. DNS: point $app_host and $content at this server (two ordinary A records, no wildcard)."
+    if grep -q '^COMPOSE_PROFILES=.*proxy' .env; then
+      say "  2. HTTPS: nothing to do. Caddy gets both certificates once DNS points here and ports 80"
+      say "     and 443 reach this server. If $app_url doesn't open, see: docker compose logs proxy"
+    else
+      say "  2. HTTPS: in your reverse proxy, send $app_host and $content to 127.0.0.1:8787 and keep"
+      say "     the Host header. Two ordinary certificates, no wildcard. Guides for Coolify, Dokploy,"
+      say "     Portainer and others: https://github.com/$REPO/blob/main/docs/self-hosting.md"
+    fi ;;
+esac
 # While nobody has an account, the app prints a one-time setup link to its log.
 setup_link=$(docker compose logs app 2>/dev/null | sed -n 's#.*Open \(http[^ ]*/setup?code=[A-Z0-9-]*\).*#\1#p' | tail -n 1)
 if [ -n "$setup_link" ]; then

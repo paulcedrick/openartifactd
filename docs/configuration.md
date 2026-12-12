@@ -15,7 +15,7 @@ default and is listed here.
 | Setting | Example | What it's for |
 | ------- | ------- | ------------- |
 | `APP_URL` | `https://artifacts.example.com` | Public URL of the app, no trailing slash. Locally: `http://localhost:8787` |
-| `CONTENT_HOST` | `{id}.example-content.net` | Where uploaded pages are served. `{id}` becomes each artifact's id, so every artifact gets its own origin. Must be on a different domain from `APP_URL`, with a wildcard DNS record and certificate. Locally: `{id}-art.localhost:8787` |
+| `CONTENT_HOST` | `pages.example.com` | Where uploaded pages are served. One plain host (any host but the app's, the app's domain is fine) serves every page sealed in an opaque origin, with ordinary DNS and certificates. With `{id}` in it (`{id}.example-content.net`), every page gets its own origin and storage instead, which needs a separate domain, wildcard DNS and a wildcard certificate. [self-hosting.md](self-hosting.md#1-pick-where-pages-go) compares the two. Locally: `{id}-art.localhost:8787` |
 | `SESSION_SECRET` | `openssl rand -base64 48` | Long random string. Signs the links to uploaded pages, and the updater's token comes from it |
 | `POSTGRES_PASSWORD` | a random string | Password for the bundled Postgres; compose builds `DATABASE_URL` from it. Letters and digits only, since it goes into a URL |
 | `DATABASE_URL` | `postgres://user:pass@host:5432/db` | Only when running the app outside compose |
@@ -70,6 +70,7 @@ password reset links. If the only admin forgot their password, run
 | `MAX_UPLOAD_MB` | `10` | Largest upload per version |
 | `PORT` | `8787` | Port the app listens on inside its container |
 | `DEV_LOGIN` | | `true`: a "Dev sign-in" button for trying it out. Refused unless `APP_URL` is `http://localhost` |
+| `COMPOSE_PROFILES` | | Read by Docker Compose, not the app. `proxy` starts the bundled Caddy, which gets HTTPS certificates for `APP_URL` and `CONTENT_HOST` (one host for pages only). Needs ports 80 and 443 |
 
 ## Storage
 

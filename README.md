@@ -38,10 +38,11 @@ data.
 curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/install.sh | sh
 ```
 
-It asks for your two domains, writes a short `.env` with fresh secrets, and starts the app, Postgres
-and the updater. No OAuth app needed: it prints a one-time link where you create the admin account
-in the browser, then you invite your team. GitHub or any OpenID Connect provider can be added later.
-Point DNS at the server and put an HTTPS proxy in front: [self-hosting](#self-hosting) has the details.
+It asks for the app's address and a host for pages, writes a short `.env` with fresh secrets, and
+starts the app, Postgres, the updater and Caddy for HTTPS. No OAuth app needed: it prints a one-time
+link where you create the admin account in the browser, then you invite your team. GitHub or any
+OpenID Connect provider can be added later. Then point two ordinary DNS records at the server, with
+no wildcard: [self-hosting](#self-hosting) has the details.
 
 **Connect an agent** by signing in, with no key to paste: [Connect an agent](#connect-an-agent).
 
@@ -59,8 +60,8 @@ Point DNS at the server and put an HTTPS proxy in front: [self-hosting](#self-ho
 - **Pages don't go through the model twice.** `start_upload` hands the agent a one-time
   upload link, so it sends files from disk with curl, and its shell never sees the API key.
 - **Versions.** Each publish to an existing id is a new version; the viewer keeps the history.
-- **Untrusted HTML stays in a sandbox.** Every artifact is served from its own subdomain on a
-  separate domain, inside a sandboxed iframe, with no cookies on that domain.
+- **Untrusted HTML stays in a sandbox.** Pages are served from a host of their own with no
+  cookies, inside a sandboxed iframe, sealed off from the app and from each other.
 - **Private by default.** Sign in with an email and password (admins invite people), GitHub
   (orgs or a user list), or any OpenID Connect provider (Google, Microsoft Entra, Okta,
   Keycloak, Authentik…).
@@ -79,11 +80,14 @@ agents ──MCP /mcp──┐                               ┌── Postgres
 scripts ──/api/────┤  artifacts.example.com ───────┤
 browser ───────────┘  (Bun + Hono, one process)    └── folder or S3 bucket
         │
-        └── iframe ──> <id>.example-content.net/t/<view token>/index.html
+        └── iframe ──> pages.example.com/<id>/t/<view token>/index.html   (sealed: opaque origin)
+                   or <id>.example-content.net/t/<view token>/index.html (an origin per page)
 ```
 
 - **One app, two kinds of host.** Requests for `APP_URL` get the UI, API and MCP server.
-  Requests for a `CONTENT_HOST` subdomain only ever get that one artifact's files.
+  Requests for `CONTENT_HOST` only ever get artifact files. With one pages host, each page runs
+  sealed in an opaque origin; with `{id}` subdomains, each page gets an origin of its own
+  ([how pages are kept apart](docs/self-hosting.md#how-pages-are-kept-apart-from-the-app-and-from-each-other)).
 - **No cookies on the content domain.** The viewer puts a signed view token in the URL path
   (`/t/<version>.<expiry>.<hmac>/…`). It's tied to one artifact and version and lasts 2
   hours, so relative links to CSS, JS and images just work.
@@ -249,17 +253,20 @@ On a server with Docker (amd64 or arm64), one command installs it, with nothing 
 curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/install.sh | sh
 ```
 
-It downloads the release's `compose.yml`, asks for the app's domain, the domain for pages and how
-people sign in (email and password needs no setup), writes `.env` with a new `SESSION_SECRET` and database password, starts everything and
-waits until the app answers. Run it again in the same folder to start it again; it keeps your
+It downloads the release's `compose.yml` and `Caddyfile`, asks for the app's domain, a host for
+pages, how to get HTTPS and how people sign in (email and password needs no setup), writes `.env`
+with a new `SESSION_SECRET` and database password, starts everything and waits until the app
+answers. Run it again in the same folder to start it again; it keeps your
 `.env`. Without a terminal, pass the answers as environment variables (listed at the top of
 [install.sh](install.sh)).
 
-You need two domains: one for the app and a separate one, with a wildcard DNS record and
-certificate, for uploaded pages, and a reverse proxy in front.
+You need two DNS records pointing at the server, such as `artifacts.example.com` for the app and
+`pages.example.com` for uploaded pages. The bundled Caddy gets certificates for both, or use your
+own proxy ([Coolify, Dokploy, Portainer](docs/platforms.md)). Teams that want every page on an
+origin of its own can use a wildcard domain instead.
 [docs/self-hosting.md](docs/self-hosting.md) covers DNS, TLS, the proxy, sign-in and storage, and
 [docs/configuration.md](docs/configuration.md) lists every setting. To set it up by hand instead,
-download `compose.yml` and `env.example` from the [latest release](https://github.com/paulcedrick/openartifactd/releases/latest),
+download `compose.yml`, `Caddyfile` and `env.example` from the [latest release](https://github.com/paulcedrick/openartifactd/releases/latest),
 save the second as `.env`, fill it in, and run `docker compose up -d`.
 
 Releases are tagged on GitHub with notes. `OA_VERSION` in `.env` picks `stable`, a minor line such as
@@ -320,7 +327,6 @@ merge to `main` (`.github/workflows/pages.yml`); open `site/index.html` in a bro
 
 - Comments on artifacts, and design option groups where people pick one
 - Shareable links for people without an account
-- A mode with a single content domain, for setups that can't get a wildcard certificate
 
 ## License
 

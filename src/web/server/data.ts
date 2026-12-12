@@ -2,7 +2,7 @@ import { createMiddleware, createServerFn } from "@tanstack/react-start";
 import { getCookie } from "@tanstack/react-start/server";
 import { notFound, redirect } from "@tanstack/react-router";
 import { safeNext } from "../../auth.ts";
-import { accessNote, contentOrigin } from "../../config.ts";
+import { accessNote, contentBase } from "../../config.ts";
 import { makeViewToken } from "../../crypto.ts";
 import { fileKey } from "../../storage.ts";
 import type { UiContext } from "../context";
@@ -147,7 +147,8 @@ export const viewerData = createServerFn({ method: "GET" })
       artifact: a,
       version: v.version,
       doc,
-      frameUrl: `${contentOrigin(cfg, a.id)}/t/${makeViewToken(cfg.secret, a.id, v.version)}/${v.entry}`,
+      frameUrl: `${contentBase(cfg, a.id, makeViewToken(cfg.secret, a.id, v.version))}${v.entry}`,
+      sealed: cfg.contentMode === "single",
       link: `${cfg.appUrl}/a/${a.id}${v.version === a.latest_version ? "" : `?v=${v.version}`}`,
       more,
     };

@@ -242,6 +242,13 @@ describe("setup check", () => {
     expect(await r.json()).toMatchObject({ ok: true, app: "openartifactd" });
   });
 
+  test("the probe also answers on a single pages host", async () => {
+    const { req } = await setup({ ...noProvider, CONTENT_HOST: "pages.localhost:8787" });
+    const r = await req("/_probe", { host: "pages.localhost:8787" });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ ok: true, host: "pages.localhost:8787" });
+  });
+
   test("checks the server's parts and the sign-in providers' credentials", async () => {
     const t = await setup({ ...noProvider, GITHUB_CLIENT_ID: "cid", GITHUB_CLIENT_SECRET: "wrong", GITHUB_ORG: "acme", UPDATER_URL: "off" });
     const svc = { cfg: t.cfg, db: t.db, storage: makeStorage(t.cfg.storage), accounts: t.app.accounts };
