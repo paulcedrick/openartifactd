@@ -3,7 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/paulcedrick/openartifactd?sort=semver)](https://github.com/paulcedrick/openartifactd/releases)
 [![Image](https://img.shields.io/badge/image-ghcr.io%2Fpaulcedrick%2Fopenartifactd-0f766e)](https://github.com/paulcedrick/openartifactd/pkgs/container/openartifactd)
 [![License: Elastic 2.0](https://img.shields.io/badge/license-Elastic%202.0-blue)](LICENSE)
-[![Website](https://img.shields.io/badge/website-openartifactd-0b3b36)](https://paulcedrick.github.io/openartifactd/)
+[![Website](https://img.shields.io/badge/website-openartifactd-0b3b36)](https://openartifactd.dev)
 
 A self-hosted artifact server for AI agents. Any agent or tool publishes an HTML page (a
 plan, a report, a prototype, a set of design options) and gets back a link that only people
