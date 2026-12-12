@@ -3,6 +3,8 @@ import { AppShell, Logo } from "@/components/shell";
 import { PageThumb } from "@/components/bits";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import type { Shell } from "@/types";
 
@@ -13,6 +15,10 @@ export type LoginProps = {
   providers: { id: "github" | "oidc"; label: string }[];
   access?: string;
   devLogin: boolean;
+  /** Shows the email and password form. */
+  password: boolean;
+  /** Nobody has an account yet: offer the first-run setup too. */
+  setup: boolean;
 };
 
 const GITHUB = (
@@ -30,8 +36,8 @@ const KEY = (
 
 const WALL = ["w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12"];
 
-export default function Login({ shell, error, next, providers, access, devLogin }: LoginProps) {
-  const q = next !== "/" ? `?next=${encodeURIComponent(next)}` : "";
+/** The card on the wall of page thumbnails: sign-in, first-run setup, invites and resets. */
+export function AuthFrame({ shell, children }: { shell: Shell; children: React.ReactNode }) {
   return (
     <AppShell shell={shell} active={null} bare>
       <div className="relative grid min-h-svh place-items-center overflow-hidden px-4 py-10">
@@ -40,35 +46,97 @@ export default function Login({ shell, error, next, providers, access, devLogin 
             <PageThumb key={w} id={w} className={cn("h-44 rounded-2xl", i % 2 ? "rotate-2" : "-rotate-2")} />
           ))}
         </div>
-        <main className="relative flex w-full max-w-[400px] flex-col gap-5 rounded-[20px] bg-card p-8 shadow-xl ring-1 ring-foreground/5">
+        <main className="relative flex w-full max-w-[420px] flex-col gap-5 rounded-[20px] bg-card p-8 shadow-xl ring-1 ring-foreground/5">
           <Logo className="size-10 rounded-xl" />
-          <div>
-            <h1 className="text-2xl font-semibold tracking-[-0.01em]">Sign in to {shell.site.name}</h1>
-            <p className="mt-1.5 text-muted-foreground">{access ? `Pages your agents publish. ${access}` : "Pages your agents publish, in one place."}</p>
-          </div>
-          {error && (
-            <Alert variant="destructive" role="alert">
-              <TriangleAlertIcon />
-              <AlertTitle className="line-clamp-none">{error}</AlertTitle>
-            </Alert>
-          )}
-          <div className="flex flex-col gap-2.5">
-            {providers.map((p) => (
-              <a key={p.id} href={`/auth/${p.id}${q}`} className={cn(buttonVariants({ variant: p.id === "github" ? "default" : "outline", size: "lg" }), "h-11 text-[15px]", p.id === "github" && "bg-stone-900 text-white hover:bg-stone-800 dark:bg-white dark:text-stone-900 dark:hover:bg-stone-200")}>
-                {p.id === "github" ? GITHUB : KEY}
-                {p.label}
-              </a>
-            ))}
-            {devLogin && (
-              <form method="post" action={`/auth/dev${q}`}>
-                <Button type="submit" variant="outline" size="lg" className="h-11 w-full text-[15px]">
-                  Dev sign-in (local only)
-                </Button>
-              </form>
-            )}
-          </div>
+          {children}
         </main>
       </div>
     </AppShell>
+  );
+}
+
+export function FormError({ error }: { error?: string | null }) {
+  if (!error) return null;
+  return (
+    <Alert variant="destructive" role="alert">
+      <TriangleAlertIcon />
+      <AlertTitle className="line-clamp-none">{error}</AlertTitle>
+    </Alert>
+  );
+}
+
+/** A labelled input for the account forms. */
+export function Field({ label, hint, ...input }: { label: string; hint?: string } & React.ComponentProps<"input">) {
+  const id = `f-${input.name}`;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Input id={id} className="h-10 text-[15px]" {...input} />
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+    </div>
+  );
+}
+
+/** "or", between ways to sign in. */
+export const Or = () => (
+  <div className="flex items-center gap-3 text-xs text-muted-foreground" aria-hidden="true">
+    <span className="h-px flex-1 bg-border" />
+    or
+    <span className="h-px flex-1 bg-border" />
+  </div>
+);
+
+export function ProviderButtons({ providers, q }: { providers: LoginProps["providers"]; q: string }) {
+  return providers.map((p) => (
+    <a key={p.id} href={`/auth/${p.id}${q}`} className={cn(buttonVariants({ variant: p.id === "github" ? "default" : "outline", size: "lg" }), "h-11 text-[15px]", p.id === "github" && "bg-stone-900 text-white hover:bg-stone-800 dark:bg-white dark:text-stone-900 dark:hover:bg-stone-200")}>
+      {p.id === "github" ? GITHUB : KEY}
+      {p.label}
+    </a>
+  ));
+}
+
+export default function Login({ shell, error, next, providers, access, devLogin, password, setup }: LoginProps) {
+  const q = next !== "/" ? `?next=${encodeURIComponent(next)}` : "";
+  return (
+    <AuthFrame shell={shell}>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-[-0.01em]">Sign in to {shell.site.name}</h1>
+        <p className="mt-1.5 text-muted-foreground">{access ? `Pages your agents publish. ${access}` : "Pages your agents publish, in one place."}</p>
+      </div>
+      <FormError error={error} />
+      <div className="flex flex-col gap-2.5">
+        <ProviderButtons providers={providers} q={q} />
+        {password && (
+          <>
+            {providers.length > 0 && <Or />}
+            <form method="post" action="/auth/password" className="flex flex-col gap-3">
+              <input type="hidden" name="next" value={next} />
+              <Field label="Email" name="email" type="email" autoComplete="username" required />
+              <Field label="Password" name="password" type="password" autoComplete="current-password" required />
+              <Button type="submit" size="lg" className="mt-1 h-11 text-[15px]">
+                Sign in
+              </Button>
+              <p className="text-xs text-muted-foreground">Forgot your password? Ask an admin for a reset link.</p>
+            </form>
+          </>
+        )}
+        {setup && (
+          <p className="text-sm text-muted-foreground">
+            New server? The first person to sign in becomes the admin, or{" "}
+            <a href="/setup" className="font-medium text-primary underline-offset-4 hover:underline">
+              set it up with an email and password
+            </a>
+            .
+          </p>
+        )}
+        {devLogin && (
+          <form method="post" action={`/auth/dev${q}`}>
+            <Button type="submit" variant="outline" size="lg" className="h-11 w-full text-[15px]">
+              Dev sign-in (local only)
+            </Button>
+          </form>
+        )}
+      </div>
+    </AuthFrame>
   );
 }

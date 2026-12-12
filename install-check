@@ -18,6 +18,7 @@ work=$(mktemp -d)
 cleanup() {
   docker compose -p oa-install-check-trial -f "$root/compose.trial.yml" down -v >/dev/null 2>&1 || true
   [[ -d "$work/openartifactd" ]] && (cd "$work/openartifactd" && docker compose down -v >/dev/null 2>&1 || true)
+  [[ -d "$work/plain" ]] && (cd "$work/plain" && docker compose down -v >/dev/null 2>&1 || true)
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -84,3 +85,19 @@ cd openartifactd
 [[ $(docker compose ps --format '{{.Service}}' | sort | tr '\n' ' ') == "app db updater " ]] || fail "not all three services run"
 curl -fsS -H "Host: artifacts.example.com" http://127.0.0.1:8787/login | grep -q "GitHub" || fail "no GitHub sign-in on the installed app"
 echo "install.sh started app, db and updater, and kept .env on a second run"
+docker compose down -v >/dev/null 2>&1
+cd "$work"
+
+echo "== install.sh with no sign-in provider"
+# Automation that names no provider gets email and password accounts, and the closing text has the setup link.
+OA_DIR=plain OA_FILES_URL="file://$root" OA_START=no </dev/null \
+  APP_DOMAIN=artifacts.example.com PAGES_DOMAIN=example-content.net \
+  sh "$root/install.sh" > plain.log 2>&1 || { cat plain.log; fail "install.sh without a provider failed"; }
+grep -q '^GITHUB_\|^OIDC_' plain/.env && fail ".env shouldn't set a provider"
+sed -i "s/^OA_VERSION=.*/OA_VERSION=$tag/" plain/.env
+OA_DIR=plain OA_FILES_URL="file://$root" OA_PULL=no </dev/null sh "$root/install.sh" > plain-run.log 2>&1 || { cat plain-run.log; fail "starting without a provider failed"; }
+link=$(sed -n 's#^ *\(https://artifacts.example.com/setup?code=[A-Z0-9-]*\)$#\1#p' plain-run.log)
+[[ -n "$link" ]] || { cat plain-run.log; fail "install.sh didn't print the setup link"; }
+curl -fsS -H "Host: artifacts.example.com" "http://127.0.0.1:8787${link#https://artifacts.example.com}" | grep -q "Create admin account" || fail "the setup link doesn't open the setup page"
+(cd plain && docker compose down -v >/dev/null 2>&1)
+echo "install.sh without a provider started the app and printed a working setup link"

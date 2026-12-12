@@ -11,15 +11,15 @@ export type User = {
   login: string;
   name: string | null;
   avatar_url: string | null;
-  /** May update the server (ADMIN_USERS, or the first person who signed in). */
+  /** May update the server and manage people (role admin, ADMIN_USERS, or the first person who signed in). */
   admin: boolean;
 };
-type UserRow = Omit<User, "admin"> & { provider: string; email: string | null };
+export type UserRow = Omit<User, "admin"> & { provider: string; email: string | null; role: string };
 export type ApiKey = { id: number; label: string };
 export type ProviderId = "github" | "oidc";
 /** Who someone is at their sign-in provider. */
 export type Identity = {
-  provider: ProviderId | "dev";
+  provider: ProviderId | "dev" | "local";
   subject: string;
   login: string;
   name: string | null;
@@ -65,14 +65,17 @@ export class Auth {
   }
 
   /**
-   * ADMIN_USERS entries match a login on any provider, a `github:` or `oidc:` login on that provider only, or an
-   * email. Without ADMIN_USERS the first person who ever signed in is the admin, so a new server needs no setup.
+   * Admins are people with the admin role (the account made at first-run setup, people invited as admins), and
+   * people ADMIN_USERS names: a login on any provider, a `github:`, `oidc:` or `local:` login on that provider only,
+   * or an email. Without ADMIN_USERS the first person who ever signed in is an admin too, as before local accounts.
    */
-  private async withAdmin(row: UserRow): Promise<User> {
-    const { provider, email, ...user } = row;
+  async withAdmin(row: UserRow): Promise<User> {
+    const { provider, email, role, ...user } = row;
     const list = this.cfg.adminUsers;
     let admin: boolean;
-    if (list.length) {
+    if (role === "admin") {
+      admin = true;
+    } else if (list.length) {
       const login = user.login.toLowerCase();
       admin = list.some((e) => e === login || e === `${provider}:${login}` || (e.includes("@") && !!email && e === email.toLowerCase()));
     } else {
@@ -115,7 +118,7 @@ export class Auth {
     token ??= legacy;
     if (!token) return null;
     const [u] = await this.db`
-      select u.id, u.login, u.name, u.avatar_url, u.provider, u.email, s.expires_at from sessions s join users u on u.id = s.user_id
+      select u.id, u.login, u.name, u.avatar_url, u.provider, u.email, u.role, s.expires_at from sessions s join users u on u.id = s.user_id
       where s.id = ${sha256(token)} and s.expires_at > now()`;
     if (legacy) {
       deleteCookie(c, LEGACY_SESSION_COOKIE, { path: "/" });
@@ -139,7 +142,7 @@ export class Auth {
       values (${me.provider}, ${me.subject}, ${me.login}, ${me.name}, ${me.email ?? null}, ${me.avatar_url})
       on conflict (provider, subject) do update set login = excluded.login, name = excluded.name,
         email = excluded.email, avatar_url = excluded.avatar_url, last_login_at = now()
-      returning id, login, name, avatar_url, provider, email`;
+      returning id, login, name, avatar_url, provider, email, role`;
     return this.withAdmin(u as UserRow);
   }
 

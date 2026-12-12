@@ -14,10 +14,15 @@ import { Route as AgentsRouteImport } from './routes/agents'
 import { Route as EverythingRouteImport } from './routes/everything'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NoProjectRouteImport } from './routes/no-project'
+import { Route as SetupRouteImport } from './routes/setup'
 import { Route as AIdRouteImport } from './routes/a.$id'
+import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
 import { Route as PProjectRouteImport } from './routes/p.$project'
+import { Route as ResetTokenRouteImport } from './routes/reset.$token'
 import { Route as SettingsKeysRouteImport } from './routes/settings.keys'
+import { Route as SettingsPeopleRouteImport } from './routes/settings.people'
+import { Route as SettingsSetupRouteImport } from './routes/settings.setup'
 import { Route as SettingsUpdatesRouteImport } from './routes/settings.updates'
 
 const IndexRoute = IndexRouteImport.update({
@@ -45,9 +50,19 @@ const NoProjectRoute = NoProjectRouteImport.update({
   path: '/no-project',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SetupRoute = SetupRouteImport.update({
+  id: '/setup',
+  path: '/setup',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AIdRoute = AIdRouteImport.update({
   id: '/a/$id',
   path: '/a/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InviteTokenRoute = InviteTokenRouteImport.update({
+  id: '/invite/$token',
+  path: '/invite/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OauthAuthorizeRoute = OauthAuthorizeRouteImport.update({
@@ -60,9 +75,24 @@ const PProjectRoute = PProjectRouteImport.update({
   path: '/p/$project',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ResetTokenRoute = ResetTokenRouteImport.update({
+  id: '/reset/$token',
+  path: '/reset/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsKeysRoute = SettingsKeysRouteImport.update({
   id: '/settings/keys',
   path: '/settings/keys',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsPeopleRoute = SettingsPeopleRouteImport.update({
+  id: '/settings/people',
+  path: '/settings/people',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsSetupRoute = SettingsSetupRouteImport.update({
+  id: '/settings/setup',
+  path: '/settings/setup',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsUpdatesRoute = SettingsUpdatesRouteImport.update({
@@ -77,10 +107,15 @@ export interface FileRoutesByFullPath {
   '/everything': typeof EverythingRoute
   '/login': typeof LoginRoute
   '/no-project': typeof NoProjectRoute
+  '/setup': typeof SetupRoute
   '/a/$id': typeof AIdRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/p/$project': typeof PProjectRoute
+  '/reset/$token': typeof ResetTokenRoute
   '/settings/keys': typeof SettingsKeysRoute
+  '/settings/people': typeof SettingsPeopleRoute
+  '/settings/setup': typeof SettingsSetupRoute
   '/settings/updates': typeof SettingsUpdatesRoute
 }
 export interface FileRoutesByTo {
@@ -89,10 +124,15 @@ export interface FileRoutesByTo {
   '/everything': typeof EverythingRoute
   '/login': typeof LoginRoute
   '/no-project': typeof NoProjectRoute
+  '/setup': typeof SetupRoute
   '/a/$id': typeof AIdRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/p/$project': typeof PProjectRoute
+  '/reset/$token': typeof ResetTokenRoute
   '/settings/keys': typeof SettingsKeysRoute
+  '/settings/people': typeof SettingsPeopleRoute
+  '/settings/setup': typeof SettingsSetupRoute
   '/settings/updates': typeof SettingsUpdatesRoute
 }
 export interface FileRoutesById {
@@ -102,10 +142,15 @@ export interface FileRoutesById {
   '/everything': typeof EverythingRoute
   '/login': typeof LoginRoute
   '/no-project': typeof NoProjectRoute
+  '/setup': typeof SetupRoute
   '/a/$id': typeof AIdRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/p/$project': typeof PProjectRoute
+  '/reset/$token': typeof ResetTokenRoute
   '/settings/keys': typeof SettingsKeysRoute
+  '/settings/people': typeof SettingsPeopleRoute
+  '/settings/setup': typeof SettingsSetupRoute
   '/settings/updates': typeof SettingsUpdatesRoute
 }
 export interface FileRouteTypes {
@@ -116,10 +161,15 @@ export interface FileRouteTypes {
     | '/everything'
     | '/login'
     | '/no-project'
+    | '/setup'
     | '/a/$id'
+    | '/invite/$token'
     | '/oauth/authorize'
     | '/p/$project'
+    | '/reset/$token'
     | '/settings/keys'
+    | '/settings/people'
+    | '/settings/setup'
     | '/settings/updates'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -128,10 +178,15 @@ export interface FileRouteTypes {
     | '/everything'
     | '/login'
     | '/no-project'
+    | '/setup'
     | '/a/$id'
+    | '/invite/$token'
     | '/oauth/authorize'
     | '/p/$project'
+    | '/reset/$token'
     | '/settings/keys'
+    | '/settings/people'
+    | '/settings/setup'
     | '/settings/updates'
   id:
     | '__root__'
@@ -140,10 +195,15 @@ export interface FileRouteTypes {
     | '/everything'
     | '/login'
     | '/no-project'
+    | '/setup'
     | '/a/$id'
+    | '/invite/$token'
     | '/oauth/authorize'
     | '/p/$project'
+    | '/reset/$token'
     | '/settings/keys'
+    | '/settings/people'
+    | '/settings/setup'
     | '/settings/updates'
   fileRoutesById: FileRoutesById
 }
@@ -153,10 +213,15 @@ export interface RootRouteChildren {
   EverythingRoute: typeof EverythingRoute
   LoginRoute: typeof LoginRoute
   NoProjectRoute: typeof NoProjectRoute
+  SetupRoute: typeof SetupRoute
   AIdRoute: typeof AIdRoute
+  InviteTokenRoute: typeof InviteTokenRoute
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute
   PProjectRoute: typeof PProjectRoute
+  ResetTokenRoute: typeof ResetTokenRoute
   SettingsKeysRoute: typeof SettingsKeysRoute
+  SettingsPeopleRoute: typeof SettingsPeopleRoute
+  SettingsSetupRoute: typeof SettingsSetupRoute
   SettingsUpdatesRoute: typeof SettingsUpdatesRoute
 }
 
@@ -197,11 +262,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof NoProjectRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/setup': {
+      id: '/setup'
+      path: '/setup'
+      fullPath: '/setup'
+      preLoaderRoute: typeof SetupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/a/$id': {
       id: '/a/$id'
       path: '/a/$id'
       fullPath: '/a/$id'
       preLoaderRoute: typeof AIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/invite/$token': {
+      id: '/invite/$token'
+      path: '/invite/$token'
+      fullPath: '/invite/$token'
+      preLoaderRoute: typeof InviteTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/oauth/authorize': {
@@ -218,11 +297,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PProjectRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/reset/$token': {
+      id: '/reset/$token'
+      path: '/reset/$token'
+      fullPath: '/reset/$token'
+      preLoaderRoute: typeof ResetTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings/keys': {
       id: '/settings/keys'
       path: '/settings/keys'
       fullPath: '/settings/keys'
       preLoaderRoute: typeof SettingsKeysRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/people': {
+      id: '/settings/people'
+      path: '/settings/people'
+      fullPath: '/settings/people'
+      preLoaderRoute: typeof SettingsPeopleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/setup': {
+      id: '/settings/setup'
+      path: '/settings/setup'
+      fullPath: '/settings/setup'
+      preLoaderRoute: typeof SettingsSetupRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/updates': {
@@ -241,10 +341,15 @@ const rootRouteChildren: RootRouteChildren = {
   EverythingRoute: EverythingRoute,
   LoginRoute: LoginRoute,
   NoProjectRoute: NoProjectRoute,
+  SetupRoute: SetupRoute,
   AIdRoute: AIdRoute,
+  InviteTokenRoute: InviteTokenRoute,
   OauthAuthorizeRoute: OauthAuthorizeRoute,
   PProjectRoute: PProjectRoute,
+  ResetTokenRoute: ResetTokenRoute,
   SettingsKeysRoute: SettingsKeysRoute,
+  SettingsPeopleRoute: SettingsPeopleRoute,
+  SettingsSetupRoute: SettingsSetupRoute,
   SettingsUpdatesRoute: SettingsUpdatesRoute,
 }
 export const routeTree = rootRouteImport

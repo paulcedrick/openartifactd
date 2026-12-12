@@ -56,6 +56,11 @@ export type Config = {
   /** Lets anyone sign in as a fake user. Only allowed on a localhost APP_URL. */
   devLogin: boolean;
   /**
+   * Accounts with an email and password, kept by the app (src/accounts.ts): the first-run setup and invites.
+   * LOCAL_ACCOUNTS=off leaves only GitHub or OIDC.
+   */
+  localAccounts: boolean;
+  /**
    * Who may update the server. Lowercase logins or emails; `github:<login>` or `oidc:<login>` to name one
    * sign-in provider. Empty: the first person who signed in.
    */
@@ -84,10 +89,28 @@ export type UpdateConfig = {
 
 type Env = Record<string, string | undefined>;
 
-function need(env: Env, name: string, why = ""): string {
-  const v = env[name];
-  if (!v) throw new Error(`${name} is not set${why}`);
-  return v;
+/**
+ * Every problem with the settings at once, so one restart can fix them all. src/server.ts shows them on a page
+ * (and at /healthz) instead of exiting, so a mistake doesn't turn into a restart loop that only the log explains.
+ */
+export class ConfigError extends Error {
+  constructor(readonly problems: string[]) {
+    super(problems.length === 1 ? problems[0] : `${problems.length} problems with the settings:\n- ${problems.join("\n- ")}`);
+    this.name = "ConfigError";
+  }
+}
+
+/** Collects problems while the settings are read; `need` records a missing one and carries on. */
+class Problems {
+  readonly list: string[] = [];
+  add(p: string) {
+    this.list.push(p);
+  }
+  need(env: Env, name: string, why = ""): string {
+    const v = env[name];
+    if (!v) this.add(`${name} is not set${why}`);
+    return v ?? "";
+  }
 }
 
 const list = (v: string | undefined) =>
@@ -96,16 +119,16 @@ const list = (v: string | undefined) =>
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
 
-function loadGitHub(env: Env): GitHubConfig | null {
+function loadGitHub(env: Env, p: Problems): GitHubConfig | null {
   if (!env.GITHUB_CLIENT_ID) return null;
   const orgs = list(env.GITHUB_ORG);
   const users = list(env.GITHUB_USERS);
   if (!orgs.length && !users.length) {
-    throw new Error("GitHub sign-in needs GITHUB_ORG or GITHUB_USERS (or both), so not every GitHub account can sign in");
+    p.add("GitHub sign-in needs GITHUB_ORG or GITHUB_USERS (or both), so not every GitHub account can sign in");
   }
   return {
     clientId: env.GITHUB_CLIENT_ID,
-    clientSecret: need(env, "GITHUB_CLIENT_SECRET"),
+    clientSecret: p.need(env, "GITHUB_CLIENT_SECRET", " (GitHub sign-in needs it with GITHUB_CLIENT_ID)"),
     orgs,
     users,
     oauthBase: env.GITHUB_OAUTH_BASE ?? "https://github.com",
@@ -113,20 +136,18 @@ function loadGitHub(env: Env): GitHubConfig | null {
   };
 }
 
-function loadOidc(env: Env): OidcConfig | null {
+function loadOidc(env: Env, p: Problems): OidcConfig | null {
   if (!env.OIDC_ISSUER) return null;
   const allowedDomains = list(env.OIDC_ALLOWED_DOMAINS).map((d) => d.replace(/^@/, ""));
   const allowedEmails = list(env.OIDC_ALLOWED_EMAILS);
   const allowAnyUser = env.OIDC_ALLOW_ANY_USER === "true";
   if (!allowedDomains.length && !allowedEmails.length && !allowAnyUser) {
-    throw new Error(
-      "OIDC sign-in needs OIDC_ALLOWED_DOMAINS or OIDC_ALLOWED_EMAILS, or OIDC_ALLOW_ANY_USER=true if your identity provider already decides who gets in",
-    );
+    p.add("OIDC sign-in needs OIDC_ALLOWED_DOMAINS or OIDC_ALLOWED_EMAILS, or OIDC_ALLOW_ANY_USER=true if your identity provider already decides who gets in");
   }
   return {
     issuer: env.OIDC_ISSUER.replace(/\/+$/, ""),
-    clientId: need(env, "OIDC_CLIENT_ID"),
-    clientSecret: need(env, "OIDC_CLIENT_SECRET"),
+    clientId: p.need(env, "OIDC_CLIENT_ID", " (OIDC sign-in needs it with OIDC_ISSUER)"),
+    clientSecret: p.need(env, "OIDC_CLIENT_SECRET", " (OIDC sign-in needs it with OIDC_ISSUER)"),
     name: env.OIDC_NAME || "single sign-on",
     scopes: env.OIDC_SCOPES || "openid email profile",
     allowedDomains,
@@ -135,7 +156,8 @@ function loadOidc(env: Env): OidcConfig | null {
   };
 }
 
-function loadStorage(env: Env): Config["storage"] {
+function loadStorage(env: Env, p: Problems): Config["storage"] {
+  const need = (e: Env, name: string) => p.need(e, name, ` (STORAGE=${env.STORAGE} needs it)`);
   const kind = env.STORAGE ?? "fs";
   if (kind === "fs") return { kind: "fs", dir: env.FS_STORAGE_DIR ?? "./data/files" };
   if (kind === "s3") {
@@ -159,7 +181,8 @@ function loadStorage(env: Env): Config["storage"] {
       secretAccessKey: need(env, "R2_SECRET_ACCESS_KEY"),
     };
   }
-  throw new Error(`STORAGE must be fs, s3 or r2, not ${kind}`);
+  p.add(`STORAGE must be fs, s3 or r2, not ${kind}`);
+  return { kind: "fs", dir: "./data/files" };
 }
 
 /**
@@ -179,35 +202,59 @@ export function appVersion(): string {
 }
 
 export function loadConfig(env: Env = process.env): Config {
-  const appUrl = need(env, "APP_URL").replace(/\/+$/, "");
+  const p = new Problems();
+  const rawAppUrl = p.need(env, "APP_URL", ", e.g. https://artifacts.example.com").replace(/\/+$/, "");
+  let appUrl = rawAppUrl;
+  if (rawAppUrl && !/^https?:\/\/[^/\s]+$/.test(rawAppUrl)) {
+    p.add(`APP_URL must be the site's address with no path, like https://artifacts.example.com (it is ${rawAppUrl})`);
+    appUrl = "";
+  }
   const devLogin = env.DEV_LOGIN === "true";
   const isLocal = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(appUrl);
-  if (devLogin && !isLocal) throw new Error("DEV_LOGIN only works when APP_URL is http://localhost");
+  if (devLogin && appUrl && !isLocal) p.add("DEV_LOGIN only works when APP_URL is http://localhost");
 
-  const contentHost = need(env, "CONTENT_HOST").trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/\/+$/, "");
+  const contentHost = p
+    .need(env, "CONTENT_HOST", ", e.g. pages.example.com")
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z]+:\/\//, "")
+    .replace(/\/+$/, "");
   const contentMode = contentHost.includes("{id}") ? "wildcard" : "single";
-  checkContentHost(contentHost, contentMode, appUrl, isLocal);
+  if (contentHost && appUrl) checkContentHost(p, contentHost, contentMode, appUrl, isLocal);
 
-  const github = loadGitHub(env);
-  const oidc = loadOidc(env);
-  if (!github && !oidc && !devLogin) {
-    throw new Error("Set up a way to sign in: GitHub (GITHUB_CLIENT_ID, …) or OIDC (OIDC_ISSUER, …). See docs/configuration.md");
+  const github = loadGitHub(env, p);
+  const oidc = loadOidc(env, p);
+  const localAccounts = (env.LOCAL_ACCOUNTS ?? "on").toLowerCase() !== "off";
+  // With email and password accounts on (the default), a new server needs no sign-in provider: the first visitor
+  // creates the admin account with the setup code from the log.
+  if (!github && !oidc && !devLogin && !localAccounts) {
+    p.add("LOCAL_ACCOUNTS=off leaves no way to sign in: set up GitHub (GITHUB_CLIENT_ID, …) or OIDC (OIDC_ISSUER, …), or turn local accounts back on. See docs/configuration.md");
   }
+  const databaseUrl = p.need(env, "DATABASE_URL");
+  const secret = p.need(env, "SESSION_SECRET", ". Make one with: openssl rand -hex 32");
+  const storage = loadStorage(env, p);
+  const maxUploadMb = Number(env.MAX_UPLOAD_MB ?? 10);
+  if (!(maxUploadMb > 0)) p.add(`MAX_UPLOAD_MB must be a number of megabytes, not ${env.MAX_UPLOAD_MB}`);
+  const port = Number(env.PORT ?? 8787);
+  if (!Number.isInteger(port) || port <= 0) p.add(`PORT must be a port number, not ${env.PORT}`);
+
+  if (p.list.length) throw new ConfigError(p.list);
 
   return {
-    port: Number(env.PORT ?? 8787),
+    port,
     version: appVersion(),
     siteName: env.SITE_NAME?.trim() || "openartifactd",
     appUrl,
     contentHost,
     contentMode,
-    databaseUrl: need(env, "DATABASE_URL"),
-    secret: need(env, "SESSION_SECRET"),
+    databaseUrl,
+    secret,
     github,
     oidc,
-    storage: loadStorage(env),
-    maxUploadBytes: Number(env.MAX_UPLOAD_MB ?? 10) * 1024 * 1024,
+    storage,
+    maxUploadBytes: maxUploadMb * 1024 * 1024,
     devLogin,
+    localAccounts,
     adminUsers: list(env.ADMIN_USERS),
     updates: {
       enabled: (env.UPDATE_CHECK ?? "on").toLowerCase() !== "off",
@@ -235,26 +282,26 @@ export function updateChannel(env: Env): string {
 // Last two labels of a host. It can't tell foo.co.uk from bar.co.uk, so wildcard mode asks for a clearly separate domain.
 const site = (host: string) => host.split(":")[0]!.split(".").slice(-2).join(".");
 
-function checkContentHost(contentHost: string, mode: Config["contentMode"], appUrl: string, isLocal: boolean) {
+function checkContentHost(p: Problems, contentHost: string, mode: Config["contentMode"], appUrl: string, isLocal: boolean) {
   if (contentHost.includes("*")) {
-    throw new Error("CONTENT_HOST can't contain *: write {id} where each page's name goes (e.g. {id}.example-content.net), or give one plain host (e.g. pages.example.com)");
+    return p.add("CONTENT_HOST can't contain *: write {id} where each page's name goes (e.g. {id}.example-content.net), or give one plain host (e.g. pages.example.com)");
   }
-  if (contentHost.includes("/")) throw new Error("CONTENT_HOST is a host name, with no path (e.g. pages.example.com)");
+  if (contentHost.includes("/")) return p.add("CONTENT_HOST is a host name, with no path (e.g. pages.example.com)");
   const appHost = new URL(appUrl).host.toLowerCase();
   if (mode === "wildcard") {
-    if (contentHost.split("{id}").length !== 2) throw new Error("CONTENT_HOST must contain {id} once");
+    if (contentHost.split("{id}").length !== 2) return p.add("CONTENT_HOST must contain {id} once");
     // Each page keeps its own origin with storage, so pages must not share a site (and cookies) with the app.
     if (!isLocal && site(contentHost.replace("{id}", "x")) === site(appHost)) {
-      throw new Error("With {id} in CONTENT_HOST, it must be on a different domain from APP_URL. Or use one plain host such as pages.example.com, which may share the app's domain");
+      return p.add("With {id} in CONTENT_HOST, it must be on a different domain from APP_URL. Or use one plain host such as pages.example.com, which may share the app's domain");
     }
     return;
   }
   // Single host: pages run sealed (opaque origin), so a subdomain of the app's domain is fine. The app's own host is
   // not: a browser that ignored the sandbox would run the page on the app's origin.
   if (!/^[a-z0-9.-]+(:\d+)?$/.test(contentHost) || !contentHost.split(":")[0]!.includes(".") && !isLocal) {
-    throw new Error(`CONTENT_HOST must be a host name such as pages.example.com, not ${contentHost}`);
+    return p.add(`CONTENT_HOST must be a host name such as pages.example.com, not ${contentHost}`);
   }
-  if (contentHost === appHost) throw new Error("CONTENT_HOST must be a different host from APP_URL's (e.g. pages.example.com next to artifacts.example.com)");
+  if (contentHost === appHost) return p.add("CONTENT_HOST must be a different host from APP_URL's (e.g. pages.example.com next to artifacts.example.com)");
 }
 
 /** Scheme of the content origin follows the app's (http locally, https in production). */
