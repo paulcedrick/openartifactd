@@ -114,10 +114,6 @@ export class Auth {
     setCookie(c, sessionCookie(this.cfg), token, { httpOnly: true, secure: secure(this.cfg), sameSite: "Lax", path: "/", expires });
   }
 
-  async userFromSession(c: Context): Promise<User | null> {
-    return (await this.sessionFromRequest(c))?.user ?? null;
-  }
-
   /** The signed-in person and the workspace they're working in. */
   async sessionFromRequest(c: Context): Promise<{ user: User; ws: WorkspaceId } | null> {
     const name = sessionCookie(this.cfg);
