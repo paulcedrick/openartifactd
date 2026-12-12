@@ -26,7 +26,7 @@ import { ago, day, type When } from "@/lib/format";
 import type { Shell } from "@/types";
 import { createKey, revokeKey } from "@/server/data";
 
-export type KeyRow = { id: number; label: string; prefix: string; created_at: When; last_used_at: When | null; revoked_at: When | null; created_by: string | null };
+export type KeyRow = { id: number; label: string; prefix: string; created_at: When; last_used_at: When | null; revoked_at: When | null; created_by: string | null; signed_in_from: string | null };
 
 type Setup = { id: string; name: string; intro: string; code: string; more?: { title: string; text: string; code: string }[] };
 
@@ -161,7 +161,7 @@ export default function Keys({ shell, keys }: KeysProps) {
                         <strong className="font-semibold">{k.label}</strong>
                       </span>
                     </TableCell>
-                    <TableCell className="font-mono text-[13px]">{k.prefix}…</TableCell>
+                    <TableCell className={k.signed_in_from ? "text-[13px]" : "font-mono text-[13px]"}>{k.signed_in_from ? `Signed in from ${k.signed_in_from}` : `${k.prefix}…`}</TableCell>
                     <TableCell className="max-sm:hidden">
                       {ago(k.created_at, now)}
                       {k.created_by ? ` by ${k.created_by}` : ""}
@@ -175,9 +175,11 @@ export default function Keys({ shell, keys }: KeysProps) {
                           <AlertDialogTrigger render={<Button variant="destructive" size="sm" />}>Revoke</AlertDialogTrigger>
                           <AlertDialogContent>
                             <AlertDialogHeader>
-                              <AlertDialogTitle>{`Revoke ${k.label}'s key?`}</AlertDialogTitle>
+                              <AlertDialogTitle>{k.signed_in_from ? `Revoke ${k.label}?` : `Revoke ${k.label}'s key?`}</AlertDialogTitle>
                               <AlertDialogDescription>
-                                It stops working right away. Pages it already published stay, and you can create a new key for this agent later.
+                                {k.signed_in_from
+                                  ? `${k.signed_in_from} is signed out everywhere it signed in as this agent, right away. Pages it already published stay.`
+                                  : "It stops working right away. Pages it already published stay, and you can create a new key for this agent later."}
                               </AlertDialogDescription>
                             </AlertDialogHeader>
                             <AlertDialogFooter>

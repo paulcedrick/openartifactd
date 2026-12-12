@@ -113,6 +113,7 @@ export type AgentSummary = {
   last_used_at: Date | null;
   revoked_at: Date | null;
   created_by: string | null;
+  signed_in_from: string | null;
   pages: number;
   versions: number;
   projects: string[];
@@ -528,7 +529,7 @@ export class Artifacts {
   /** Per API key: what it published. Revoked keys come last. */
   async agents(): Promise<AgentSummary[]> {
     const keys = await this.db`
-      select k.id, k.label, k.prefix, k.created_at, k.last_used_at, k.revoked_at, u.login as created_by,
+      select k.id, k.label, k.prefix, k.created_at, k.last_used_at, k.revoked_at, u.login as created_by, k.signed_in_from,
              (select count(*) from artifacts a where a.created_by_key = k.id)::int as pages,
              (select count(*) from versions v where v.published_by_key = k.id)::int as versions,
              coalesce((select array_agg(distinct a.project) from versions v join artifacts a on a.id = v.artifact_id
