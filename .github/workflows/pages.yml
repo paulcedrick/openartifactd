@@ -1,6 +1,8 @@
 name: pages
 
 # Publishes the landing page in site/ to GitHub Pages. It's plain HTML and CSS, so there is no build step.
+# It is served at https://openartifactd.dev. With an Actions deploy, GitHub ignores a CNAME file: the
+# custom domain lives in repo Settings > Pages, and DNS (apex A/AAAA + www CNAME) is in Cloudflare.
 on:
   push:
     branches: [main]
