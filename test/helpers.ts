@@ -23,7 +23,7 @@ const built = new URL("../dist/server/server-entry.js", import.meta.url);
 if (!(await Bun.file(built).exists())) throw new Error("No UI build in dist/. Run `bun run build` (or `bun run test`, which builds first).");
 const { ui } = (await import(built.href)) as typeof Entry;
 
-export async function setup(extraEnv: Record<string, string> = {}, deps: { updates?: Updates; installer?: Installer } = {}) {
+export async function setup(extraEnv: Record<string, string | undefined> = {}, deps: { updates?: Updates; installer?: Installer; log?: (line: string) => void } = {}) {
   const cfg = loadConfig({
     APP_URL: APP,
     CONTENT_HOST: "{id}-art.localhost:8787",
@@ -40,7 +40,8 @@ export async function setup(extraEnv: Record<string, string> = {}, deps: { updat
   shared ??= await openDb(DB_URL!);
   const db = shared;
   await db`truncate upload_tokens, sessions, versions, artifacts, oauth_clients, api_keys, users restart identity cascade`;
-  const app = createApp(cfg, db, makeStorage(cfg.storage), { ui }, deps);
+  // The first-run setup code goes to the log; tests read it from app.accounts instead.
+  const app = createApp(cfg, db, makeStorage(cfg.storage), { ui }, { log: () => {}, ...deps });
   const auth = new Auth(db, cfg);
 
   const req = async (path: string, init: RequestInit & { host?: string } = {}): Promise<Response> => {

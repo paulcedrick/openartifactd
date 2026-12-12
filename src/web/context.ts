@@ -1,6 +1,7 @@
 import type { Artifacts } from "../artifacts.ts";
 import type { Docs } from "../docs.ts";
 import type { Auth, User } from "../auth.ts";
+import type { Accounts, OpenLink } from "../accounts.ts";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import type { Updates } from "../updates.ts";
@@ -13,9 +14,11 @@ import type { Storage } from "../storage.ts";
  */
 export type UiContext = {
   user: User | null;
-  svc: { cfg: Config; db: Db; storage: Storage; artifacts: Artifacts; docs: Docs; auth: Auth; updates: Updates; installer: Installer };
+  svc: { cfg: Config; db: Db; storage: Storage; artifacts: Artifacts; docs: Docs; auth: Auth; accounts: Accounts; updates: Updates; installer: Installer };
   /** A refused sign-in, shown once on the sign-in page. */
   loginError?: string;
+  /** First-run setup, an invite or a password reset: forms that work before anyone is signed in. */
+  account?: AccountPage;
   /** The MCP sign-in consent page: the app asking, or why the request was refused. */
   oauth?: {
     error: string | null;
@@ -29,6 +32,10 @@ export type UiContext = {
     fields: Record<string, string>;
   };
 };
+
+export type AccountPage =
+  | { page: "setup"; code: string; name?: string; email?: string; error?: string }
+  | { page: "invite" | "reset"; token: string; link: OpenLink | null; name?: string; error?: string };
 
 /** Renders one UI request: a page or a server function call. */
 export type Ui = (request: Request, context: UiContext) => Response | Promise<Response>;

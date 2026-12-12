@@ -5,6 +5,7 @@ import type { Storage } from "./storage.ts";
 import { fileKey } from "./storage.ts";
 import { Artifacts, PublishError, typeFor, type Actor } from "./artifacts.ts";
 import { Auth, safeNext, type ProviderId, type User } from "./auth.ts";
+import { AccountError, Accounts } from "./accounts.ts";
 import { checkViewToken, makeViewToken, randomString } from "./crypto.ts";
 import { withStorageShim } from "./content-shim.ts";
 import { McpServer } from "./mcp.ts";
@@ -15,7 +16,7 @@ import { Installer } from "./installer.ts";
 import { DocEditError, Docs, type Op, type SocketData } from "./docs.ts";
 import { fromForm, fromJson } from "./publish-input.ts";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import type { Ui, UiContext } from "./web/context.ts";
+import type { AccountPage, Ui, UiContext } from "./web/context.ts";
 
 type Env = { Variables: { user: User | null } };
 
@@ -28,10 +29,17 @@ const randomName = () => randomString(20);
  */
 export type Web = { ui: Ui; clientDir?: URL };
 
-export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps: { updates?: Updates; installer?: Installer; docs?: Docs } = {}) {
+export function createApp(
+  cfg: Config,
+  db: Db,
+  storage: Storage,
+  web?: Web,
+  deps: { updates?: Updates; installer?: Installer; docs?: Docs; log?: (line: string) => void } = {},
+) {
   const artifacts = new Artifacts(db, storage, cfg.maxUploadBytes);
   const docs = deps.docs ?? new Docs(db, storage, artifacts);
   const auth = new Auth(db, cfg);
+  const accounts = new Accounts(db, cfg, auth, deps.log);
   const uploads = new Uploads(db);
   const mcp = new McpServer({
     artifacts,
@@ -44,14 +52,26 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
     houseStyle: cfg.houseStyle,
     filesBase: (id, version) => contentBase(cfg, id, makeViewToken(cfg.secret, id, version)),
   });
-  const app = new Hono<Env>() as Hono<Env> & { docs: Docs; websocket: Docs["websocket"] };
+  const app = new Hono<Env>() as Hono<Env> & { docs: Docs; accounts: Accounts; websocket: Docs["websocket"] };
   app.docs = docs;
-  app.websocket = docs.websocket;
+  app.accounts = accounts;
+  // Live editing, plus the setup check's probe: a socket that answers "ok" and closes, to show sockets get through.
+  type Sock = Parameters<Docs["websocket"]["open"]>[0];
+  const isProbe = (ws: Sock) => (ws.data as unknown as { kind: string }).kind === "probe";
+  app.websocket = {
+    open: async (ws) => {
+      if (!isProbe(ws)) return docs.websocket.open(ws);
+      ws.send("ok");
+      ws.close(1000, "ok");
+    },
+    message: async (ws, m) => (isProbe(ws) ? undefined : docs.websocket.message(ws, m)),
+    close: async (ws) => (isProbe(ws) ? undefined : docs.websocket.close(ws)),
+  };
   // boot() passes one that checks daily; without it nothing is fetched unless asked.
   const updates = deps.updates ?? new Updates(cfg.updates, cfg.version);
   // Asks the updater service to install a release. Tests pass one that talks to a pretend updater.
   const installer = deps.installer ?? new Installer(cfg.updater, updates);
-  const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, auth, updates, installer };
+  const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, auth, accounts, updates, installer };
   const LOGIN_ERROR = "oa_login_error";
 
   // ---------- content host: CONTENT_HOST ----------
@@ -60,6 +80,9 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
   app.use("*", async (c, next) => {
     const req = contentRequest(cfg, c.req.header("host"), new URL(c.req.url).pathname);
     if (req === null) return next();
+    // The setup check page fetches this from the browser: it shows the page domain's DNS, certificate and proxy
+    // reach this app with the host intact. It says nothing about any page.
+    if (req.path === "/_probe") return c.json({ ok: true, app: "openartifactd", host: c.req.header("host") ?? null }, 200, { "access-control-allow-origin": "*", "cache-control": "no-store" });
     if (req.id === null) return c.text("Not found", 404);
     return serveContent(c, req.id, req.path);
   });
@@ -127,6 +150,8 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
     });
   }
 
+  /** Forms that sign someone in or make an account. They come before any session, so they get their own check. */
+  const accountForm = (path: string) => path === "/setup" || path === "/auth/password" || path.startsWith("/invite/") || path.startsWith("/reset/");
   app.use("*", async (c, next) => {
     // Cookies only count for the app's own pages and for navigations. A request a page on another host sent in the
     // background (same-site included, e.g. from a sibling subdomain) gets no session, whatever the browser attached.
@@ -134,7 +159,7 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
     const background = (fetchSite === "same-site" || fetchSite === "cross-site") && c.req.header("sec-fetch-mode") !== "navigate";
     c.set("user", background ? null : await auth.userFromSession(c));
     // Session-authenticated writes must come from our own pages.
-    if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.get("user") && !c.req.header("authorization")) {
+    if (c.req.method !== "GET" && c.req.method !== "HEAD" && (c.get("user") || accountForm(c.req.path)) && !c.req.header("authorization")) {
       const origin = c.req.header("origin");
       if (origin && origin !== cfg.appUrl) return c.text("Cross-site request refused", 403);
     }
@@ -144,6 +169,12 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
   });
 
   const loginRedirect = (c: Context) => c.redirect(`/login?next=${encodeURIComponent(new URL(c.req.url).pathname + new URL(c.req.url).search)}`);
+  /**
+   * A new server with no sign-in provider sends visitors to create the first account. With GitHub or OIDC set up,
+   * the first person to sign in becomes the admin as before, and the sign-in page links to /setup as well. Dev
+   * sign-in (local trials) skips it.
+   */
+  const firstRun = async () => cfg.localAccounts && !cfg.devLogin && !providers.length && (await accounts.needsSetup());
 
   // ----- sign-in -----
   const providers = auth.providers();
@@ -151,6 +182,7 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
 
   app.get("/login", async (c) => {
     if (c.get("user")) return c.redirect(safeNext(c.req.query("next")));
+    if (await firstRun()) return c.redirect("/setup");
     // A refused sign-in comes back here once, with its reason in a short-lived cookie.
     const loginError = getCookie(c, LOGIN_ERROR);
     if (loginError) deleteCookie(c, LOGIN_ERROR, { path: "/login" });
@@ -177,6 +209,69 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
       return c.redirect(safeNext(c.req.query("next")));
     });
   }
+
+  // ----- email and password accounts (src/accounts.ts) -----
+  const loginError = (c: Context, error: string, next?: string) => {
+    setCookie(c, LOGIN_ERROR, error, { path: "/login", httpOnly: true, sameSite: "Lax", maxAge: 60, secure: cfg.appUrl.startsWith("https:") });
+    return c.redirect(next && next !== "/" ? `/login?next=${encodeURIComponent(next)}` : "/login", 302);
+  };
+  const form = async (c: Context) =>
+    Object.fromEntries(Object.entries(await c.req.parseBody().catch(() => ({}))).map(([k, v]) => [k, typeof v === "string" ? v : ""])) as Record<string, string | undefined>;
+  const accountPage = (c: Context<Env>, account: AccountPage, status?: number) => toUi(c, { account }, status);
+
+  app.post("/auth/password", async (c) => {
+    const f = await form(c);
+    const next = safeNext(f.next ?? c.req.query("next"));
+    try {
+      const user = await accounts.signIn(f.email ?? "", f.password ?? "");
+      await auth.createSession(c, user.id);
+      return c.redirect(next);
+    } catch (e) {
+      if (e instanceof AccountError) return loginError(c, e.message, next);
+      throw e;
+    }
+  });
+
+  // First run: the first account, made with the setup code the server printed to its log.
+  app.get("/setup", async (c) => {
+    if (!cfg.localAccounts || !(await accounts.needsSetup())) return c.redirect(c.get("user") ? "/" : "/login");
+    accounts.setupCode(); // makes sure a code is in the log
+    return accountPage(c, { page: "setup", code: c.req.query("code") ?? "" });
+  });
+  app.post("/setup", async (c) => {
+    const f = await form(c);
+    try {
+      const user = await accounts.setup({ code: f.code ?? "", name: f.name ?? "", email: f.email ?? "", password: f.password ?? "" });
+      await auth.createSession(c, user.id);
+      return c.redirect("/settings/setup?welcome=1");
+    } catch (e) {
+      if (!(e instanceof AccountError)) throw e;
+      if (!(await accounts.needsSetup())) return loginError(c, e.message);
+      return accountPage(c, { page: "setup", code: f.code ?? "", name: f.name, email: f.email, error: e.message }, 400);
+    }
+  });
+
+  // Invites and password resets: one-time links an admin hands out.
+  for (const kind of ["invite", "reset"] as const) {
+    app.get(`/${kind}/:token`, async (c) => {
+      const token = c.req.param("token") ?? "";
+      const link = await accounts.readLink(token, kind);
+      return accountPage(c, { page: kind, token, link }, link ? undefined : 404);
+    });
+    app.post(`/${kind}/:token`, async (c) => {
+      const token = c.req.param("token") ?? "";
+      const f = await form(c);
+      try {
+        const user = kind === "invite" ? await accounts.acceptInvite(token, { name: f.name ?? "", password: f.password ?? "" }) : await accounts.resetPassword(token, f.password ?? "");
+        await auth.createSession(c, user.id);
+        return c.redirect("/");
+      } catch (e) {
+        if (!(e instanceof AccountError)) throw e;
+        return accountPage(c, { page: kind, token, link: await accounts.readLink(token, kind), name: f.name, error: e.message }, 400);
+      }
+    });
+  }
+
   app.post("/logout", async (c) => {
     await auth.logout(c);
     return c.redirect("/login");
@@ -489,6 +584,12 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
     const user = c.get("user");
     if (!user) return c.text("Sign in first.", 401);
     if (c.req.header("origin") !== cfg.appUrl) return c.text("Cross-site socket refused", 403);
+    if (c.req.param("id") === "_probe") {
+      // The setup check: shows that WebSockets get through the proxy. Answers "ok" and closes.
+      const server = c.env as { upgrade?: (req: Request, o: { data: unknown }) => boolean } | undefined;
+      if (!server?.upgrade) return c.text("Live editing needs the Bun server.", 426);
+      return server.upgrade(c.req.raw, { data: { kind: "probe" } }) ? new Response(null) : c.text("Expected a WebSocket.", 426);
+    }
     const id = c.req.param("id").toLowerCase();
     if (!(await isDoc(id))) return c.text("Not found", 404);
     const server = (c.env as { upgrade?: (req: Request, o: { data: SocketData }) => boolean } | undefined) ?? undefined;
@@ -607,7 +708,9 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
   app.all("*", async (c) => {
     if (isApi(c.req.path)) return c.json({ error: "Not found" }, 404);
     // Pages need a session; server function calls check for themselves and send the browser to sign in.
-    if (!c.get("user") && (c.req.method === "GET" || c.req.method === "HEAD") && !c.req.path.startsWith("/_serverFn/")) return loginRedirect(c);
+    if (!c.get("user") && (c.req.method === "GET" || c.req.method === "HEAD") && !c.req.path.startsWith("/_serverFn/")) {
+      return (await firstRun()) ? c.redirect("/setup") : loginRedirect(c);
+    }
     return toUi(c);
   });
 

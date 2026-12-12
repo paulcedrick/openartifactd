@@ -1,8 +1,10 @@
 # Configuration
 
 openartifactd reads every setting from the environment. With Docker Compose they live in `.env`
-beside `compose.yml`; after a change, run `docker compose up -d`. A setting that's wrong stops the
-app at start with a message that names it: `docker compose logs app` shows it.
+beside `compose.yml`; after a change, run `docker compose up -d`. If a setting is wrong, the app
+doesn't start: opening the site shows a page that lists every problem, and `/healthz` answers 503
+with the same list (the log has it too). Once it runs, admins find a setup check page in the account
+menu that tests each part: the page domain, live editing, storage, sign-in providers, the updater.
 
 [`install.sh`](../install.sh) writes a short `.env` with only what a server needs, and
 [`.env.example`](../.env.example) is the same short list to fill in by hand. Everything else has a
@@ -18,12 +20,26 @@ default and is listed here.
 | `POSTGRES_PASSWORD` | a random string | Password for the bundled Postgres; compose builds `DATABASE_URL` from it. Letters and digits only, since it goes into a URL |
 | `DATABASE_URL` | `postgres://user:pass@host:5432/db` | Only when running the app outside compose |
 
-And one way to sign in: GitHub, OpenID Connect, or both (below). `DEV_LOGIN=true` counts too, on
-`http://localhost` only.
+No sign-in provider is required. A new server starts with email and password accounts: the first
+visitor creates the admin account with a one-time setup code from the log, and the admin invites
+everyone else. GitHub and OpenID Connect are optional, alone or together, and can be added later.
 
 ## Sign-in
 
 How to register the app with each provider: [self-hosting.md](self-hosting.md#3-sign-in).
+
+**Email and password accounts** (on unless turned off)
+
+| Setting | Default | What it's for |
+| ------- | ------- | ------------- |
+| `LOCAL_ACCOUNTS` | on | `off`: no email and password sign-in, setup or invites; then GitHub or OIDC must be set up |
+
+While nobody has an account, the app prints a setup code and a link to its log
+(`docker compose logs app | grep -A2 First-run`). Whoever opens the link creates the first account,
+which is an admin. Admins invite people from the People page: each invite is a one-time link for one
+email address, valid 7 days, that you send yourself (nothing is emailed). The People page also makes
+password reset links. If the only admin forgot their password, run
+`docker compose exec app bun src/cli.ts reset-link you@example.com` on the server.
 
 **GitHub OAuth app.** Callback URL: `<APP_URL>/auth/github/callback`
 
@@ -52,7 +68,7 @@ How to register the app with each provider: [self-hosting.md](self-hosting.md#3-
 | `SITE_NAME` | `openartifactd` | Name shown in the UI and told to agents |
 | `HOUSE_STYLE` | | Your design rules, added to the guide agents read before they publish ([below](#house-style)). One line; `\n` starts a new line |
 | `HOUSE_STYLE_FILE` | | A Markdown file with the house style instead, for longer rules. Mount it into the app container |
-| `ADMIN_USERS` | the first person who signed in | Who may update the server: logins or emails, comma-separated. `github:<login>` or `oidc:<login>` for one provider only |
+| `ADMIN_USERS` | the first person who signed in | More admins, who may invite people, see the setup check and update the server: logins or emails, comma-separated. `github:<login>`, `oidc:<login>` or `local:<email>` for one provider only. The account made at first-run setup and people invited as admins are admins either way |
 | `MAX_UPLOAD_MB` | `10` | Largest upload per version |
 | `PORT` | `8787` | Port the app listens on inside its container |
 | `DEV_LOGIN` | | `true`: a "Dev sign-in" button for trying it out. Refused unless `APP_URL` is `http://localhost` |

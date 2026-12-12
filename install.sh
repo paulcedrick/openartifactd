@@ -4,12 +4,14 @@
 #   curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/install.sh | sh
 #
 # It makes a folder (./openartifactd), downloads the release's compose.yml and Caddyfile into it, asks for the app's
-# address, where pages go, how to get HTTPS and a way to sign in, writes a short .env with a new SESSION_SECRET and
-# database password, and starts the app. Run it again in the same place to start the app again; it keeps the .env.
+# address, where pages go, how to get HTTPS and how people sign in (email and password needs no setup), writes a
+# short .env with a new SESSION_SECRET and database password, and starts the app. Run it again in the same place to
+# start the app again; it keeps the .env.
 #
 # Without a terminal (automation), give the answers as environment variables instead of typing them:
 #   APP_DOMAIN=artifacts.example.com PAGES_HOST=pages.example.com \
 #   GITHUB_CLIENT_ID=… GITHUB_CLIENT_SECRET=… GITHUB_USERS=alice,bob   (or OIDC_ISSUER, OIDC_CLIENT_ID, …)
+# With neither, people sign in with an email and password: the first account is made in the browser.
 # Pages: PAGES_HOST=<one host> serves every page from that host (no wildcard). PAGES_DOMAIN=<domain> instead gives
 # each page its own subdomain there (wildcard DNS and certificate needed).
 #   OA_PROXY    caddy: the bundled Caddy gets certificates (default with PAGES_HOST); own: your reverse proxy
@@ -166,17 +168,23 @@ COMPOSE_PROFILES=proxy"
   if [ -z "${GITHUB_CLIENT_ID:-}" ] && [ -z "${OIDC_ISSUER:-}" ]; then
     say ""
     say "How do people sign in?"
-    say "  1) GitHub: needs an OAuth app with the callback URL $APP_URL/auth/github/callback"
+    say "  1) Email and password: nothing to set up. You create the admin account in the browser"
+    say "     and invite people. GitHub or single sign-on can be added later."
+    say "  2) GitHub: needs an OAuth app with the callback URL $APP_URL/auth/github/callback"
     say "     (create one at https://github.com/settings/applications/new, or in your org's settings)"
-    say "  2) Single sign-on (OIDC: Google, Microsoft Entra, Okta, Keycloak…): needs a web app with"
+    say "  3) Single sign-on (OIDC: Google, Microsoft Entra, Okta, Keycloak…): needs a web app with"
     say "     the redirect URI $APP_URL/auth/oidc/callback"
-    ask SIGN_IN "Pick 1 or 2" 1
+    # Without a terminal and without provider settings, email and password it is.
+    ask SIGN_IN "Pick 1, 2 or 3" 1 optional
   else
-    if [ -n "${GITHUB_CLIENT_ID:-}" ]; then SIGN_IN=1; else SIGN_IN=2; fi
+    if [ -n "${GITHUB_CLIENT_ID:-}" ]; then SIGN_IN=2; else SIGN_IN=3; fi
   fi
 
-  case "$SIGN_IN" in
-    1|github|GitHub)
+  case "${SIGN_IN:-1}" in
+    1|email|password)
+      SIGN_IN_ENV="# Email and password accounts: the first one is made in the browser with the setup code from the log.
+# Add GitHub (GITHUB_CLIENT_ID, …) or single sign-on (OIDC_ISSUER, …) any time: docs/configuration.md" ;;
+    2|github|GitHub)
       ask GITHUB_CLIENT_ID "GitHub OAuth app client ID"
       HIDE=1; ask GITHUB_CLIENT_SECRET "GitHub OAuth app client secret (not shown)"; HIDE=
       if [ -z "${GITHUB_ORG:-}" ] && [ -z "${GITHUB_USERS:-}" ]; then
@@ -187,7 +195,7 @@ COMPOSE_PROFILES=proxy"
 GITHUB_CLIENT_SECRET=$GITHUB_CLIENT_SECRET
 GITHUB_ORG=${GITHUB_ORG:-}
 GITHUB_USERS=${GITHUB_USERS:-}" ;;
-    2|oidc|OIDC)
+    3|oidc|OIDC)
       ask OIDC_ISSUER "Issuer URL (e.g. https://accounts.google.com)"
       ask OIDC_CLIENT_ID "Client ID"
       HIDE=1; ask OIDC_CLIENT_SECRET "Client secret (not shown)"; HIDE=
@@ -202,7 +210,7 @@ OIDC_NAME=$OIDC_NAME
 OIDC_ALLOWED_DOMAINS=${OIDC_ALLOWED_DOMAINS:-}
 OIDC_ALLOWED_EMAILS=${OIDC_ALLOWED_EMAILS:-}
 OIDC_ALLOW_ANY_USER=${OIDC_ALLOW_ANY_USER:-}" ;;
-    *) die "pick 1 (GitHub) or 2 (single sign-on)" ;;
+    *) die "pick 1 (email and password), 2 (GitHub) or 3 (single sign-on)" ;;
   esac
 
   umask 077
@@ -292,7 +300,14 @@ case "$content" in
       say "     Portainer and others: https://github.com/$REPO/blob/main/docs/self-hosting.md"
     fi ;;
 esac
-say "  3. Open $app_url and sign in. The first person to sign in is the admin."
+# While nobody has an account, the app prints a one-time setup link to its log.
+setup_link=$(docker compose logs app 2>/dev/null | sed -n 's#.*Open \(http[^ ]*/setup?code=[A-Z0-9-]*\).*#\1#p' | tail -n 1)
+if [ -n "$setup_link" ]; then
+  say "  3. Open this link to create the admin account (it holds a one-time setup code):"
+  say "       $setup_link"
+else
+  say "  3. Open $app_url and sign in. The first person to sign in is the admin."
+fi
 say "  4. Connect an agent. Claude Code signs in through the browser, with no key to paste:"
 say "       claude mcp add --transport http artifacts $app_url/mcp --scope user"
 say "     then /mcp in Claude Code, pick artifacts, Authenticate. Other agents: $app_url/settings/keys"

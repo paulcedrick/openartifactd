@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { contentBase, contentIdFromHost, contentOrigin, contentRequest, loadConfig } from "../src/config.ts";
+import { ConfigError, contentBase, contentIdFromHost, contentOrigin, contentRequest, loadConfig } from "../src/config.ts";
 import { checkViewToken, makeViewToken, newArtifactId } from "../src/crypto.ts";
 import { summarize, titleFromHtml } from "../src/artifacts.ts";
 import { safeNext } from "../src/auth.ts";
@@ -62,8 +62,26 @@ describe("config", () => {
     expect(() => loadConfig({ ...base, DEV_LOGIN: "true" })).toThrow(/localhost/);
   });
 
+  test("starts with no sign-in provider: email and password accounts are on by default", () => {
+    const cfg = loadConfig(noGitHub);
+    expect(cfg.github).toBeNull();
+    expect(cfg.localAccounts).toBe(true);
+  });
+
   test("there has to be a way to sign in", () => {
-    expect(() => loadConfig(noGitHub)).toThrow(/way to sign in/);
+    expect(() => loadConfig({ ...noGitHub, LOCAL_ACCOUNTS: "off" })).toThrow(/no way to sign in/);
+  });
+
+  test("lists every problem with the settings at once", () => {
+    let err: unknown;
+    try {
+      loadConfig({ ...noGitHub, APP_URL: undefined, SESSION_SECRET: undefined, STORAGE: "s3", OIDC_ISSUER: "https://id.example.com" });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ConfigError);
+    const problems = (err as ConfigError).problems.join("\n");
+    for (const name of ["APP_URL", "SESSION_SECRET", "S3_ENDPOINT", "S3_BUCKET", "OIDC_CLIENT_ID", "OIDC_ALLOWED_DOMAINS"]) expect(problems).toContain(name);
   });
 
   test("GitHub sign-in must be limited to orgs or users", () => {

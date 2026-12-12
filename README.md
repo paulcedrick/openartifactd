@@ -38,10 +38,11 @@ data.
 curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/install.sh | sh
 ```
 
-It asks for the app's address, a host for pages and a sign-in (a GitHub OAuth app or any OpenID
-Connect provider), writes a short `.env` with fresh secrets, and starts the app, Postgres, the
-updater and Caddy for HTTPS. Then point two ordinary DNS records at the server, with no wildcard:
-[self-hosting](#self-hosting) has the details.
+It asks for the app's address and a host for pages, writes a short `.env` with fresh secrets, and
+starts the app, Postgres, the updater and Caddy for HTTPS. No OAuth app needed: it prints a one-time
+link where you create the admin account in the browser, then you invite your team. GitHub or any
+OpenID Connect provider can be added later. Then point two ordinary DNS records at the server, with
+no wildcard: [self-hosting](#self-hosting) has the details.
 
 **Connect an agent** by signing in, with no key to paste: [Connect an agent](#connect-an-agent).
 
@@ -64,8 +65,12 @@ updater and Caddy for HTTPS. Then point two ordinary DNS records at the server, 
 - **Versions.** Each publish to an existing id is a new version; the viewer keeps the history.
 - **Untrusted HTML stays in a sandbox.** Pages are served from a host of their own with no
   cookies, inside a sandboxed iframe, sealed off from the app and from each other.
-- **Private by default.** Sign in with GitHub (orgs or a user list) or any OpenID Connect
-  provider (Google, Microsoft Entra, Okta, Keycloak, Authentik…).
+- **Private by default.** Sign in with an email and password (admins invite people), GitHub
+  (orgs or a user list), or any OpenID Connect provider (Google, Microsoft Entra, Okta,
+  Keycloak, Authentik…).
+- **A setup check page** tests the page domain, live editing, storage, sign-in providers and
+  the updater, and says what to change. A wrong setting shows a page that lists it, not a
+  restart loop.
 - **One key per agent.** Each artifact records which key published it, and keys can be
   revoked one at a time.
 - **Small to run.** One Bun process and Postgres. Files go to a local folder or any
@@ -91,7 +96,8 @@ browser ───────────┘  (Bun + Hono, one process)    └�
   hours, so relative links to CSS, JS and images just work.
 - **Sessions last 7 days**, so removing someone at GitHub or your identity provider ends their
   access within a week.
-- **API keys** are stored as SHA-256 hashes.
+- **API keys** are stored as SHA-256 hashes, and passwords with argon2id. Invite and reset
+  links work once and only their hashes are kept.
 
 ## Connect an agent
 
@@ -251,8 +257,9 @@ curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download
 ```
 
 It downloads the release's `compose.yml` and `Caddyfile`, asks for the app's domain, a host for
-pages, how to get HTTPS and a sign-in, writes `.env` with a new `SESSION_SECRET` and database
-password, starts everything and waits until the app answers. Run it again in the same folder to start it again; it keeps your
+pages, how to get HTTPS and how people sign in (email and password needs no setup), writes `.env`
+with a new `SESSION_SECRET` and database password, starts everything and waits until the app
+answers. Run it again in the same folder to start it again; it keeps your
 `.env`. Without a terminal, pass the answers as environment variables (listed at the top of
 [install.sh](install.sh)).
 
