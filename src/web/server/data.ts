@@ -10,6 +10,8 @@ import { layoutCookie, type Layout } from "../lib/urls";
 import { everythingSearch, homeSearch, loginSearch, projectSearch, viewerSearch } from "../lib/search";
 import type { Shell } from "../types";
 import type { KeyRow } from "../pages/keys";
+import { AccountError, type Role } from "../../accounts.ts";
+import { runChecks } from "../../setup-check.ts";
 
 /**
  * Data for each screen. Every call goes through the Hono app first (src/app.tsx), which puts the
@@ -245,7 +247,79 @@ export const consentData = createServerFn({ method: "GET" }).handler(({ context 
 
 export const loginData = createServerFn({ method: "GET" })
   .validator(loginSearch)
-  .handler(({ context, data }) => {
+  .handler(async ({ context, data }) => {
     const { cfg, auth } = context.svc;
-    return { shell: shellOf(context), next: safeNext(data.next), providers: auth.providers(), access: accessNote(cfg), devLogin: cfg.devLogin, error: context.loginError };
+    return {
+      shell: shellOf(context),
+      next: safeNext(data.next),
+      providers: auth.providers(),
+      // The email and password form shows once someone has such an account, or when there is nothing else.
+      password: (await context.svc.accounts.anyLocal()) || (cfg.localAccounts && !auth.providers().length && !cfg.devLogin),
+      // A new server with GitHub or OIDC set up can still start with an email and password admin.
+      setup: cfg.localAccounts && !cfg.devLogin && (await context.svc.accounts.needsSetup()),
+      access: accessNote(cfg),
+      devLogin: cfg.devLogin,
+      error: context.loginError,
+    };
+  });
+
+/** First-run setup, an invite or a password reset. Only reachable through the Hono routes, which fill context.account. */
+export const accountData = createServerFn({ method: "GET" }).handler(({ context }) => ({
+  shell: shellOf(context),
+  account: context.account ?? null,
+  providers: context.svc.auth.providers(),
+  devLogin: context.svc.cfg.devLogin,
+}));
+
+/** Admin screens: people and invites, and the setup check. */
+const adminScreen = createMiddleware({ type: "function" }).server(({ next, context }) => {
+  if (!context.user) throw redirect({ to: "/login" });
+  if (!context.user.admin) throw new Error("Only admins can do this.");
+  return next();
+});
+
+export const peopleData = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .handler(async ({ context }) => {
+    const shell = shellOf(context);
+    if (!context.user!.admin) return { shell, admin: false as const };
+    const { accounts, cfg } = context.svc;
+    return { shell, admin: true as const, localAccounts: cfg.localAccounts, people: await accounts.people(), invites: await accounts.pendingInvites() };
+  });
+
+/** An invite or reset link, returned once: only its hash is kept. */
+type LinkResult = { link: { link: string; email: string; expires_at: Date; kind: "invite" | "reset" } } | { error: string };
+const accountCall = async (run: () => Promise<{ link: string; email: string; expires_at: Date }>, kind: "invite" | "reset"): Promise<LinkResult> => {
+  try {
+    return { link: { ...(await run()), kind } };
+  } catch (e) {
+    if (e instanceof AccountError) return { error: e.message };
+    throw e;
+  }
+};
+
+export const inviteSomeone = createServerFn({ method: "POST" })
+  .middleware([adminScreen])
+  .validator((input: { email: string; role: Role }) => ({ email: String(input.email ?? "").slice(0, 300), role: (input.role === "admin" ? "admin" : "member") as Role }))
+  .handler(({ context, data }) => accountCall(() => context.svc.accounts.invite(data.email, data.role, context.user!), "invite"));
+
+export const cancelInvite = createServerFn({ method: "POST" })
+  .middleware([adminScreen])
+  .validator((input: { id: number }) => ({ id: Number(input.id) }))
+  .handler(async ({ context, data }) => {
+    await context.svc.accounts.cancelInvite(data.id);
+    return { ok: true };
+  });
+
+export const makeResetLink = createServerFn({ method: "POST" })
+  .middleware([adminScreen])
+  .validator((input: { id: number }) => ({ id: Number(input.id) }))
+  .handler(({ context, data }) => accountCall(() => context.svc.accounts.resetLink(data.id, context.user!), "reset"));
+
+export const setupCheckData = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .handler(async ({ context }) => {
+    const shell = shellOf(context);
+    if (!context.user!.admin) return { shell, admin: false as const };
+    return { shell, admin: true as const, report: await runChecks(context.svc) };
   });

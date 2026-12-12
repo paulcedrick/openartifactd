@@ -16,10 +16,10 @@ curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download
 ```
 
 It makes an `openartifactd` folder, downloads the release's `compose.yml` into it, asks for the
-two domains (section 1) and a sign-in (section 3), writes a short `.env` with a random
+two domains (section 1) and how people sign in (section 3: email and password needs no setup), writes a short `.env` with a random
 `SESSION_SECRET` and database password, starts the app, Postgres and the updater, and waits for
 `/healthz` to answer. If the app doesn't come up, it prints the log lines that say which setting
-is wrong. Running it again in the same folder keeps the `.env` it wrote.
+is wrong. When it's up, it prints a one-time link where you create the admin account. Running it again in the same folder keeps the `.env` it wrote.
 
 What's left after that is DNS and HTTPS (section 2). For automation, give the answers as
 environment variables instead (`APP_DOMAIN`, `PAGES_DOMAIN`, then `GITHUB_CLIENT_ID`… or
@@ -92,7 +92,15 @@ labels:
 
 ## 3. Sign-in
 
-Set up at least one provider. You can offer both.
+Nothing to set up to start. A new server has email and password accounts: open the site, create the
+admin account with the setup code from the log, then invite people from **People** in the account
+menu. Each invite is a one-time link for one email address that you send yourself; nothing is
+emailed, so the server needs no mail setup. `LOCAL_ACCOUNTS=off` turns these accounts off, for
+teams that want everyone on GitHub or single sign-on.
+
+GitHub and OpenID Connect are optional, alone, together or beside email and password accounts. The
+setup check page (account menu, admins) shows the exact callback URL to register and tests the
+client ID and secret once they're set.
 
 **GitHub.** Create an OAuth App (in your org's settings, or your own) with the callback URL
 `<APP_URL>/auth/github/callback`, then set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and who
@@ -139,7 +147,7 @@ In an empty folder:
 ```bash
 curl -fsSLO https://github.com/paulcedrick/openartifactd/releases/latest/download/compose.yml
 curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/env.example -o .env
-# fill in .env: the domains, SESSION_SECRET, POSTGRES_PASSWORD and a sign-in
+# fill in .env: the domains, SESSION_SECRET and POSTGRES_PASSWORD
 docker compose up -d
 ```
 
@@ -149,8 +157,18 @@ their defaults. In a clone of this repository, `cp .env.example .env` is the sam
 
 Compose pulls the release image from `ghcr.io/paulcedrick/openartifactd` (amd64 and arm64). The app
 listens on `127.0.0.1:8787` for your proxy. Check `<APP_URL>/healthz` (it answers
-`{"status":"ok","version":"…","schema":…}`) and sign in; the first person to sign in is the admin.
-Then connect your first agent: MCP clients sign in through the browser with no key
+`{"status":"ok","version":"…","schema":…}`), then create the admin account: the log has a link with
+a one-time setup code.
+
+```bash
+docker compose logs app | grep -A2 First-run
+#   Open https://artifacts.example.com/setup?code=K4UX-CW2B-CNAE
+```
+
+If a setting is wrong, the site shows a page listing what to fix instead of starting (and
+`/healthz` answers 503). Once you're in, **Setup check** in the account menu tests the page domain,
+live editing, storage, sign-in and the updater from your browser. With GitHub or OIDC set up, the
+first person to sign in with it can be the admin instead. Then connect your first agent: MCP clients sign in through the browser with no key
 ([README](../README.md#connect-an-agent)), and scripts use a key from `<APP_URL>/settings/keys`.
 The account menu also shows the version you're running.
 
@@ -203,9 +221,10 @@ newer one, admins see it in the top bar. It opens **Updates** (`/settings/update
 the release notes and an Update button that hands the install to the updater. Nothing is downloaded or installed
 until an admin presses it. Admins can also read the check's result at `GET /api/updates` while signed in.
 
-- **Admins** are the people in `ADMIN_USERS`: logins or emails, comma-separated. A plain login matches on any
-  sign-in provider; write `github:alice` or `oidc:alice` to match one provider only, which matters when both are
-  set up. Without `ADMIN_USERS`, the first person who ever signed in is the admin.
+- **Admins** are the account made at first-run setup, people invited as admins, and the people in `ADMIN_USERS`:
+  logins or emails, comma-separated. A plain login matches on any sign-in provider; write `github:alice` or
+  `oidc:alice` to match one provider only, which matters when both are set up. Without `ADMIN_USERS`, the first
+  person who ever signed in is an admin too.
 - **Channel**: `OA_CHANNEL` if set, otherwise `OA_VERSION`. `stable` (also used for an exact version such as
   `0.5.1`) offers every release; a minor line such as `0.5` offers its patches only; `edge` isn't checked.
 - **Turning it off**: `UPDATE_CHECK=off`, for servers that can't or shouldn't reach `ghcr.io` and `api.github.com`.

@@ -1,0 +1,115 @@
+import { Link } from "@tanstack/react-router";
+import { TerminalIcon } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import type { Shell } from "@/types";
+import type { AccountPage } from "../context";
+import { AuthFrame, Field, FormError, Or, ProviderButtons, type LoginProps } from "./login";
+
+export type AccountProps = { shell: Shell; account: AccountPage | null; providers: LoginProps["providers"]; devLogin: boolean };
+
+/** First-run setup, accepting an invite, and setting a new password from a reset link. Plain forms: they work before any script loads. */
+export default function Account({ shell, account, providers, devLogin }: AccountProps) {
+  if (!account) {
+    return (
+      <AuthFrame shell={shell}>
+        <h1 className="text-2xl font-semibold tracking-[-0.01em]">Nothing to set up here</h1>
+        <Link to="/login" className={cn(buttonVariants({ size: "lg" }), "h-11")}>
+          Go to sign-in
+        </Link>
+      </AuthFrame>
+    );
+  }
+  if (account.page === "setup") return <Setup shell={shell} account={account} providers={providers} devLogin={devLogin} />;
+  return <FromLink shell={shell} account={account} />;
+}
+
+function Setup({ shell, account, providers }: { shell: Shell; account: Extract<AccountPage, { page: "setup" }>; providers: LoginProps["providers"]; devLogin: boolean }) {
+  return (
+    <AuthFrame shell={shell}>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-[-0.01em]">Set up {shell.site.name}</h1>
+        <p className="mt-1.5 text-muted-foreground">Nobody has an account yet. Create the first one: it's the admin, who can invite everyone else.</p>
+      </div>
+      <FormError error={account.error} />
+      <form method="post" action="/setup" className="flex flex-col gap-3">
+        <Field
+          label="Setup code"
+          name="code"
+          defaultValue={account.code}
+          required
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="ABCD-EFGH-JKLM"
+          className="h-10 font-mono text-[15px] tracking-wider uppercase"
+          hint="The server printed it to its log when it started."
+        />
+        {!account.code && (
+          <div className="flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
+            <TerminalIcon className="mt-0.5 size-3.5 shrink-0" />
+            <span>
+              On the server, run <code className="font-mono text-foreground">docker compose logs app | grep -A2 First-run</code>. The log has a link with the code filled in.
+            </span>
+          </div>
+        )}
+        <Field label="Your name" name="name" defaultValue={account.name} autoComplete="name" />
+        <Field label="Email" name="email" type="email" defaultValue={account.email} required autoComplete="username" />
+        <Field label="Password" name="password" type="password" required minLength={10} autoComplete="new-password" hint="At least 10 characters." />
+        <Button type="submit" size="lg" className="mt-1 h-11 text-[15px]">
+          Create admin account
+        </Button>
+      </form>
+      {providers.length > 0 && (
+        <>
+          <Or />
+          <div className="flex flex-col gap-2.5">
+            <ProviderButtons providers={providers} q="" />
+            <p className="text-xs text-muted-foreground">The first person to sign in becomes the admin.</p>
+          </div>
+        </>
+      )}
+      <p className="text-xs text-muted-foreground">GitHub and single sign-on are optional. Add them later from the setup check page.</p>
+    </AuthFrame>
+  );
+}
+
+function FromLink({ shell, account }: { shell: Shell; account: Extract<AccountPage, { page: "invite" | "reset" }> }) {
+  const invite = account.page === "invite";
+  const link = account.link;
+  if (!link) {
+    return (
+      <AuthFrame shell={shell}>
+        <div>
+          <h1 className="text-2xl font-semibold tracking-[-0.01em]">{invite ? "This invite doesn't work" : "This reset link doesn't work"}</h1>
+          <p className="mt-1.5 text-muted-foreground">
+            {account.error ?? "It was already used, it expired, or it was replaced by a newer one."} Ask an admin of {shell.site.name} for a new link.
+          </p>
+        </div>
+        <Link to="/login" className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-11")}>
+          Go to sign-in
+        </Link>
+      </AuthFrame>
+    );
+  }
+  return (
+    <AuthFrame shell={shell}>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-[-0.01em]">{invite ? `Join ${shell.site.name}` : "Set a new password"}</h1>
+        <p className="mt-1.5 text-muted-foreground">
+          {invite
+            ? `You're invited as ${link.role === "admin" ? "an admin" : "a member"}. Choose a password to finish.`
+            : `For ${link.name ?? link.email}. Your other sign-ins end when you save it.`}
+        </p>
+      </div>
+      <FormError error={account.error} />
+      <form method="post" action={`/${account.page}/${account.token}`} className="flex flex-col gap-3">
+        <Field label="Email" name="email" type="email" value={link.email} readOnly autoComplete="username" className="h-10 bg-muted text-[15px]" />
+        {invite && <Field label="Your name" name="name" defaultValue={account.name} autoComplete="name" />}
+        <Field label={invite ? "Password" : "New password"} name="password" type="password" required minLength={10} autoComplete="new-password" hint="At least 10 characters." />
+        <Button type="submit" size="lg" className="mt-1 h-11 text-[15px]">
+          {invite ? "Create account" : "Save password and sign in"}
+        </Button>
+      </form>
+    </AuthFrame>
+  );
+}

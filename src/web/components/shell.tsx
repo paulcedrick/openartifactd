@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpCircleIcon, DownloadIcon, KeyRoundIcon, LogOutIcon, MonitorIcon, MoonIcon, SearchIcon, SunIcon } from "lucide-react";
+import { ArrowUpCircleIcon, DownloadIcon, KeyRoundIcon, ListChecksIcon, LogOutIcon, MonitorIcon, MoonIcon, SearchIcon, SunIcon, UsersIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -22,7 +22,7 @@ import { initials } from "@/lib/format";
 import type { Shell } from "@/types";
 import { CommandMenu } from "./command-menu";
 
-export type Section = "projects" | "everything" | "agents" | "keys" | "updates" | null;
+export type Section = "projects" | "everything" | "agents" | "keys" | "updates" | "people" | "setup" | null;
 
 export function Logo({ className }: { className?: string }) {
   return (
@@ -69,7 +69,7 @@ function AccountMenu({ user, version }: { user: NonNullable<Shell["user"]>; vers
         aria-label={`Account menu: ${user.login}`}
         className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-primary text-xs font-semibold text-primary-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
-        {user.avatar_url ? <img src={user.avatar_url} alt="" className="size-full object-cover" /> : initials(user.login)}
+        {user.avatar_url ? <img src={user.avatar_url} alt="" className="size-full object-cover" /> : initials(user.name ?? user.login)}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
         <DropdownMenuGroup>
@@ -84,10 +84,20 @@ function AccountMenu({ user, version }: { user: NonNullable<Shell["user"]>; vers
           API keys
         </DropdownMenuItem>
         {user.admin && (
-          <DropdownMenuItem render={<Link to="/settings/updates" />}>
-            <DownloadIcon />
-            Updates
-          </DropdownMenuItem>
+          <>
+            <DropdownMenuItem render={<Link to="/settings/people" />}>
+              <UsersIcon />
+              People
+            </DropdownMenuItem>
+            <DropdownMenuItem render={<Link to="/settings/setup" />}>
+              <ListChecksIcon />
+              Setup check
+            </DropdownMenuItem>
+            <DropdownMenuItem render={<Link to="/settings/updates" />}>
+              <DownloadIcon />
+              Updates
+            </DropdownMenuItem>
+          </>
         )}
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
