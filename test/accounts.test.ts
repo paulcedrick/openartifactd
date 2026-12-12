@@ -271,11 +271,18 @@ describe("setup check", () => {
   });
 
   test("only admins see it", async () => {
-    const { req, session } = await setup();
-    const admin = await session("first");
-    const member = await session("second", { subject: "43" });
-    expect(await (await req("/settings/setup", { headers: { cookie: member } })).text()).toContain("Only admins can see the setup check.");
-    expect(await (await req("/settings/setup", { headers: { cookie: admin } })).text()).toContain("File storage");
+    // The page asks GitHub about the OAuth app; nothing here may leave the machine.
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => Response.json({ error: "bad_verification_code" })) as unknown as typeof fetch;
+    try {
+      const { req, session } = await setup({ UPDATER_URL: "off" });
+      const admin = await session("first");
+      const member = await session("second", { subject: "43" });
+      expect(await (await req("/settings/setup", { headers: { cookie: member } })).text()).toContain("Only admins can see the setup check.");
+      expect(await (await req("/settings/setup", { headers: { cookie: admin } })).text()).toContain("File storage");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 });
 
