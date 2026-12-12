@@ -43,7 +43,7 @@ export const tools = (site: string) => [
         topic: {
           type: "string",
           enum: [...GUIDE_TOPICS],
-          description: "pages: when and how to make one; design: visual by content type, layout, colours, house style; diagrams: drawing them in SVG; check: looking at the page before publishing. Default: all of it.",
+          description: "pages: when and how to make one; design: visual by content type, first screen, layout, type, colours, what to avoid, house style; ui: tools, dashboards and interactive pages; diagrams: drawing them in SVG; check: looking at the page before publishing. Default: all of it.",
         },
       },
     },

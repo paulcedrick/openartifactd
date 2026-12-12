@@ -63,7 +63,7 @@ test("agents are told to read the guide, which is brand-neutral by default", asy
   expect(all.isError).toBeFalsy();
   const text = (all.content as { text: string }[])[0]!.text;
   expect(text).toStartWith("# How to make a good page on openartifactd");
-  for (const heading of ["## Pages: when and how", "## Design", "## Diagrams", "## Check the page before you publish"]) {
+  for (const heading of ["## Pages: when and how", "## Design", "## Tools, dashboards and interactive pages", "## Diagrams", "## Check the page before you publish"]) {
     expect(text).toContain(heading);
   }
   expect(text).toContain("TL;DR");
@@ -77,7 +77,7 @@ test("agents are told to read the guide, which is brand-neutral by default", asy
 
   const bad = await client.callTool({ name: "guide", arguments: { topic: "fonts" } });
   expect(bad.isError).toBe(true);
-  expect((bad.content as { text: string }[])[0]!.text).toContain("pages, design, diagrams, check");
+  expect((bad.content as { text: string }[])[0]!.text).toContain("pages, design, ui, diagrams, check");
   await client.close();
 });
 

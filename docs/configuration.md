@@ -77,8 +77,8 @@ password reset links. If the only admin forgot their password, run
 ### House style
 
 The MCP server has a `guide` tool that agents are told to read before their first page: which visual fits the
-content (flowchart, comparison, timeline, cause chain), TL;DR first, diagrams over paragraphs, a neutral colour
-palette, and checking the page in a browser before publishing. It names no brand. Set `HOUSE_STYLE` to add your
+content (flowchart, comparison, timeline, cause chain), TL;DR first, diagrams over paragraphs, layout and type,
+a neutral colour palette, rules for tools and dashboards, and checking the page in a browser before publishing. It names no brand. Set `HOUSE_STYLE` to add your
 own, and it takes precedence over the defaults:
 
 ```bash
