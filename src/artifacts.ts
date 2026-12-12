@@ -354,7 +354,7 @@ export class Artifacts {
       with a as (
         select a.id, a.kind, a.title, a.summary, a.project, a.tags, a.latest_version, a.created_by_key, a.created_by_user,
                a.created_at, a.updated_at, ${tsq ? db`ts_rank(a.search_head, ${tsq})` : db`0`} as rank
-        from artifacts a where ${where} order by ${order(true)} limit ${limit + 1} offset ${offset})
+        from artifacts a where a.workspace_id = ${ws} and ${where} order by ${order(true)} limit ${limit + 1} offset ${offset})
       select a.id, a.kind, a.title, a.summary, a.project, a.tags, a.latest_version, k.label as agent,
              coalesce(vk.label, vu.login, k.label, u.login) as by, a.created_at, a.updated_at,
              ${
@@ -373,7 +373,7 @@ export class Artifacts {
       order by ${order(false)}`;
     const [rows, counted] = await Promise.all([
       page,
-      f.count ? db`select count(*)::int as n from (select 1 from artifacts a where ${where} limit ${COUNT_CAP + 1}) x` : null,
+      f.count ? db`select count(*)::int as n from (select 1 from artifacts a where a.workspace_id = ${ws} and ${where} limit ${COUNT_CAP + 1}) x` : null,
     ]);
     const items = (rows as ListedArtifact[]).slice(0, limit).map((r) => {
       // Without a match in the page text, ts_headline returns its first words, unmarked: no snippet then.
@@ -399,12 +399,13 @@ export class Artifacts {
   }
 
   /**
-   * The WHERE clause shared by a page of results and its count. Only the filters in use go into the SQL: a
+   * The filters shared by a page of results and its count. Only the filters in use go into the SQL: a
    * `$1 is null or …` condition would keep a reused (generic) query plan from using the indexes.
    */
   private where(ws: WorkspaceId, f: SearchFilter, tsq: ReturnType<Artifacts["tsquery"]>) {
     const db = this.db;
-    const conds = [db`a.workspace_id = ${ws}`];
+    // The workspace filter is in the queries themselves, beside this clause.
+    const conds = [db`true`];
     if (tsq) conds.push(db`a.search @@ ${tsq}`);
     const projects = f.projects?.length ? db.array(f.projects, "text") : null;
     if (projects && f.noProject) conds.push(db`(a.project = any(${projects}::text[]) or a.project is null)`);

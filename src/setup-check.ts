@@ -83,6 +83,7 @@ function checkAddress(cfg: Config): Check {
 
 async function checkDatabase(db: Db): Promise<Check> {
   try {
+    // any-workspace: the server's totals, for its admin.
     const [r] = await db`select current_setting('server_version') as pg, (select coalesce(max(id), 0)::int from schema_migrations) as schema,
                          (select count(*)::int from users) as people, (select count(*)::int from artifacts) as pages`;
     return {

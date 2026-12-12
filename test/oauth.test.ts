@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import { APP, json, setup } from "./helpers.ts";
-import { FIRST_WORKSPACE as W1 } from "../src/workspaces.ts";
+import { FIRST_WORKSPACE as W1, Workspaces } from "../src/workspaces.ts";
 
 type Ctx = Awaited<ReturnType<typeof setup>>;
 const REDIRECT = "http://localhost:33418/callback";
@@ -238,4 +238,25 @@ test("an agent name someone else has is refused", async () => {
   const b = await browser(ctx, s.authUrl!, cookie, "allow", "shared-name");
   expect(b.res.status).toBe(400);
   expect(await b.res.text()).toContain("Someone else already has an agent named shared-name");
+});
+
+test("an agent signed in through the browser works in the person's workspace, and sees nothing of another", async () => {
+  const ctx = await setup();
+  const yuki = await ctx.apiKey("yuki-agent");
+  const theirs = (await (await ctx.req("/api/artifacts", json({ title: "Workspace one plan", html: "<h1>one</h1>" }, yuki))).json()) as { id: string };
+  const cookie = await ctx.session("mallory", { subject: "43" });
+  const [m] = await ctx.db`select id::int as id from users where login = 'mallory'`;
+  await ctx.db`delete from memberships where user_id = ${m.id}`;
+  const w2 = await new Workspaces(ctx.db).create({ name: "Two", slug: "two" }, m.id);
+
+  const { client } = await signIn(ctx, cookie);
+  const [agent] = await ctx.db`select workspace_id::int as ws from api_keys where signed_in_from is not null`;
+  expect(agent).toEqual({ ws: w2.id });
+  const list = await client.callTool({ name: "list_artifacts", arguments: {} });
+  expect((list.structuredContent as { artifacts: unknown[] }).artifacts).toEqual([]);
+  expect((await client.callTool({ name: "get_artifact", arguments: { id: theirs.id } })).isError).toBe(true);
+  const pub = await client.callTool({ name: "publish_artifact", arguments: { title: "Mine", html: "<h1>two</h1>" } });
+  const [row] = await ctx.db`select workspace_id::int as ws from artifacts where id = ${(pub.structuredContent as { id: string }).id}`;
+  expect(row).toEqual({ ws: w2.id });
+  await client.close();
 });

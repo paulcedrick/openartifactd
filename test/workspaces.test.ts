@@ -305,3 +305,57 @@ test("a server from before workspaces: everyone and everything is in workspace 1
   await ctx.db`insert into versions (artifact_id, version, entry, files, total_bytes) values ('oldpage', 1, 'index.html', '[]', 0)`;
   expect(await (await ctx.req("/everything", { headers: { cookie } })).text()).toContain("From 0.9.0");
 });
+
+/** Tables whose rows belong to a workspace. */
+const WORKSPACE_TABLES = ["artifacts", "versions", "doc_states", "api_keys", "upload_tokens", "account_links", "memberships"];
+
+/** Every SQL template (db`…`, tx`…`) in the app's source, with where it starts and the comment lines just above it. */
+function sqlTemplates(): { at: string; sql: string; above: string }[] {
+  const out: { at: string; sql: string; above: string }[] = [];
+  const files = [...new Bun.Glob("src/**/*.{ts,tsx}").scanSync({ cwd: new URL("..", import.meta.url).pathname })];
+  for (const file of files) {
+    const src = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    for (const m of src.matchAll(/\b(?:db|tx|this\.db)`/g)) {
+      const start = m.index! + m[0].length;
+      const end = templateEnd(src, start);
+      const line = src.slice(0, m.index).split("\n").length;
+      const above = src.slice(0, m.index).split("\n").slice(-5).join("\n");
+      out.push({ at: `${file}:${line}`, sql: src.slice(start, end), above });
+    }
+  }
+  return out;
+}
+
+/** The index of the backtick that closes a template literal starting at `i`, skipping over `${…}`. */
+function templateEnd(s: string, i: number): number {
+  for (; i < s.length; i++) {
+    if (s[i] === "\\") i++;
+    else if (s[i] === "`") return i;
+    else if (s[i] === "$" && s[i + 1] === "{") i = exprEnd(s, i + 2);
+  }
+  throw new Error("unterminated template");
+}
+function exprEnd(s: string, i: number): number {
+  for (let depth = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "`") {
+      i = templateEnd(s, i + 1);
+    } else if (ch === '"' || ch === "'") {
+      for (i++; s[i] !== ch; i++) if (s[i] === "\\") i++;
+    } else if (ch === "{") {
+      depth++;
+    } else if (ch === "}" && depth-- === 0) {
+      return i;
+    }
+  }
+  throw new Error("unterminated expression");
+}
+
+test("every SQL statement on a workspace's tables filters by workspace, or says why it doesn't", () => {
+  const touches = new RegExp(`\\b(from|join|into|update)\\s+(${WORKSPACE_TABLES.join("|")})\\b`, "i");
+  const all = sqlTemplates();
+  // The scan finds the app's queries at all (a broken scan would pass everything).
+  expect(all.filter((t) => touches.test(t.sql)).length).toBeGreaterThan(60);
+  const unfiltered = all.filter((t) => touches.test(t.sql) && !/workspace_id/.test(t.sql) && !/any-workspace:/.test(t.above)).map((t) => t.at);
+  expect(unfiltered).toEqual([]);
+});
