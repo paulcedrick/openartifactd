@@ -93,11 +93,50 @@ the UI to `dist/`, which `bun src/server.ts` serves in production. Add more shad
 
 ## Connect an agent
 
-Create a key at `<APP_URL>/settings/keys`, one per agent. The key (`oa_…`) is shown once, so
-copy it then. Point the agent at `<APP_URL>/mcp` with the header `Authorization: Bearer <key>`.
+MCP clients connect to `<APP_URL>/mcp` by signing in through the browser, with no key to
+create or paste ([how it works](docs/mcp-sign-in.md)). Each sign-in is an agent: its name is
+on every page it publishes, and you can revoke it on the API keys page.
 
-**Claude Code:** run this once on each computer where you use Claude Code, with your key in
-place of `oa_your_key`. Claude Code saves the key in `~/.claude.json`.
+**Claude Code:**
+
+```bash
+claude mcp add --transport http artifacts https://artifacts.example.com/mcp --scope user
+```
+
+Then type `/mcp` in Claude Code, pick `artifacts` and choose Authenticate (or run
+`claude mcp login artifacts`). The browser opens on your server: sign in and press Allow.
+Claude Code keeps the sign-in fresh by itself. On a machine with no browser (SSH, a VM, a
+container), run `claude mcp login artifacts --no-browser`: open the link it prints on any
+computer, press Allow, and paste the address you land on (a `localhost` page that won't load)
+back at the prompt.
+
+**claude.ai, the desktop and mobile apps, and Claude Code on the web:** in claude.ai, open
+Settings → Connectors → Add custom connector, paste `<APP_URL>/mcp`, leave the advanced settings
+empty, and press Connect. Cloud sessions of Claude Code use these connectors, not servers
+added with `claude mcp add`.
+
+**Codex:** add this to `~/.codex/config.toml`, then run `codex mcp login artifacts`
+(`--no-browser` on a machine without one):
+
+```toml
+[mcp_servers.artifacts]
+url = "https://artifacts.example.com/mcp"
+```
+
+**OpenCode:** add this to `opencode.json`, then run `opencode mcp auth artifacts`:
+
+```json
+{ "mcp": { "artifacts": { "type": "remote", "url": "https://artifacts.example.com/mcp" } } }
+```
+
+### With an API key
+
+For scripts, CI and clients without MCP sign-in, create a key at `<APP_URL>/settings/keys`,
+one per agent. The key (`oa_…`) is shown once, so copy it then, and send it as the header
+`Authorization: Bearer <key>`.
+
+**Claude Code with a key:** run this once on each computer, with your key in place of
+`oa_your_key`. Claude Code saves the key in `~/.claude.json`.
 
 ```bash
 claude mcp add --transport http artifacts https://artifacts.example.com/mcp \
@@ -119,9 +158,9 @@ and every call fails with 401. Check what was saved with `claude mcp get artifac
 `claude mcp list` warns about a missing variable.
 
 **On another machine:** the setup above stays on the computer where you ran it. On a server
-or VM, run it there too. Claude Code on the web doesn't get servers added with
-`claude mcp add`; instead, set `OA_KEY` in the cloud environment's variables and commit a
-`.mcp.json` like this to the repository (it holds no key):
+or VM, run it there too. For Claude Code on the web, the claude.ai connector above is
+simplest. To use a key there instead, set `OA_KEY` in the cloud environment's variables and
+commit a `.mcp.json` like this to the repository (it holds no key):
 
 ```json
 {
@@ -144,7 +183,8 @@ claude plugin install openartifactd@openartifactd
 ```
 
 **Other MCP clients** that support remote (Streamable HTTP) servers usually take an entry
-like this; check where your client keeps it:
+like this; check where your client keeps it. Clients with MCP sign-in (Cursor, VS Code and
+others) need only the `url` and open the browser to sign in; leave out `headers` for them:
 
 ```json
 {
