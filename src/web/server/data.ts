@@ -237,6 +237,12 @@ export const goBackUpdate = createServerFn({ method: "POST" })
   .middleware([adminOnly])
   .handler(({ context }) => context.svc.installer.goBack(context.user!.login));
 
+/** The MCP sign-in consent page. Only reachable through /oauth/authorize, which fills context.oauth. */
+export const consentData = createServerFn({ method: "GET" }).handler(({ context }) => ({
+  shell: shellOf(context),
+  ...(context.oauth ?? { error: "Start the sign-in again from your app.", client: null, redirectHost: null, agent: "", fields: {} }),
+}));
+
 export const loginData = createServerFn({ method: "GET" })
   .validator(loginSearch)
   .handler(({ context, data }) => {

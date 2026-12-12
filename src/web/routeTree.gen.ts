@@ -15,6 +15,7 @@ import { Route as EverythingRouteImport } from './routes/everything'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NoProjectRouteImport } from './routes/no-project'
 import { Route as AIdRouteImport } from './routes/a.$id'
+import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
 import { Route as PProjectRouteImport } from './routes/p.$project'
 import { Route as SettingsKeysRouteImport } from './routes/settings.keys'
 import { Route as SettingsUpdatesRouteImport } from './routes/settings.updates'
@@ -49,6 +50,11 @@ const AIdRoute = AIdRouteImport.update({
   path: '/a/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OauthAuthorizeRoute = OauthAuthorizeRouteImport.update({
+  id: '/oauth/authorize',
+  path: '/oauth/authorize',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PProjectRoute = PProjectRouteImport.update({
   id: '/p/$project',
   path: '/p/$project',
@@ -72,6 +78,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/no-project': typeof NoProjectRoute
   '/a/$id': typeof AIdRoute
+  '/oauth/authorize': typeof OauthAuthorizeRoute
   '/p/$project': typeof PProjectRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/settings/updates': typeof SettingsUpdatesRoute
@@ -83,6 +90,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/no-project': typeof NoProjectRoute
   '/a/$id': typeof AIdRoute
+  '/oauth/authorize': typeof OauthAuthorizeRoute
   '/p/$project': typeof PProjectRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/settings/updates': typeof SettingsUpdatesRoute
@@ -95,6 +103,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/no-project': typeof NoProjectRoute
   '/a/$id': typeof AIdRoute
+  '/oauth/authorize': typeof OauthAuthorizeRoute
   '/p/$project': typeof PProjectRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/settings/updates': typeof SettingsUpdatesRoute
@@ -108,6 +117,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/no-project'
     | '/a/$id'
+    | '/oauth/authorize'
     | '/p/$project'
     | '/settings/keys'
     | '/settings/updates'
@@ -119,6 +129,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/no-project'
     | '/a/$id'
+    | '/oauth/authorize'
     | '/p/$project'
     | '/settings/keys'
     | '/settings/updates'
@@ -130,6 +141,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/no-project'
     | '/a/$id'
+    | '/oauth/authorize'
     | '/p/$project'
     | '/settings/keys'
     | '/settings/updates'
@@ -142,6 +154,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   NoProjectRoute: typeof NoProjectRoute
   AIdRoute: typeof AIdRoute
+  OauthAuthorizeRoute: typeof OauthAuthorizeRoute
   PProjectRoute: typeof PProjectRoute
   SettingsKeysRoute: typeof SettingsKeysRoute
   SettingsUpdatesRoute: typeof SettingsUpdatesRoute
@@ -191,6 +204,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/oauth/authorize': {
+      id: '/oauth/authorize'
+      path: '/oauth/authorize'
+      fullPath: '/oauth/authorize'
+      preLoaderRoute: typeof OauthAuthorizeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/p/$project': {
       id: '/p/$project'
       path: '/p/$project'
@@ -222,6 +242,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   NoProjectRoute: NoProjectRoute,
   AIdRoute: AIdRoute,
+  OauthAuthorizeRoute: OauthAuthorizeRoute,
   PProjectRoute: PProjectRoute,
   SettingsKeysRoute: SettingsKeysRoute,
   SettingsUpdatesRoute: SettingsUpdatesRoute,

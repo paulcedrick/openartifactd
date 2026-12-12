@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import type { Config } from "./config.ts";
 import type { Db } from "./db.ts";
 import { newApiKey, randomString, sha256 } from "./crypto.ts";
+import { OAuth } from "./oauth.ts";
 
 export type User = {
   id: number;
@@ -48,10 +49,15 @@ export class Auth {
 
   private firstUserId?: number;
 
+  /** MCP sign-in: the app's own OAuth server, for MCP clients such as Claude Code. */
+  readonly oauth: OAuth;
+
   constructor(
     private db: Db,
     private cfg: Config,
-  ) {}
+  ) {
+    this.oauth = new OAuth(db, cfg);
+  }
 
   /**
    * ADMIN_USERS entries match a login on any provider, a `github:` or `oidc:` login on that provider only, or an
@@ -128,6 +134,8 @@ export class Auth {
     const h = c.req.header("authorization") ?? "";
     const m = h.match(/^Bearer\s+([A-Za-z0-9_]{20,200})$/);
     if (!m) return null;
+    // Access tokens from MCP sign-in act as the agent that signed in.
+    if (m[1]!.startsWith("oat_")) return this.oauth.keyFromToken(m[1]!);
     const [k] = await this.db`
       update api_keys set last_used_at = now()
       where key_hash = ${sha256(m[1]!)} and revoked_at is null
@@ -151,12 +159,14 @@ export class Auth {
 
   listKeys() {
     return this.db`
-      select k.id, k.label, k.prefix, k.created_at, k.last_used_at, k.revoked_at, u.login as created_by
+      select k.id, k.label, k.prefix, k.created_at, k.last_used_at, k.revoked_at, u.login as created_by, k.signed_in_from
       from api_keys k left join users u on u.id = k.created_by order by k.revoked_at nulls first, k.label`;
   }
 
   async revokeKey(id: number): Promise<void> {
     await this.db`update api_keys set revoked_at = now() where id = ${id} and revoked_at is null`;
+    // Its sign-ins end too. (Lookups check revoked_at as well; this just tidies up.)
+    await this.db`delete from oauth_tokens where key_id = ${id}`;
   }
 
   // ---- OAuth round trip, shared by both providers ----

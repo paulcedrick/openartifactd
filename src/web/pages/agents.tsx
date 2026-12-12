@@ -17,6 +17,8 @@ export type AgentInfo = {
   last_used_at: When | null;
   revoked_at: When | null;
   created_by: string | null;
+  /** The app it signed in from (MCP sign-in), when it has no pasted key. */
+  signed_in_from: string | null;
   pages: number;
   versions: number;
   projects: string[];
@@ -68,7 +70,13 @@ export default function Agents({ shell, agents }: AgentsProps) {
                       <div className="min-w-0 flex-1">
                         <h2 className="truncate text-lg font-semibold">{g.label}</h2>
                         <span className="text-[13px] text-muted-foreground">
-                          Key <span className="font-mono">{g.prefix}…</span>
+                          {g.signed_in_from ? (
+                            `Signed in from ${g.signed_in_from}`
+                          ) : (
+                            <>
+                              Key <span className="font-mono">{g.prefix}…</span>
+                            </>
+                          )}
                           {g.created_by && ` · created by ${g.created_by}`}
                         </span>
                       </div>
