@@ -1,0 +1,47 @@
+# openartifactd on Dokploy, as a Docker Compose service (Raw). Guide: docs/platforms.md#dokploy
+#
+# 1. Paste this file.
+# 2. Environment: APP_URL=https://artifacts.example.com, CONTENT_HOST=pages.example.com, SESSION_SECRET (openssl rand
+#    -base64 48), POSTGRES_PASSWORD (openssl rand -hex 24), and a sign-in (GITHUB_* or OIDC_*). docs/configuration.md
+#    lists the rest. Dokploy saves them to .env next to this file, which the app reads.
+# 3. Domains: add artifacts.example.com and pages.example.com, both to service "app", container port 8787, HTTPS on
+#    with Let's Encrypt. Two ordinary DNS records, no wildcard.
+# Updates: set OA_VERSION (stable, a minor line like 0.7, or an exact version) and deploy again. The app migrates the
+# database when it starts.
+services:
+  app:
+    image: ghcr.io/paulcedrick/openartifactd:${OA_VERSION:-stable}
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgres://openartifactd:${POSTGRES_PASSWORD}@db:5432/openartifactd
+      FS_STORAGE_DIR: /app/data/files
+      # No updater service here: the Update button stays hidden, and Dokploy deploys new versions.
+      UPDATER_URL: "off"
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8787"
+    volumes:
+      - files:/app/data
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: openartifactd
+      POSTGRES_DB: openartifactd
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openartifactd -d openartifactd"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  db-data:
+  files:

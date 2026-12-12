@@ -297,13 +297,13 @@ curl -X POST https://artifacts.example.com/api/artifacts/&lt;id&gt;/versions \
   <div class="wrap two">
     <div class="side">
       <h2>Self-host with one command.</h2>
-      <p>The install script downloads the release's compose file, asks for your domains and a sign-in, writes the secrets and starts the app, Postgres and the updater. Nothing to clone. Your reverse proxy sits in front.</p>
+      <p>The install script downloads the release's compose file, asks for your domains and a sign-in, writes the secrets and starts the app, Postgres, the updater and Caddy for HTTPS. Nothing to clone, no proxy to set up.</p>
       <div class="needs">
-        <div><b>Two domains</b>One for the app, a separate one with a wildcard record for pages.</div>
+        <div><b>Two DNS records</b>One for the app, one for pages, such as pages.example.com. No wildcard.</div>
         <div><b>A sign-in</b>A GitHub OAuth app or an OIDC client.</div>
         <div><b>A server</b>Anything that runs Docker, amd64 or arm64.</div>
       </div>
-      <p><a href="https://github.com/paulcedrick/openartifactd/blob/main/docs/self-hosting.md">Read the self-hosting guide</a> for DNS, TLS with Caddy, Cloudflare or Traefik, sign-in and storage.</p>
+      <p><a href="https://github.com/paulcedrick/openartifactd/blob/main/docs/self-hosting.md">Read the self-hosting guide</a> for DNS, HTTPS, Coolify, Dokploy and Portainer, sign-in and storage.</p>
     </div>
     <div>
       <div class="code">

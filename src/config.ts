@@ -37,8 +37,13 @@ export type Config = {
   siteName: string;
   /** Public URL of the app, no trailing slash, e.g. https://artifacts.example.com */
   appUrl: string;
-  /** Host pattern for uploaded pages; `{id}` is replaced by the artifact id. */
+  /**
+   * Where uploaded pages are served. With `{id}` in it (wildcard mode), each page gets its own host and origin.
+   * Without (single-host mode), every page is served from this one host under /<id>/, and runs sealed in an
+   * opaque origin (CSP sandbox), so pages can't reach the app, each other, or any storage that outlives the visit.
+   */
   contentHost: string;
+  contentMode: "wildcard" | "single";
   databaseUrl: string;
   /** Signs view tokens. Long random string. */
   secret: string;
@@ -179,15 +184,9 @@ export function loadConfig(env: Env = process.env): Config {
   const isLocal = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(appUrl);
   if (devLogin && !isLocal) throw new Error("DEV_LOGIN only works when APP_URL is http://localhost");
 
-  const contentHost = need(env, "CONTENT_HOST").toLowerCase();
-  if (!contentHost.includes("{id}")) throw new Error("CONTENT_HOST must contain {id}, e.g. {id}.artifacts-content.example.net");
-  // Uploaded pages run real JS, so they must not share a site (and cookies) with the app.
-  // This compares the last two labels, so it can't tell foo.co.uk from bar.co.uk: pick a
-  // content domain that is clearly separate.
-  const site = (host: string) => host.split(":")[0]!.split(".").slice(-2).join(".");
-  if (!isLocal && site(contentHost.replace("{id}", "x")) === site(new URL(appUrl).host)) {
-    throw new Error("CONTENT_HOST must be on a different domain from APP_URL");
-  }
+  const contentHost = need(env, "CONTENT_HOST").trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/\/+$/, "");
+  const contentMode = contentHost.includes("{id}") ? "wildcard" : "single";
+  checkContentHost(contentHost, contentMode, appUrl, isLocal);
 
   const github = loadGitHub(env);
   const oidc = loadOidc(env);
@@ -201,6 +200,7 @@ export function loadConfig(env: Env = process.env): Config {
     siteName: env.SITE_NAME?.trim() || "openartifactd",
     appUrl,
     contentHost,
+    contentMode,
     databaseUrl: need(env, "DATABASE_URL"),
     secret: need(env, "SESSION_SECRET"),
     github,
@@ -232,15 +232,61 @@ export function updateChannel(env: Env): string {
   return "stable";
 }
 
+// Last two labels of a host. It can't tell foo.co.uk from bar.co.uk, so wildcard mode asks for a clearly separate domain.
+const site = (host: string) => host.split(":")[0]!.split(".").slice(-2).join(".");
+
+function checkContentHost(contentHost: string, mode: Config["contentMode"], appUrl: string, isLocal: boolean) {
+  if (contentHost.includes("*")) {
+    throw new Error("CONTENT_HOST can't contain *: write {id} where each page's name goes (e.g. {id}.example-content.net), or give one plain host (e.g. pages.example.com)");
+  }
+  if (contentHost.includes("/")) throw new Error("CONTENT_HOST is a host name, with no path (e.g. pages.example.com)");
+  const appHost = new URL(appUrl).host.toLowerCase();
+  if (mode === "wildcard") {
+    if (contentHost.split("{id}").length !== 2) throw new Error("CONTENT_HOST must contain {id} once");
+    // Each page keeps its own origin with storage, so pages must not share a site (and cookies) with the app.
+    if (!isLocal && site(contentHost.replace("{id}", "x")) === site(appHost)) {
+      throw new Error("With {id} in CONTENT_HOST, it must be on a different domain from APP_URL. Or use one plain host such as pages.example.com, which may share the app's domain");
+    }
+    return;
+  }
+  // Single host: pages run sealed (opaque origin), so a subdomain of the app's domain is fine. The app's own host is
+  // not: a browser that ignored the sandbox would run the page on the app's origin.
+  if (!/^[a-z0-9.-]+(:\d+)?$/.test(contentHost) || !contentHost.split(":")[0]!.includes(".") && !isLocal) {
+    throw new Error(`CONTENT_HOST must be a host name such as pages.example.com, not ${contentHost}`);
+  }
+  if (contentHost === appHost) throw new Error("CONTENT_HOST must be a different host from APP_URL's (e.g. pages.example.com next to artifacts.example.com)");
+}
+
 /** Scheme of the content origin follows the app's (http locally, https in production). */
 export function contentOrigin(cfg: Config, id: string): string {
   const scheme = new URL(cfg.appUrl).protocol;
   return `${scheme}//${cfg.contentHost.replace("{id}", id)}`;
 }
 
-/** Returns the artifact id if `host` is a content host, else null. */
-export function contentIdFromHost(cfg: Config, host: string | undefined): string | null {
+/** Base URL (ending in /) that serves one version's files with a view token. */
+export function contentBase(cfg: Config, id: string, token: string): string {
+  return cfg.contentMode === "single" ? `${contentOrigin(cfg, id)}/${id}/t/${token}/` : `${contentOrigin(cfg, id)}/t/${token}/`;
+}
+
+/**
+ * Whether a request is for the content host, and if so which page and path. `id` is null on the content host
+ * when the path names no page (e.g. the root, or /_probe).
+ */
+export function contentRequest(cfg: Config, host: string | undefined, path: string): { id: string | null; path: string } | null {
   if (!host) return null;
+  const h = host.toLowerCase();
+  if (cfg.contentMode === "single") {
+    if (h !== cfg.contentHost) return null;
+    const m = path.match(/^\/([a-z0-9]{6,16})(\/.*)$/);
+    return m ? { id: m[1]!, path: m[2]! } : { id: null, path };
+  }
+  const id = contentIdFromHost(cfg, h);
+  return id === null ? null : { id, path };
+}
+
+/** Wildcard mode: returns the artifact id if `host` is a content host, else null. */
+export function contentIdFromHost(cfg: Config, host: string | undefined): string | null {
+  if (!host || cfg.contentMode !== "wildcard") return null;
   const [before, after] = cfg.contentHost.split("{id}") as [string, string];
   const h = host.toLowerCase();
   if (!h.startsWith(before) || !h.endsWith(after)) return null;

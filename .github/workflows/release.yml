@@ -130,7 +130,8 @@ jobs:
             $(printf "$IMAGE@sha256:%s " *)
       - name: Check it
         run: docker buildx imagetools inspect "$IMAGE:${{ steps.meta.outputs.version }}"
-      # The install files go on the release, so a server needs no clone: install.sh downloads compose.yml from it,
+      # The install files go on the release, so a server needs no clone: install.sh downloads compose.yml and the
+      # Caddyfile from it,
       # and the trial runs straight from compose.trial.yml (README, Quick start).
       - uses: actions/checkout@v6
         if: startsWith(github.ref, 'refs/tags/v') && matrix.target == 'app'
@@ -153,7 +154,7 @@ jobs:
           } > notes.md
           # .env.example goes up as env.example: a file name that starts with a dot is easy to miss once downloaded.
           mkdir files
-          cp src/install.sh src/compose.yml src/compose.trial.yml files/
+          cp src/install.sh src/compose.yml src/compose.trial.yml src/Caddyfile files/
           cp src/.env.example files/env.example
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes $pre \
             --notes-file notes.md files/*

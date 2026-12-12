@@ -260,3 +260,33 @@ test("dev sign-in is off unless asked for", async () => {
   const { req } = await setup();
   expect((await req("/auth/dev", { method: "POST" })).status).toBe(404);
 });
+
+describe("cookies over https", () => {
+  const https = { APP_URL: "https://artifacts.example.com", CONTENT_HOST: "pages.example.com" };
+
+  test("session and sign-in state use __Host- cookies, which sibling subdomains can't plant", async () => {
+    const { req, session } = await setup(https);
+    const cookie = await session();
+    expect(cookie).toStartWith("__Host-oa_session=");
+    expect((await req("/", { headers: { cookie } })).status).toBe(200);
+    // An old-style cookie next to it is ignored: the __Host- one decides.
+    expect((await req("/", { headers: { cookie: `oa_session=planted; ${cookie}` } })).status).toBe(200);
+
+    const r = await req("/auth/github?next=/");
+    const state = r.headers.getSetCookie().find((c) => c.startsWith("__Host-oa_oauth_state="))!;
+    expect(state).toContain("Path=/;");
+    expect(state).toContain("Secure");
+  });
+
+  test("a session from before the rename moves to the new cookie, with no new sign-in", async () => {
+    const { req, session } = await setup(https);
+    const token = (await session()).split("=")[1]!;
+    const r = await req("/", { headers: { cookie: `oa_session=${token}` } });
+    expect(r.status).toBe(200);
+    const set = r.headers.getSetCookie();
+    expect(set.some((c) => c.startsWith(`__Host-oa_session=${token};`) && c.includes("Secure"))).toBe(true);
+    expect(set.some((c) => c.startsWith("oa_session=;"))).toBe(true);
+    // A stale old cookie just signs out.
+    expect((await req("/", { headers: { cookie: "oa_session=nope" } })).status).toBe(302);
+  });
+});

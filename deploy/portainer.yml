@@ -1,0 +1,67 @@
+# openartifactd on Portainer: Stacks > Add stack > Web editor. Guide: docs/platforms.md#portainer
+#
+# Paste this file, then under Environment variables add APP_URL=https://artifacts.example.com,
+# CONTENT_HOST=pages.example.com, SESSION_SECRET (openssl rand -base64 48), POSTGRES_PASSWORD (openssl rand -hex 24) and
+# a sign-in (GITHUB_* or OIDC_*). Portainer saves them as stack.env, which the services below read.
+# Portainer has no proxy of its own, so Caddy comes along and gets HTTPS certificates for both hosts. Point two
+# ordinary DNS records at the server (no wildcard), and keep ports 80 and 443 free. Already have a proxy? Delete the
+# proxy service and send both hosts to port 8787 (publish it, or join the app to your proxy's network).
+# Updates: change OA_VERSION, then Update the stack with "Re-pull image" on. The app migrates the database on start.
+services:
+  app:
+    image: ghcr.io/paulcedrick/openartifactd:${OA_VERSION:-stable}
+    restart: unless-stopped
+    env_file:
+      - stack.env
+    environment:
+      DATABASE_URL: postgres://openartifactd:${POSTGRES_PASSWORD}@db:5432/openartifactd
+      FS_STORAGE_DIR: /app/data/files
+      # No updater service here: the Update button stays hidden, and Portainer deploys new versions.
+      UPDATER_URL: "off"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - files:/app/data
+
+  # HTTPS for APP_URL and CONTENT_HOST (one plain host). The Caddyfile is written at start, so nothing else to upload.
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    env_file:
+      - stack.env
+    command:
+      - sh
+      - -c
+      - |
+        printf '%s\n' '{$$APP_URL} {' '	reverse_proxy app:8787' '}' 'https://{$$CONTENT_HOST} {' '	reverse_proxy app:8787' '}' > /etc/caddy/Caddyfile
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [app]
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: openartifactd
+      POSTGRES_DB: openartifactd
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openartifactd -d openartifactd"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  db-data:
+  files:
+  caddy-data:
+  caddy-config:

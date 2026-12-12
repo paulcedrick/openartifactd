@@ -1,0 +1,17 @@
+# HTTPS for openartifactd, from the bundled Caddy: `docker compose --profile proxy up -d`, or
+# COMPOSE_PROFILES=proxy in .env (install.sh writes it when you pick the bundled proxy).
+#
+# Caddy gets and renews a certificate for each of the two hosts by itself, so: both names point at this server
+# (ordinary A/AAAA records, no wildcard), and ports 80 and 443 reach it. It reads APP_URL and CONTENT_HOST from .env.
+#
+# Single-host pages only (CONTENT_HOST is one plain host, like pages.example.com). Pages on {id} subdomains need a
+# wildcard certificate, which needs a DNS challenge and a Caddy build with your DNS provider's plugin:
+# docs/self-hosting.md shows that setup.
+
+{$APP_URL} {
+	reverse_proxy app:8787
+}
+
+https://{$CONTENT_HOST} {
+	reverse_proxy app:8787
+}

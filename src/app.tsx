@@ -1,11 +1,12 @@
 import { Hono, type Context } from "hono";
-import { contentIdFromHost, contentOrigin, type Config } from "./config.ts";
+import { contentBase, contentRequest, type Config } from "./config.ts";
 import type { Db } from "./db.ts";
 import type { Storage } from "./storage.ts";
 import { fileKey } from "./storage.ts";
 import { Artifacts, PublishError, typeFor, type Actor } from "./artifacts.ts";
 import { Auth, safeNext, type ProviderId, type User } from "./auth.ts";
 import { checkViewToken, makeViewToken, randomString } from "./crypto.ts";
+import { withStorageShim } from "./content-shim.ts";
 import { McpServer } from "./mcp.ts";
 import { appName } from "./oauth.ts";
 import { Uploads } from "./uploads.ts";
@@ -40,7 +41,7 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
     appUrl: cfg.appUrl,
     // Same short-lived view tokens the viewer uses, so agents can download files with plain curl.
     siteName: cfg.siteName,
-    filesBase: (id, version) => `${contentOrigin(cfg, id)}/t/${makeViewToken(cfg.secret, id, version)}/`,
+    filesBase: (id, version) => contentBase(cfg, id, makeViewToken(cfg.secret, id, version)),
   });
   const app = new Hono<Env>() as Hono<Env> & { docs: Docs; websocket: Docs["websocket"] };
   app.docs = docs;
@@ -52,17 +53,24 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
   const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, auth, updates, installer };
   const LOGIN_ERROR = "oa_login_error";
 
-  // ---------- content host: CONTENT_HOST with the artifact id in it ----------
+  // ---------- content host: CONTENT_HOST ----------
   // Serves uploaded files only, with a view token in the path. No cookies, no app routes.
+  // Wildcard mode: <id>.<pages domain>/t/<token>/<path>. Single-host mode: <pages host>/<id>/t/<token>/<path>.
   app.use("*", async (c, next) => {
-    const host = c.req.header("host");
-    const id = contentIdFromHost(cfg, host);
-    if (id === null) return next();
-    return serveContent(c, id);
+    const req = contentRequest(cfg, c.req.header("host"), new URL(c.req.url).pathname);
+    if (req === null) return next();
+    if (req.id === null) return c.text("Not found", 404);
+    return serveContent(c, req.id, req.path);
   });
 
-  async function serveContent(c: Context, id: string) {
-    const m = new URL(c.req.url).pathname.match(/^\/t\/([^/]+)\/(.*)$/);
+  // Single-host mode puts every page on one origin, so each runs sealed: the CSP sandbox (without allow-same-origin)
+  // gives it an opaque origin even when opened outside the viewer. It can't read other pages' storage, set cookies,
+  // register a service worker, or send the app's cookies along (its requests count as cross-site).
+  const sealed = cfg.contentMode === "single";
+  const SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads";
+
+  async function serveContent(c: Context, id: string, pathname: string) {
+    const m = pathname.match(/^\/t\/([^/]+)\/(.*)$/);
     if (c.req.method !== "GET" && c.req.method !== "HEAD") return c.text("Method not allowed", 405);
     if (!m) return c.text("Not found", 404);
     const version = checkViewToken(cfg.secret, id, m[1]!);
@@ -75,18 +83,27 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
     }
     const type = typeFor(path);
     if (!type || path.includes("..")) return c.text("Not found", 404);
-    const data = await storage.get(fileKey(id, version, path));
+    let data = await storage.get(fileKey(id, version, path));
     if (!data) return c.text("Not found", 404);
-    return c.body(data as Uint8Array<ArrayBuffer>, 200, {
+    const headers: Record<string, string> = {
       "content-type": type,
       "cache-control": "private, max-age=600",
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer",
       // Only the app may frame these pages.
-      "content-security-policy": `frame-ancestors ${cfg.appUrl}`,
+      "content-security-policy": sealed ? `${SANDBOX}; frame-ancestors ${cfg.appUrl}` : `frame-ancestors ${cfg.appUrl}`,
       "cross-origin-resource-policy": "cross-origin",
       "access-control-allow-origin": "*",
-    });
+    };
+    if (sealed && type.startsWith("text/html")) {
+      // Pages a browser opens get a few lines that stand in for storage a sealed page can't have, so a page that
+      // touches localStorage keeps working (for the visit) instead of stopping at the error. Agents downloading
+      // files (no Sec-Fetch-Dest) get the bytes as published.
+      headers.vary = "sec-fetch-dest";
+      const dest = c.req.header("sec-fetch-dest");
+      if (dest === "iframe" || dest === "document" || dest === "frame") data = withStorageShim(data);
+    }
+    return c.body(data as Uint8Array<ArrayBuffer>, 200, headers);
   }
 
   // ---------- app host ----------
@@ -110,7 +127,11 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
   }
 
   app.use("*", async (c, next) => {
-    c.set("user", await auth.userFromSession(c));
+    // Cookies only count for the app's own pages and for navigations. A request a page on another host sent in the
+    // background (same-site included, e.g. from a sibling subdomain) gets no session, whatever the browser attached.
+    const fetchSite = c.req.header("sec-fetch-site");
+    const background = (fetchSite === "same-site" || fetchSite === "cross-site") && c.req.header("sec-fetch-mode") !== "navigate";
+    c.set("user", background ? null : await auth.userFromSession(c));
     // Session-authenticated writes must come from our own pages.
     if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.get("user") && !c.req.header("authorization")) {
       const origin = c.req.header("origin");

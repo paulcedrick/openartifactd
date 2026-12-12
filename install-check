@@ -58,6 +58,22 @@ password=$(sed -n 's/^POSTGRES_PASSWORD=//p' openartifactd/.env)
 [[ $(stat -c %a openartifactd/.env) == 600 ]] || fail ".env should be readable only by its owner"
 echo "install.sh wrote compose.yml and .env with fresh secrets"
 
+# One host for pages, with the bundled Caddy: what the interactive defaults pick.
+mkdir single && (cd single && OA_FILES_URL="file://$root" OA_START=no </dev/null \
+  APP_DOMAIN=artifacts.example.com PAGES_HOST=pages.example.com \
+  GITHUB_CLIENT_ID=check GITHUB_CLIENT_SECRET=check GITHUB_USERS=alice \
+  sh "$root/install.sh" > install.log 2>&1) || { cat single/install.log; fail "install.sh (one pages host) failed"; }
+for want in "CONTENT_HOST=pages.example.com" "COMPOSE_PROFILES=proxy"; do
+  grep -qxF "$want" single/openartifactd/.env || fail "the one-host .env lacks $want"
+done
+[[ -f single/openartifactd/Caddyfile ]] || fail "install.sh didn't download the Caddyfile"
+[[ $(cd single/openartifactd && docker compose config --services | sort | tr '\n' ' ') == "app db proxy updater " ]] || fail "the proxy profile doesn't add Caddy"
+(cd single/openartifactd && docker compose run --rm --no-deps --entrypoint caddy proxy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1) \
+  || fail "Caddy refuses the Caddyfile"
+grep -qx "CONTENT_HOST={id}.example-content.net" openartifactd/.env || fail "a pages domain should still give a subdomain per page"
+grep -q "^COMPOSE_PROFILES" openartifactd/.env && fail "a subdomain per page can't use the bundled Caddy"
+echo "install.sh wrote a one-host .env with the bundled Caddy, and Caddy accepts its Caddyfile"
+
 # Second run, on this build: keeps .env, starts everything and waits for the app.
 sed -i "s/^OA_VERSION=.*/OA_VERSION=$tag/" openartifactd/.env
 OA_FILES_URL="file://$root" OA_PULL=no </dev/null sh "$root/install.sh" > rerun.log 2>&1 || { cat rerun.log; fail "starting with install.sh failed"; }
