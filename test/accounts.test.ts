@@ -265,6 +265,9 @@ describe("setup check", () => {
 
     const good = await runChecks({ ...svc, updates, installer }, answer("bad_verification_code"));
     expect(good.groups.flatMap((g) => g.checks).find((c) => c.id === "github")!.status).toBe("ok");
+    // Anything else (a proxy, an outage) is no proof either way.
+    const odd = await runChecks({ ...svc, updates, installer }, (async () => new Response("blocked", { status: 403 })) as unknown as typeof fetch);
+    expect(odd.groups.flatMap((g) => g.checks).find((c) => c.id === "github")!.status).toBe("warn");
   });
 
   test("only admins see it", async () => {

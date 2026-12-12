@@ -183,8 +183,18 @@ async function checkSignIn(svc: Svc, fetcher: typeof fetch): Promise<Check[]> {
       out.push({ id: "github", title: "GitHub", status: "fail", summary: "GitHub doesn't accept GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET.", facts, fix: "Copy both again from the OAuth app's page on GitHub (Settings → Developer settings → OAuth Apps)." });
     } else if (r.error === "redirect_uri_mismatch") {
       out.push({ id: "github", title: "GitHub", status: "fail", summary: "The OAuth app's callback URL doesn't match this server's address.", facts, fix: `Set the OAuth app's Authorization callback URL to ${callback}.` });
-    } else {
+    } else if (r.error === "bad_verification_code") {
+      // The only answer that proves the ID and secret are right: GitHub got past them and refused our made-up code.
       out.push({ id: "github", title: "GitHub", status: "ok", summary: "GitHub accepts the OAuth app's ID and secret.", facts });
+    } else {
+      out.push({
+        id: "github",
+        title: "GitHub",
+        status: "warn",
+        summary: `Couldn't confirm the OAuth app: GitHub answered ${r.error ? `"${r.error}"` : `HTTP ${r.status}`}.`,
+        facts,
+        fix: "Check GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, and that the server can reach github.com. Then try signing in with GitHub.",
+      });
     }
   } else {
     out.push({ id: "github", title: "GitHub", status: "off", summary: "Not set up. Optional: add it to let people sign in with GitHub.", fix: `Create a GitHub OAuth app with the callback ${cfg.appUrl}/auth/github/callback, then set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET and GITHUB_ORG and restart.` });
@@ -226,8 +236,18 @@ async function checkSignIn(svc: Svc, fetcher: typeof fetch): Promise<Check[]> {
           out.push({ id: "oidc", title: o.name, status: "warn", summary: `Couldn't reach the token endpoint: ${r.unreachable}`, facts });
         } else if (r.error === "invalid_client" || r.error === "unauthorized_client" || (r.status === 401 && r.error !== "invalid_grant")) {
           out.push({ id: "oidc", title: o.name, status: "fail", summary: "The provider doesn't accept OIDC_CLIENT_ID and OIDC_CLIENT_SECRET.", facts, fix: "Copy both again from the client's page at your identity provider." });
-        } else {
+        } else if (r.error === "invalid_grant") {
+          // Past the client check, refusing our made-up code: the ID and secret are right.
           out.push({ id: "oidc", title: o.name, status: "ok", summary: "The provider answers and accepts the client ID and secret.", facts });
+        } else {
+          out.push({
+            id: "oidc",
+            title: o.name,
+            status: "warn",
+            summary: `The provider answers, but its reply doesn't show whether the client ID and secret are right (${r.error ? `"${r.error}"` : `HTTP ${r.status}`}).`,
+            facts,
+            fix: "Try signing in with it. If that fails, copy the client ID and secret again.",
+          });
         }
       }
     }
