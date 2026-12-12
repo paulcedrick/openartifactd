@@ -9,7 +9,8 @@ type Ctx = Awaited<ReturnType<typeof setup>>;
 const REDIRECT = "http://localhost:33418/callback";
 
 /** An MCP client's sign-in state, kept in memory, as Claude Code keeps it in the keychain. */
-function memoryProvider(name = "Claude Code") {
+/** Claude Code registers as "Claude Code (<the name you gave the server>)". */
+function memoryProvider(name = "Claude Code (artifacts)") {
   const s: { client?: object; tokens?: { access_token: string; refresh_token?: string }; verifier?: string; authUrl?: URL } = {};
   const provider: OAuthClientProvider = {
     redirectUrl: REDIRECT,

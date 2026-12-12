@@ -7,6 +7,7 @@ import { Artifacts, PublishError, typeFor, type Actor } from "./artifacts.ts";
 import { Auth, safeNext, type ProviderId, type User } from "./auth.ts";
 import { checkViewToken, makeViewToken, randomString } from "./crypto.ts";
 import { McpServer } from "./mcp.ts";
+import { appName } from "./oauth.ts";
 import { Uploads } from "./uploads.ts";
 import { Updates } from "./updates.ts";
 import { Installer } from "./installer.ts";
@@ -523,7 +524,7 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
     if (!user) return loginRedirect(c);
     const req = checked.ok;
     return consent(c, {
-      client: req.client.name,
+      client: appName(req.client.name),
       redirectHost: new URL(req.redirectUri).host || req.redirectUri,
       agent: await auth.oauth.suggestAgent(user, req.client),
       fields: consentFields(req, user),
@@ -551,7 +552,7 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
     if (form.decision !== "allow") return c.redirect(auth.oauth.deny(req));
     const r = await auth.oauth.approve(user, req, form.agent ?? "");
     if ("error" in r)
-      return consent(c, { error: r.error, client: req.client.name, redirectHost: new URL(req.redirectUri).host || req.redirectUri, agent: form.agent ?? "", fields: consentFields(req, user) }, 400);
+      return consent(c, { error: r.error, client: appName(req.client.name), redirectHost: new URL(req.redirectUri).host || req.redirectUri, agent: form.agent ?? "", fields: consentFields(req, user) }, 400);
     return c.redirect(r.redirect);
   });
 

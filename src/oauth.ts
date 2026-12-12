@@ -74,9 +74,15 @@ export const agentLabel = (s: string) =>
   s
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/[^a-z0-9._]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 60);
+
+/**
+ * The app's name for people. Claude Code registers as "Claude Code (<server name>)"; the part in brackets is our own
+ * name for ourselves, so it's dropped.
+ */
+export const appName = (clientName: string) => clientName.replace(/\s*\([^)]*\)\s*$/, "").trim() || clientName;
 
 export class OAuth {
   constructor(
@@ -200,12 +206,11 @@ export class OAuth {
   /** The agent name the consent page suggests: one this person already signed in as from this app, or a free one. */
   async suggestAgent(user: User, client: Client): Promise<string> {
     const [prev] = await this.db`
-      select k.label from oauth_tokens t join api_keys k on k.id = t.key_id
-      join oauth_clients c on c.id = t.client_id
-      where k.created_by = ${user.id} and k.revoked_at is null and c.name = ${client.name}
-      order by t.created_at desc limit 1`;
+      select label from api_keys
+      where created_by = ${user.id} and revoked_at is null and signed_in_from = ${appName(client.name)}
+      order by last_used_at desc nulls last limit 1`;
     if (prev) return prev.label;
-    const base = agentLabel(`${client.name}-${user.login}`) || agentLabel(`agent-${user.login}`);
+    const base = agentLabel(`${appName(client.name)}-${user.login}`) || agentLabel(`agent-${user.login}`);
     for (let i = 1; ; i++) {
       const label = i === 1 ? base : `${base}-${i}`;
       const [k] = await this.db`select created_by, revoked_at from api_keys where label = ${label}`;
@@ -231,7 +236,7 @@ export class OAuth {
         // No key to paste: the hash is of a value nobody ever sees, so only sign-in tokens can act as this agent.
         const [row] = await this.db`
           insert into api_keys (label, key_hash, prefix, created_by, signed_in_from)
-          values (${label}, ${sha256(randomString(48))}, ${"signed-in"}, ${user.id}, ${req.client.name})
+          values (${label}, ${sha256(randomString(48))}, ${"signed-in"}, ${user.id}, ${appName(req.client.name)})
           returning id`;
         keyId = Number(row.id);
       } catch (e) {
