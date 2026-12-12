@@ -182,7 +182,9 @@ fi
 
 say ""
 say "Starting (the first start downloads the images)…"
-if [ "${OA_PULL:-yes}" != no ]; then docker compose pull --quiet; fi
+if [ "${OA_PULL:-yes}" != no ]; then
+  docker compose pull --quiet || die "couldn't download the images (the error is above). Run this again to retry; your .env is kept."
+fi
 docker compose up -d --no-build --pull never
 
 say "Waiting for the app to answer…"
