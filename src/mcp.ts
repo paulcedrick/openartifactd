@@ -9,6 +9,7 @@ import { DocEditError, type Docs, type Op } from "./docs.ts";
 import type { ThreadView } from "./doc-comments.ts";
 import { UPLOAD_TTL_MINUTES, type UploadMeta, type Uploads } from "./uploads.ts";
 import { GUIDE_TOPICS, guideText, type GuideTopic } from "./guide.ts";
+import type { WorkspaceId } from "./workspaces.ts";
 
 /** read_artifact returns text files inline up to this many bytes in total. */
 export const INLINE_LIMIT = 400_000;
@@ -263,16 +264,16 @@ export class McpServer {
     this.appUrl = deps.appUrl;
   }
 
-  /** Returns the JSON-RPC response body, or null for notifications (HTTP 202). */
-  async handle(body: unknown, actor: Actor): Promise<unknown | null> {
+  /** Returns the JSON-RPC response body, or null for notifications (HTTP 202). Everything happens inside `ws`, the agent's workspace. */
+  async handle(body: unknown, ws: WorkspaceId, actor: Actor): Promise<unknown | null> {
     if (Array.isArray(body)) {
-      const out = (await Promise.all(body.map((m) => this.one(m as Rpc, actor)))).filter((r) => r !== null);
+      const out = (await Promise.all(body.map((m) => this.one(m as Rpc, ws, actor)))).filter((r) => r !== null);
       return out.length ? out : null;
     }
-    return this.one(body as Rpc, actor);
+    return this.one(body as Rpc, ws, actor);
   }
 
-  private async one(msg: Rpc, actor: Actor): Promise<unknown | null> {
+  private async one(msg: Rpc, ws: WorkspaceId, actor: Actor): Promise<unknown | null> {
     if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
       return { jsonrpc: "2.0", id: msg?.id ?? null, error: { code: -32600, message: "Invalid request" } };
     }
@@ -302,13 +303,13 @@ export class McpServer {
       case "tools/list":
         return ok({ tools: tools(this.deps.siteName) });
       case "tools/call":
-        return ok(await this.call(String(msg.params?.name ?? ""), (msg.params?.arguments ?? {}) as Record<string, unknown>, actor));
+        return ok(await this.call(String(msg.params?.name ?? ""), (msg.params?.arguments ?? {}) as Record<string, unknown>, ws, actor));
       default:
         return err(-32601, `Method not found: ${msg.method}`);
     }
   }
 
-  private async call(name: string, args: Record<string, unknown>, actor: Actor) {
+  private async call(name: string, args: Record<string, unknown>, ws: WorkspaceId, actor: Actor) {
     const text = (t: string, structured?: unknown, isError = false) => ({
       content: [{ type: "text", text: t }],
       ...(structured ? { structuredContent: structured } : {}),
@@ -323,17 +324,17 @@ export class McpServer {
         return text(guideText(this.deps.siteName, this.deps.houseStyle ?? null, topic as GuideTopic | undefined));
       }
       if (name === "publish_artifact") {
-        const r = await this.artifacts.publish(fromJson(args), actor);
+        const r = await this.artifacts.publish(ws, fromJson(args), actor);
         const url = `${this.appUrl}/a/${r.id}`;
         return text(
           `${r.created ? "Published" : `Published version ${r.version} of`} ${url}`,
           { id: r.id, version: r.version, url },
         );
       }
-      if (name === "start_upload") return text(...(await this.startUpload(args, actor)));
-      if (name === "read_artifact") return await this.read(args, text);
+      if (name === "start_upload") return text(...(await this.startUpload(args, ws, actor)));
+      if (name === "read_artifact") return await this.read(ws, args, text);
       if (name === "list_artifacts") {
-        const rows = await this.artifacts.list({
+        const rows = await this.artifacts.list(ws, {
           q: typeof args.query === "string" ? args.query : undefined,
           sort: args.sort === "relevance" ? "relevance" : undefined,
           project: typeof args.project === "string" ? args.project : undefined,
@@ -355,7 +356,7 @@ export class McpServer {
         return text(lines.length ? lines.join("\n") : "No artifacts match.", { artifacts: items });
       }
       if (name === "get_artifact") {
-        const a = await this.artifacts.get(String(args.id ?? ""));
+        const a = await this.artifacts.get(ws, String(args.id ?? ""));
         if (!a) return text(`No artifact with id ${args.id}.`, undefined, true);
         const info = {
           id: a.id,
@@ -370,6 +371,7 @@ export class McpServer {
       }
       if (name === "create_doc") {
         const r = await this.deps.docs.create(
+          ws,
           {
             title: str(args.title),
             markdown: typeof args.markdown === "string" ? args.markdown : "",
@@ -383,12 +385,12 @@ export class McpServer {
         return text(`Created ${url} (id ${r.id}). Read it with read_doc before editing it with edit_doc.`, { id: r.id, version: r.version, url });
       }
       if (name === "read_doc" || name === "edit_doc" || name.endsWith("_comment") || name === "list_comments") {
-        const a = await this.artifacts.get(String(args.id ?? ""));
+        const a = await this.artifacts.get(ws, String(args.id ?? ""));
         if (!a) return text(`No artifact with id ${args.id}.`, undefined, true);
         if (a.kind !== "doc") return text(`${a.id} is a page, not a doc. Use read_artifact, and publish a new version with start_upload.`, undefined, true);
         const url = `${this.appUrl}/a/${a.id}`;
         if (name === "read_doc") {
-          const d = await this.deps.docs.read(a.id);
+          const d = await this.deps.docs.read(ws, a.id);
           const out = [
             `${a.title} (doc ${a.id}), ${url}, latest saved version ${a.latest_version}, live revision ${d.rev}`,
             "",
@@ -398,27 +400,27 @@ export class McpServer {
             "===== Whole doc as Markdown =====",
             d.markdown,
           ];
-          const open = await this.deps.docs.comments(a.id);
+          const open = await this.deps.docs.comments(ws, a.id);
           if (open.length) out.push("", `===== Open comments (${open.length}): reply_comment, resolve_comment =====`, ...threadsText(open));
           return text(out.join("\n"), d);
         }
         if (name === "list_comments") {
-          const threads = await this.deps.docs.comments(a.id, { resolved: args.resolved === true });
+          const threads = await this.deps.docs.comments(ws, a.id, { resolved: args.resolved === true });
           return text(threads.length ? threadsText(threads).join("\n") : "No open comments.", { threads });
         }
         if (name === "add_comment") {
-          const r = await this.deps.docs.comment(a.id, { block: String(args.block ?? ""), quote: str(args.quote), markdown: String(args.markdown ?? "") }, actor);
+          const r = await this.deps.docs.comment(ws, a.id, { block: String(args.block ?? ""), quote: str(args.quote), markdown: String(args.markdown ?? "") }, actor);
           return text(`Comment added (thread ${r.thread}) on ${url}.`, r);
         }
         if (name === "reply_comment") {
-          await this.deps.docs.reply(a.id, String(args.thread ?? ""), String(args.markdown ?? ""), actor);
+          await this.deps.docs.reply(ws, a.id, String(args.thread ?? ""), String(args.markdown ?? ""), actor);
           return text(`Replied in thread ${args.thread}.`);
         }
         if (name === "resolve_comment") {
-          await this.deps.docs.resolve(a.id, String(args.thread ?? ""), args.resolved !== false, actor);
+          await this.deps.docs.resolve(ws, a.id, String(args.thread ?? ""), args.resolved !== false, actor);
           return text(`Thread ${args.thread} ${args.resolved === false ? "reopened" : "resolved"}.`);
         }
-        const r = await this.deps.docs.edit(a.id, (Array.isArray(args.ops) ? args.ops : []) as Op[], actor, str(args.note) ?? null);
+        const r = await this.deps.docs.edit(ws, a.id, (Array.isArray(args.ops) ? args.ops : []) as Op[], actor, str(args.note) ?? null);
         return text(`Saved version ${r.version} of ${url}.`, { id: a.id, version: r.version, rev: r.rev, url });
       }
       return text(`Unknown tool: ${name}`, undefined, true);
@@ -431,9 +433,9 @@ export class McpServer {
     }
   }
 
-  private async startUpload(args: Record<string, unknown>, actor: Actor): Promise<[string, unknown]> {
+  private async startUpload(args: Record<string, unknown>, ws: WorkspaceId, actor: Actor): Promise<[string, unknown]> {
     const id = str(args.id)?.toLowerCase();
-    if (id && !(await this.artifacts.get(id))) throw new PublishError(`No artifact with id ${id}. Leave out id to publish a new one.`);
+    if (id && !(await this.artifacts.get(ws, id))) throw new PublishError(`No artifact with id ${id}. Leave out id to publish a new one.`);
     const meta: UploadMeta = {
       id,
       title: str(args.title),
@@ -441,7 +443,7 @@ export class McpServer {
       tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
       note: str(args.note),
     };
-    const { token, expiresAt } = await this.deps.uploads.create(actor, meta);
+    const { token, expiresAt } = await this.deps.uploads.create(ws, actor, meta);
     const url = `${this.appUrl}/u/${token}`;
     const command = `curl -sS --fail-with-body ${url} -F 'file:index.html=@index.html'`;
     const lines = [
@@ -459,10 +461,11 @@ export class McpServer {
   }
 
   private async read(
+    ws: WorkspaceId,
     args: Record<string, unknown>,
     text: (t: string, structured?: unknown, isError?: boolean) => unknown,
   ) {
-    const a = await this.artifacts.get(String(args.id ?? ""));
+    const a = await this.artifacts.get(ws, String(args.id ?? ""));
     if (!a) return text(`No artifact with id ${args.id}.`, undefined, true);
     const want = args.version === undefined ? a.latest_version : Number(args.version);
     const v = a.versions.find((x) => x.version === want);

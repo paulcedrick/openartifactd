@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { loadMigrations } from "../src/migrate.ts";
 import { contentHost, json, setup } from "./helpers.ts";
+import { FIRST_WORKSPACE as W1 } from "../src/workspaces.ts";
 
 const PAGE = `<!doctype html><title>Q1 infra plan</title><link rel="stylesheet" href="assets/app.css"><h1>Plan</h1><p>Move backups to week 2.</p>`;
 
@@ -84,8 +85,8 @@ describe("publish API", () => {
   test("revoked keys stop working", async () => {
     const { req, apiKey, auth } = await setup();
     const key = await apiKey("old-agent");
-    const [k] = (await auth.listKeys()) as unknown as { id: number }[];
-    await auth.revokeKey(k!.id);
+    const [k] = (await auth.listKeys(W1)) as unknown as { id: number }[];
+    await auth.revokeKey(W1, k!.id);
     expect((await req("/api/artifacts", json({ html: PAGE }, key))).status).toBe(401);
   });
 });

@@ -150,7 +150,7 @@ async function checkSignIn(svc: Svc, fetcher: typeof fetch): Promise<Check[]> {
   const out: Check[] = [];
 
   if (cfg.localAccounts) {
-    const n = (await svc.accounts.people()).filter((p) => p.provider === "local").length;
+    const n = await svc.accounts.localCount();
     out.push({
       id: "local",
       title: "Email and password",

@@ -9,6 +9,7 @@ import { makeStorage } from "../src/storage.ts";
 import type { Updates } from "../src/updates.ts";
 import type { Installer } from "../src/installer.ts";
 import type * as Entry from "../src/web/server-entry.ts";
+import { FIRST_WORKSPACE } from "../src/workspaces.ts";
 
 const DB_URL = process.env.TEST_DATABASE_URL;
 if (!DB_URL) throw new Error("Set TEST_DATABASE_URL to an empty Postgres database (the check script does this).");
@@ -40,6 +41,10 @@ export async function setup(extraEnv: Record<string, string | undefined> = {}, d
   shared ??= await openDb(DB_URL!);
   const db = shared;
   await db`truncate upload_tokens, sessions, versions, artifacts, oauth_clients, api_keys, users restart identity cascade`;
+  // Every server has workspace 1 (the truncate above empties workspaces too, through workspaces.created_by).
+  await db`truncate workspaces cascade`;
+  await db`insert into workspaces (id, slug, name) values (${FIRST_WORKSPACE}, 'main', 'Main')`;
+  await db`select setval(pg_get_serial_sequence('workspaces', 'id'), 1)`;
   // The first-run setup code goes to the log; tests read it from app.accounts instead.
   const app = createApp(cfg, db, makeStorage(cfg.storage), { ui }, { log: () => {}, ...deps });
   const auth = new Auth(db, cfg);
@@ -51,7 +56,7 @@ export async function setup(extraEnv: Record<string, string | undefined> = {}, d
   };
 
   async function apiKey(label = "agent-test") {
-    return (await auth.createKey(label, null)).key;
+    return (await auth.createKey(FIRST_WORKSPACE, label, null)).key;
   }
 
   /** Signs in a user directly and returns the cookie header. */

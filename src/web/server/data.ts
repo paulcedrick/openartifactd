@@ -12,6 +12,7 @@ import type { Shell } from "../types";
 import type { KeyRow } from "../pages/keys";
 import { AccountError, type Role } from "../../accounts.ts";
 import { runChecks } from "../../setup-check.ts";
+import type { WorkspaceId } from "../../workspaces.ts";
 
 /**
  * Data for each screen. Every call goes through the Hono app first (src/app.tsx), which puts the
@@ -34,9 +35,19 @@ const shellOf = (c: UiContext): Shell => ({
 
 /** Screens behind sign-in. A call without a session sends the browser to the sign-in page. */
 const signedIn = createMiddleware({ type: "function" }).server(({ next, context }) => {
-  if (!context.user) throw redirect({ to: "/login" });
+  if (!context.user || context.ws === null) throw redirect({ to: "/login" });
   return next();
 });
+
+/** The workspace a signed-in screen works in: the session's. */
+const wsOf = (c: UiContext): WorkspaceId => c.ws!;
+
+/** A page opened by id is read in its own workspace, if this person is in it; otherwise it doesn't exist for them. */
+const pageWs = async (c: UiContext, id: string): Promise<WorkspaceId> => {
+  const ws = await c.svc.workspaces.forPage(c.user!.id, id);
+  if (ws === null) throw notFound();
+  return ws;
+};
 
 const layoutFrom = (screen: string, fallback: Layout): Layout => {
   const v = getCookie(layoutCookie(screen));
@@ -50,10 +61,11 @@ export const homeData = createServerFn({ method: "GET" })
   .validator(homeSearch)
   .handler(async ({ context, data }) => {
     const { artifacts, db } = context.svc;
+    const ws = wsOf(context);
     const [projects, recent, [totals]] = await Promise.all([
-      artifacts.projects(),
-      artifacts.search({ limit: 4 }),
-      db`select count(*)::int as pages, count(distinct coalesce(created_by_key::text, 'u' || created_by_user::text))::int as agents from artifacts`,
+      artifacts.projects(ws),
+      artifacts.search(ws, { limit: 4 }),
+      db`select count(*)::int as pages, count(distinct coalesce(created_by_key::text, 'u' || created_by_user::text))::int as agents from artifacts where workspace_id = ${ws}`,
     ]);
     return {
       shell: shellOf(context),
@@ -70,15 +82,16 @@ export const projectData = createServerFn({ method: "GET" })
   .validator((input: { name: string | null; search: Record<string, unknown> }) => ({ name: input.name === null ? null : String(input.name), search: projectSearch(input.search) }))
   .handler(async ({ context, data: { name, search: f } }) => {
     const { artifacts } = context.svc;
+    const ws = wsOf(context);
     const offset = f.offset ?? 0;
     const scope = name === null ? { noProject: true } : { projects: [name] };
     const nChanges = Math.min(f.changes ?? 8, 200);
     const narrowed = !!(f.q || f.agent?.length || f.tag?.length);
     const [list, info, facets, changes] = await Promise.all([
-      artifacts.search({ ...scope, q: f.q, agents: f.agent, tags: f.tag, sort: f.sort, limit: PAGE_SIZE, offset, count: narrowed }),
-      artifacts.projectSummary(name),
-      artifacts.facets({ project: name }),
-      artifacts.changes({ project: name, limit: nChanges + 1 }),
+      artifacts.search(ws, { ...scope, q: f.q, agents: f.agent, tags: f.tag, sort: f.sort, limit: PAGE_SIZE, offset, count: narrowed }),
+      artifacts.projectSummary(ws, name),
+      artifacts.facets(ws, { project: name }),
+      artifacts.changes(ws, { project: name, limit: nChanges + 1 }),
     ]);
     if (!info && name !== null) throw notFound();
     return {
@@ -106,9 +119,10 @@ export const everythingData = createServerFn({ method: "GET" })
     const { artifacts } = context.svc;
     const offset = f.offset ?? 0;
     const narrowed = !!(f.q || f.kind?.length || f.project?.length || f.none || f.agent?.length || f.tag?.length);
+    const ws = wsOf(context);
     const [list, facets] = await Promise.all([
-      artifacts.search({ q: f.q, kinds: f.kind, projects: f.project, noProject: f.none, agents: f.agent, tags: f.tag, sort: f.sort, limit: PAGE_SIZE, offset, count: narrowed }),
-      artifacts.facets(),
+      artifacts.search(ws, { q: f.q, kinds: f.kind, projects: f.project, noProject: f.none, agents: f.agent, tags: f.tag, sort: f.sort, limit: PAGE_SIZE, offset, count: narrowed }),
+      artifacts.facets(ws),
     ]);
     // Unfiltered, everything matches: the facet total is exact and already loaded.
     const total = narrowed ? list.total! : facets.total;
@@ -117,17 +131,18 @@ export const everythingData = createServerFn({ method: "GET" })
 
 export const agentsData = createServerFn({ method: "GET" })
   .middleware([signedIn])
-  .handler(async ({ context }) => ({ shell: shellOf(context), agents: await context.svc.artifacts.agents() }));
+  .handler(async ({ context }) => ({ shell: shellOf(context), agents: await context.svc.artifacts.agents(wsOf(context)) }));
 
 export const viewerData = createServerFn({ method: "GET" })
   .middleware([signedIn])
   .validator((input: { id: string; search: Record<string, unknown> }) => ({ id: String(input.id), v: viewerSearch(input.search).v }))
   .handler(async ({ context, data }) => {
     const { artifacts, cfg } = context.svc;
-    const a = await artifacts.get(data.id);
+    const ws = await pageWs(context, data.id);
+    const a = await artifacts.get(ws, data.id);
     if (!a) throw notFound();
     const v = a.versions.find((x) => x.version === (data.v ?? a.latest_version)) ?? a.versions[0]!;
-    const more = (await artifacts.search(a.project === null ? { noProject: true, limit: 4 } : { projects: [a.project], limit: 4 })).items
+    const more = (await artifacts.search(ws, a.project === null ? { noProject: true, limit: 4 } : { projects: [a.project], limit: 4 })).items
       .filter((x) => x.id !== a.id)
       .slice(0, 3)
       .map((x) => ({ id: x.id, kind: x.kind, title: x.title, updated_at: x.updated_at }));
@@ -160,9 +175,10 @@ export const saveDocVersion = createServerFn({ method: "POST" })
   .validator((input: { id: string; note?: string }) => ({ id: String(input.id), note: String(input.note ?? "").trim().slice(0, 500) || null }))
   .handler(async ({ context, data }) => {
     const { artifacts, docs } = context.svc;
-    const a = await artifacts.get(data.id);
+    const ws = await pageWs(context, data.id);
+    const a = await artifacts.get(ws, data.id);
     if (!a || a.kind !== "doc") throw notFound();
-    return docs.saveVersion(a.id, { userId: context.user!.id }, data.note);
+    return docs.saveVersion(ws, a.id, { userId: context.user!.id }, data.note);
   });
 
 /** "Restore": an old version back as the live doc, saved as a new version. */
@@ -171,20 +187,21 @@ export const restoreDocVersion = createServerFn({ method: "POST" })
   .validator((input: { id: string; version: number }) => ({ id: String(input.id), version: Number(input.version) }))
   .handler(async ({ context, data }) => {
     const { artifacts, docs } = context.svc;
-    const a = await artifacts.get(data.id);
+    const ws = await pageWs(context, data.id);
+    const a = await artifacts.get(ws, data.id);
     if (!a || a.kind !== "doc") throw notFound();
-    return docs.restore(a.id, data.version, { userId: context.user!.id });
+    return docs.restore(ws, a.id, data.version, { userId: context.user!.id });
   });
 
 /** "New doc": an empty doc in a project, made by the person. */
 export const createDoc = createServerFn({ method: "POST" })
   .middleware([signedIn])
   .validator((input: { project?: string | null }) => ({ project: input.project ? String(input.project).slice(0, 100) : null }))
-  .handler(({ context, data }) => context.svc.docs.create({ title: "Untitled doc", markdown: "", project: data.project }, { userId: context.user!.id }));
+  .handler(({ context, data }) => context.svc.docs.create(wsOf(context), { title: "Untitled doc", markdown: "", project: data.project }, { userId: context.user!.id }));
 
 export const keysData = createServerFn({ method: "GET" })
   .middleware([signedIn])
-  .handler(async ({ context }) => ({ shell: shellOf(context), keys: (await context.svc.auth.listKeys()) as unknown as KeyRow[] }));
+  .handler(async ({ context }) => ({ shell: shellOf(context), keys: (await context.svc.auth.listKeys(wsOf(context))) as unknown as KeyRow[] }));
 
 /** Creates a key and returns it once; the page shows it and never again. */
 export const createKey = createServerFn({ method: "POST" })
@@ -192,7 +209,7 @@ export const createKey = createServerFn({ method: "POST" })
   .validator((input: { label: string }) => ({ label: String(input.label ?? "").slice(0, 200) }))
   .handler(async ({ context, data }) => {
     try {
-      return { created: await context.svc.auth.createKey(data.label, context.user!.id) };
+      return { created: await context.svc.auth.createKey(wsOf(context), data.label, context.user!.id) };
     } catch (e) {
       return { error: (e as Error).message };
     }
@@ -202,7 +219,7 @@ export const revokeKey = createServerFn({ method: "POST" })
   .middleware([signedIn])
   .validator((input: { id: number }) => ({ id: Number(input.id) }))
   .handler(async ({ context, data }) => {
-    await context.svc.auth.revokeKey(data.id);
+    await context.svc.auth.revokeKey(wsOf(context), data.id);
     return { ok: true };
   });
 
@@ -274,7 +291,7 @@ export const accountData = createServerFn({ method: "GET" }).handler(({ context 
 
 /** Admin screens: people and invites, and the setup check. */
 const adminScreen = createMiddleware({ type: "function" }).server(({ next, context }) => {
-  if (!context.user) throw redirect({ to: "/login" });
+  if (!context.user || context.ws === null) throw redirect({ to: "/login" });
   if (!context.user.admin) throw new Error("Only admins can do this.");
   return next();
 });
@@ -285,7 +302,7 @@ export const peopleData = createServerFn({ method: "GET" })
     const shell = shellOf(context);
     if (!context.user!.admin) return { shell, admin: false as const };
     const { accounts, cfg } = context.svc;
-    return { shell, admin: true as const, localAccounts: cfg.localAccounts, people: await accounts.people(), invites: await accounts.pendingInvites() };
+    return { shell, admin: true as const, localAccounts: cfg.localAccounts, people: await accounts.people(wsOf(context)), invites: await accounts.pendingInvites(wsOf(context)) };
   });
 
 /** An invite or reset link, returned once: only its hash is kept. */
@@ -302,20 +319,20 @@ const accountCall = async (run: () => Promise<{ link: string; email: string; exp
 export const inviteSomeone = createServerFn({ method: "POST" })
   .middleware([adminScreen])
   .validator((input: { email: string; role: Role }) => ({ email: String(input.email ?? "").slice(0, 300), role: (input.role === "admin" ? "admin" : "member") as Role }))
-  .handler(({ context, data }) => accountCall(() => context.svc.accounts.invite(data.email, data.role, context.user!), "invite"));
+  .handler(({ context, data }) => accountCall(() => context.svc.accounts.invite(wsOf(context), data.email, data.role, context.user!), "invite"));
 
 export const cancelInvite = createServerFn({ method: "POST" })
   .middleware([adminScreen])
   .validator((input: { id: number }) => ({ id: Number(input.id) }))
   .handler(async ({ context, data }) => {
-    await context.svc.accounts.cancelInvite(data.id);
+    await context.svc.accounts.cancelInvite(wsOf(context), data.id);
     return { ok: true };
   });
 
 export const makeResetLink = createServerFn({ method: "POST" })
   .middleware([adminScreen])
   .validator((input: { id: number }) => ({ id: Number(input.id) }))
-  .handler(({ context, data }) => accountCall(() => context.svc.accounts.resetLink(data.id, context.user!), "reset"));
+  .handler(({ context, data }) => accountCall(() => context.svc.accounts.resetLink(wsOf(context), data.id, context.user!), "reset"));
 
 export const setupCheckData = createServerFn({ method: "GET" })
   .middleware([signedIn])

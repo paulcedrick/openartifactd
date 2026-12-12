@@ -1,0 +1,307 @@
+// Two workspaces on one server never see or change each other's data.
+//
+// Workspace 1 holds pages, a doc with a comment and an image, an agent, a pending invite and a second person, all
+// named with the word "zebra". Mallory is an admin of workspace 2 with her own session and agent. Every route, MCP
+// tool and screen function is called as Mallory with workspace 1's ids: no answer may contain "zebra", and
+// afterwards workspace 1's data must be exactly as it was. Read calls are also made as workspace 1's own person, who
+// must see "zebra", so a call that reaches nothing can't pass for a safe one.
+//
+// The tables below are checked against the app itself (its routes, its tools, the screen functions in the UI
+// build), so a new route, tool or screen function fails this test until it has a row here.
+
+import { afterEach, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { toJSON } from "seroval";
+import { APP, json, setup } from "./helpers.ts";
+import { tools } from "../src/mcp.ts";
+import { FIRST_WORKSPACE as W1, Workspaces } from "../src/workspaces.ts";
+
+const MARK = "zebra";
+const SAME_ORIGIN = { origin: APP, "sec-fetch-site": "same-origin" };
+
+type Ctx = Awaited<ReturnType<typeof world>>;
+type Who = { cookie: string; key: string };
+/** One call as someone. Returns the response, whose body is searched for the mark. */
+type Call = (who: Who, ctx: Ctx) => Promise<Response>;
+/** A call to make as Mallory; `reads` also makes it as workspace 1's person, who must see the mark. */
+type Probe = { call: Call; reads?: boolean };
+type Row = Probe[] | { reason: string };
+
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+  while (cleanups.length) await cleanups.pop()!();
+});
+
+/** Screen functions in the UI build: name → id and HTTP method. */
+function screenFunctions(): Map<string, { id: string; method: string }> {
+  const dir = new URL("../dist/server/assets/", import.meta.url);
+  const out = new Map<string, { id: string; method: string }>();
+  for (const f of readdirSync(dir)) {
+    const src = readFileSync(new URL(f, dir), "utf8");
+    for (const m of src.matchAll(/createServerRpc\(\{\s*id: "([0-9a-f]+)",\s*name: "(\w+)",\s*filename: "src\/web\/server\/data\.ts"/g)) {
+      const method = src.match(new RegExp(`var ${m[2]} = createServerFn\\(\\{ method: "(GET|POST)" \\}\\)`))?.[1] ?? "GET";
+      out.set(m[2]!, { id: m[1]!, method });
+    }
+  }
+  return out;
+}
+
+async function world() {
+  const ctx = await setup();
+  cleanups.push(() => ctx.app.docs.close());
+  const { auth, db, req, app } = ctx;
+  const workspaces = new Workspaces(db);
+
+  // Workspace 1: Yuki (the first person, so a server admin) and her data.
+  const yukiCookie = await ctx.session("yuki");
+  const yuki = await auth.upsertUser({ provider: "github", subject: "42", login: "yuki", name: "Yuki", avatar_url: null });
+  const yukiKey = (await auth.createKey(W1, `${MARK}-agent`, yuki.id)).key;
+  const [member] = await db`insert into users (provider, subject, login, email) values ('local', ${`${MARK}-member@example.com`}, ${`${MARK}-member@example.com`}, ${`${MARK}-member@example.com`}) returning id`;
+  await workspaces.join(W1, Number(member.id));
+  const invite = await app.accounts.invite(W1, `${MARK}-invitee@example.com`, "member", yuki);
+  const page = (await (await req("/api/artifacts", json({ title: `${MARK} roadmap`, html: "<h1>kiwi</h1>", project: `${MARK}-proj`, tags: [`${MARK}tag`] }, yukiKey))).json()) as { id: string };
+  const doc = (await (await req("/api/docs", json({ markdown: `# ${MARK} notes\n\nkiwi ${MARK} paragraph`, project: `${MARK}-proj` }, yukiKey))).json()) as { id: string };
+  const read = (await (await req(`/api/docs/${doc.id}`, { headers: { authorization: `Bearer ${yukiKey}` } })).json()) as { blocks: { id: string; hash: string }[] };
+  const block = read.blocks[1]!;
+  const thread = (await (await req(`/api/docs/${doc.id}/comments`, json({ block: block.id, markdown: `${MARK} comment` }, yukiKey))).json()) as { thread: string };
+  const image = new FormData();
+  image.set("file", new File([`not really a png, ${MARK}`], "pic.png", { type: "image/png" }));
+  const { url: imageUrl } = (await (await req(`/api/docs/${doc.id}/files`, { method: "POST", body: image, headers: { cookie: yukiCookie, origin: APP } })).json()) as { url: string };
+  const [{ id: keyId }] = await db`select id::int as id from api_keys where label = ${`${MARK}-agent`}`;
+  const [{ id: inviteId }] = await db`select id::int as id from account_links where kind = 'invite'`;
+
+  // Workspace 2: Mallory, an admin there and of the server, with her own agent.
+  const malloryCookie = await ctx.session("mallory", { subject: "43" });
+  const [mal] = await db`update users set role = 'admin' where login = 'mallory' returning id::int as id`;
+  await db`delete from memberships where user_id = ${mal.id}`;
+  const w2 = await workspaces.create({ name: "Other", slug: "other" }, mal.id);
+  const malloryKey = (await auth.createKey(w2.id, "mallory-agent", mal.id)).key;
+
+  return {
+    ...ctx,
+    w2: w2.id,
+    yuki: { cookie: yukiCookie, key: yukiKey } as Who,
+    mallory: { cookie: malloryCookie, key: malloryKey } as Who,
+    ids: { page: page.id, doc: doc.id, block: block.id, hash: block.hash, thread: thread.thread, key: keyId, invite: inviteId, member: Number(member.id) },
+    imagePath: new URL(imageUrl).pathname,
+    inviteToken: invite.link.split("/").pop()!,
+  };
+}
+
+/** Everything about workspace 1 that a call from workspace 2 could change. */
+async function snapshot(ctx: Ctx) {
+  const { db, ids } = ctx;
+  const doc = await (await ctx.req(`/api/docs/${ids.doc}`, { headers: { authorization: `Bearer ${ctx.yuki.key}` } })).json();
+  const comments = await (await ctx.req(`/api/docs/${ids.doc}/comments?resolved=1`, { headers: { authorization: `Bearer ${ctx.yuki.key}` } })).json();
+  return {
+    pages: await db`select id, title, latest_version, project, tags from artifacts where workspace_id = ${W1} order by id`,
+    versions: await db`select artifact_id, version, note from versions where workspace_id = ${W1} order by 1, 2`,
+    doc: (doc as { markdown: string }).markdown,
+    comments,
+    keys: await db`select label, revoked_at from api_keys where workspace_id = ${W1} order by label`,
+    links: await db`select kind, email, used_at from account_links where workspace_id = ${W1} order by id`,
+    resetLinks: await db`select count(*)::int as n from account_links where user_id = ${ids.member}`,
+    members: await db`select user_id, role from memberships where workspace_id = ${W1} order by user_id`,
+    image: (await ctx.req(ctx.imagePath, { headers: { cookie: ctx.yuki.cookie } })).status,
+  };
+}
+
+const bearer = (key: string) => ({ authorization: `Bearer ${key}` });
+const get = (path: (c: Ctx) => string): Call => (who, c) => c.req(path(c), { headers: bearer(who.key) });
+const post = (path: (c: Ctx) => string, body: (c: Ctx) => unknown): Call => (who, c) => c.req(path(c), json(body(c), who.key));
+const page = (path: (c: Ctx) => string): Call => (who, c) => c.req(path(c), { headers: { cookie: who.cookie } });
+const tool = (name: string, args: (c: Ctx) => Record<string, unknown>): Call => (who, c) =>
+  c.req("/mcp", json({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args(c) } }, who.key));
+const screen = (name: string, data?: (c: Ctx) => unknown): Call => async (who, c) => {
+  const fn = screenFunctions().get(name);
+  if (!fn) throw new Error(`No screen function ${name} in the UI build`);
+  const payload = data ? JSON.stringify(toJSON({ data: data(c) })) : null;
+  const headers = { cookie: who.cookie, ...SAME_ORIGIN };
+  return fn.method === "GET"
+    ? c.req(`/_serverFn/${fn.id}${payload ? `?payload=${encodeURIComponent(payload)}` : ""}`, { headers })
+    : c.req(`/_serverFn/${fn.id}`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: payload ?? "{}" });
+};
+
+const SIGN_IN = { reason: "Signing in: it comes before any workspace, and makes no workspace data." };
+const SERVER = { reason: "The server's own state (version, updates): no workspace data." };
+
+/** Every route of the app (method and path, as Hono lists them). */
+const ROUTES: Record<string, Row> = {
+  "ALL /*": [
+    // The middleware, and the screens. Screens get their data from screen functions (below); these load whole pages.
+    { call: page(() => "/"), reads: true },
+    { call: page(() => "/everything?q=kiwi"), reads: true },
+    { call: page((c) => `/a/${c.ids.page}`), reads: true },
+    { call: page((c) => `/a/${c.ids.doc}`), reads: true },
+    { call: page(() => "/agents"), reads: true },
+    { call: page(() => "/settings/keys"), reads: true },
+    { call: page(() => "/settings/people"), reads: true },
+  ],
+  "GET /healthz": SERVER,
+  "GET /login": SIGN_IN,
+  "GET /auth/:provider": SIGN_IN,
+  "GET /auth/:provider/callback": SIGN_IN,
+  "POST /auth/password": SIGN_IN,
+  "GET /setup": SIGN_IN,
+  "POST /setup": SIGN_IN,
+  "POST /logout": SIGN_IN,
+  "GET /invite/:token": { reason: "The invite's token is the credential, and the invite names its workspace: whoever holds it may join." },
+  "POST /invite/:token": { reason: "The invite's token is the credential, and the invite names its workspace: whoever holds it may join." },
+  "GET /reset/:token": { reason: "A reset link's token is the credential, for one account's password." },
+  "POST /reset/:token": { reason: "A reset link's token is the credential, for one account's password." },
+  "GET /": { reason: "Only redirects old links to /everything or a project; those screens are checked." },
+  "POST /u/:token": { reason: "The upload link is the credential and carries its workspace; start_upload (below) can't make one for another workspace's page." },
+  "GET /api/updates": SERVER,
+  "POST /api/updates/check": SERVER,
+  "GET /api/updates/progress": SERVER,
+  "POST /api/updates/install": SERVER,
+  "POST /api/updates/go-back": SERVER,
+  "POST /api/artifacts": [{ call: post(() => "/api/artifacts", () => ({ title: "Mallory's page", html: "<h1>kiwi</h1>" })) }],
+  "POST /api/artifacts/:id/versions": [{ call: post((c) => `/api/artifacts/${c.ids.page}/versions`, () => ({ html: "<h1>taken over</h1>" })) }],
+  "GET /api/artifacts": [{ call: get(() => "/api/artifacts?q=kiwi"), reads: true }, { call: get(() => "/api/artifacts"), reads: true }],
+  "GET /api/projects": [{ call: get(() => "/api/projects"), reads: true }],
+  "GET /api/artifacts/:id": [{ call: get((c) => `/api/artifacts/${c.ids.page}`), reads: true }],
+  "POST /api/docs": [{ call: post(() => "/api/docs", () => ({ markdown: "# Mallory's doc" })) }],
+  "GET /api/docs/:id": [{ call: get((c) => `/api/docs/${c.ids.doc}`), reads: true }],
+  "POST /api/docs/:id/edits": [{ call: post((c) => `/api/docs/${c.ids.doc}/edits`, (c) => ({ ops: [{ op: "delete", id: c.ids.block, if_hash: c.ids.hash }] })) }],
+  "POST /api/docs/:id/save": [{ call: post((c) => `/api/docs/${c.ids.doc}/save`, () => ({ note: "mine" })) }],
+  "GET /api/docs/:id/comments": [{ call: get((c) => `/api/docs/${c.ids.doc}/comments`), reads: true }],
+  "POST /api/docs/:id/comments": [{ call: post((c) => `/api/docs/${c.ids.doc}/comments`, (c) => ({ block: c.ids.block, markdown: "mine" })) }],
+  "POST /api/docs/:id/comments/:thread/replies": [{ call: post((c) => `/api/docs/${c.ids.doc}/comments/${c.ids.thread}/replies`, () => ({ markdown: "mine" })) }],
+  "POST /api/docs/:id/comments/:thread/resolve": [{ call: post((c) => `/api/docs/${c.ids.doc}/comments/${c.ids.thread}/resolve`, () => ({})) }],
+  "POST /api/docs/:id/restore": [{ call: post((c) => `/api/docs/${c.ids.doc}/restore`, () => ({ version: 1 })) }],
+  "GET /api/docs/:id/export.md": [{ call: get((c) => `/api/docs/${c.ids.doc}/export.md`), reads: true }],
+  "POST /api/docs/:id/files": [
+    {
+      call: (who, c) => {
+        const f = new FormData();
+        f.set("file", new File(["x"], "x.png", { type: "image/png" }));
+        return c.req(`/api/docs/${c.ids.doc}/files`, { method: "POST", body: f, headers: { cookie: who.cookie, origin: APP } });
+      },
+    },
+  ],
+  "GET /docs/:id/files/:name": [{ call: (who, c) => c.req(c.imagePath, { headers: { cookie: who.cookie } }), reads: true }],
+  "GET /collab/:id": [{ call: (who, c) => c.req(`/collab/${c.ids.doc}`, { headers: { cookie: who.cookie, origin: APP } }) }],
+  "OPTIONS /.well-known/oauth-protected-resource": { reason: "MCP sign-in metadata: the same for everyone." },
+  "OPTIONS /.well-known/oauth-protected-resource/mcp": { reason: "MCP sign-in metadata: the same for everyone." },
+  "OPTIONS /.well-known/oauth-authorization-server": { reason: "MCP sign-in metadata: the same for everyone." },
+  "OPTIONS /oauth/register": { reason: "CORS preflight." },
+  "OPTIONS /oauth/token": { reason: "CORS preflight." },
+  "OPTIONS /oauth/revoke": { reason: "CORS preflight." },
+  "GET /.well-known/oauth-protected-resource": { reason: "MCP sign-in metadata: the same for everyone." },
+  "GET /.well-known/oauth-protected-resource/mcp": { reason: "MCP sign-in metadata: the same for everyone." },
+  "GET /.well-known/oauth-authorization-server": { reason: "MCP sign-in metadata: the same for everyone." },
+  "POST /oauth/register": { reason: "Registers an app; apps belong to no workspace." },
+  "POST /oauth/token": { reason: "Swaps a code or refresh token for tokens of the agent it was issued to; that agent keeps its workspace." },
+  "POST /oauth/revoke": { reason: "Forgets a token the caller holds." },
+  "GET /oauth/authorize": { reason: "Makes an agent in the person's workspace: see the MCP sign-in test in oauth.test.ts." },
+  "POST /oauth/authorize": { reason: "Makes an agent in the person's workspace: see the MCP sign-in test in oauth.test.ts." },
+  "POST /mcp": { reason: "Every MCP tool is checked in TOOLS below." },
+  "GET /mcp": { reason: "Answers 405." },
+  "DELETE /mcp": { reason: "Answers 405." },
+};
+
+/** Every MCP tool. */
+const TOOLS: Record<string, Row> = {
+  guide: { reason: "The same text for everyone." },
+  publish_artifact: [{ call: tool("publish_artifact", (c) => ({ id: c.ids.page, html: "<h1>taken over</h1>" })) }, { call: tool("publish_artifact", () => ({ title: "Mallory's", html: "<h1>kiwi</h1>" })) }],
+  start_upload: [{ call: tool("start_upload", (c) => ({ id: c.ids.page })) }],
+  read_artifact: [{ call: tool("read_artifact", (c) => ({ id: c.ids.page })), reads: true }],
+  list_artifacts: [{ call: tool("list_artifacts", () => ({ query: "kiwi" })), reads: true }, { call: tool("list_artifacts", () => ({})), reads: true }],
+  get_artifact: [{ call: tool("get_artifact", (c) => ({ id: c.ids.page })), reads: true }],
+  create_doc: [{ call: tool("create_doc", () => ({ markdown: "# Mallory's notes" })) }],
+  read_doc: [{ call: tool("read_doc", (c) => ({ id: c.ids.doc })), reads: true }],
+  edit_doc: [{ call: tool("edit_doc", (c) => ({ id: c.ids.doc, ops: [{ op: "insert", markdown: "mine" }] })) }],
+  list_comments: [{ call: tool("list_comments", (c) => ({ id: c.ids.doc })), reads: true }],
+  add_comment: [{ call: tool("add_comment", (c) => ({ id: c.ids.doc, block: c.ids.block, markdown: "mine" })) }],
+  reply_comment: [{ call: tool("reply_comment", (c) => ({ id: c.ids.doc, thread: c.ids.thread, markdown: "mine" })) }],
+  resolve_comment: [{ call: tool("resolve_comment", (c) => ({ id: c.ids.doc, thread: c.ids.thread })) }],
+};
+
+/** Every screen function in src/web/server/data.ts. */
+const SCREENS: Record<string, Row> = {
+  shellData: [{ call: screen("shellData") }],
+  homeData: [{ call: screen("homeData", () => ({})), reads: true }],
+  projectData: [{ call: screen("projectData", () => ({ name: `${MARK}-proj`, search: {} })), reads: true }, { call: screen("projectData", () => ({ name: null, search: { q: "kiwi" } })) }],
+  everythingData: [{ call: screen("everythingData", () => ({ q: "kiwi" })), reads: true }, { call: screen("everythingData", () => ({})), reads: true }],
+  agentsData: [{ call: screen("agentsData"), reads: true }],
+  viewerData: [{ call: screen("viewerData", (c) => ({ id: c.ids.page, search: {} })), reads: true }, { call: screen("viewerData", (c) => ({ id: c.ids.doc, search: { v: 1 } })), reads: true }],
+  saveDocVersion: [{ call: screen("saveDocVersion", (c) => ({ id: c.ids.doc, note: "mine" })) }],
+  restoreDocVersion: [{ call: screen("restoreDocVersion", (c) => ({ id: c.ids.doc, version: 1 })) }],
+  createDoc: [{ call: screen("createDoc", () => ({ project: `${MARK}-proj` })) }],
+  keysData: [{ call: screen("keysData"), reads: true }],
+  createKey: [{ call: screen("createKey", () => ({ label: "mallory-second" })) }],
+  revokeKey: [{ call: screen("revokeKey", (c) => ({ id: c.ids.key })) }],
+  updatesData: SERVER,
+  updateProgress: SERVER,
+  checkForUpdates: SERVER,
+  installUpdate: SERVER,
+  goBackUpdate: SERVER,
+  consentData: { reason: "Only filled in by /oauth/authorize." },
+  loginData: SIGN_IN,
+  accountData: { reason: "Only filled in by /setup, /invite and /reset, whose tokens are the credential." },
+  peopleData: [{ call: screen("peopleData"), reads: true }],
+  inviteSomeone: [{ call: screen("inviteSomeone", () => ({ email: "friend@example.com", role: "member" })) }],
+  cancelInvite: [{ call: screen("cancelInvite", (c) => ({ id: c.ids.invite })) }],
+  makeResetLink: [{ call: screen("makeResetLink", (c) => ({ id: c.ids.member })) }],
+  setupCheckData: { reason: "The server's own setup (domains, sign-in settings): no workspace data." },
+};
+
+test("every route, MCP tool and screen function has a row in the cross-workspace check", async () => {
+  const ctx = await setup();
+  const routes = [...new Set(ctx.app.routes.map((r) => `${r.method} ${r.path}`))].sort();
+  expect(routes).toEqual(Object.keys(ROUTES).sort());
+  expect(tools("x").map((t) => t.name).sort()).toEqual(Object.keys(TOOLS).sort());
+  expect([...screenFunctions().keys()].sort()).toEqual(Object.keys(SCREENS).sort());
+});
+
+test("a workspace's people and agents can't see or change another workspace's data", async () => {
+  const ctx = await world();
+  // Mallory's own session and agent work, so the refusals below aren't a broken sign-in.
+  expect(await (await screen("shellData")(ctx.mallory, ctx)).text()).toContain("mallory");
+  expect((await get(() => "/api/artifacts")(ctx.mallory, ctx)).status).toBe(200);
+
+  const before = await snapshot(ctx);
+  const leaks: string[] = [];
+  const blind: string[] = [];
+  const all = [...Object.entries(ROUTES), ...Object.entries(TOOLS).map(([k, v]) => [`tool ${k}`, v] as const), ...Object.entries(SCREENS).map(([k, v]) => [`screen ${k}`, v] as const)];
+  for (const [name, row] of all) {
+    if (!Array.isArray(row)) continue;
+    for (const [i, p] of row.entries()) {
+      const theirs = await (await p.call(ctx.mallory, ctx)).text();
+      if (theirs.toLowerCase().includes(MARK)) leaks.push(`${name} #${i + 1}: ${theirs.slice(0, 300)}`);
+      if (p.reads) {
+        const ours = await (await p.call(ctx.yuki, ctx)).text();
+        if (!ours.toLowerCase().includes(MARK)) blind.push(`${name} #${i + 1}: ${ours.slice(0, 300)}`);
+      }
+    }
+  }
+  expect(leaks).toEqual([]);
+  // Workspace 1's own person sees its data through the same calls.
+  expect(blind).toEqual([]);
+  // Nothing in workspace 1 changed.
+  expect(await snapshot(ctx)).toEqual(before);
+  // What Mallory made is in her workspace.
+  const [{ n }] = await ctx.db`select count(*)::int as n from artifacts where workspace_id = ${ctx.w2}`;
+  expect(n).toBeGreaterThanOrEqual(4);
+  const [{ k }] = await ctx.db`select count(*)::int as k from api_keys where workspace_id = ${ctx.w2} and label = 'mallory-second'`;
+  expect(k).toBe(1);
+  const [{ i }] = await ctx.db`select count(*)::int as i from account_links where workspace_id = ${ctx.w2} and email = 'friend@example.com'`;
+  expect(i).toBe(1);
+});
+
+test("a server from before workspaces: everyone and everything is in workspace 1, and nothing looks different", async () => {
+  const ctx = await setup();
+  const cookie = await ctx.session("yuki");
+  // Someone the release before this one added during an update has no membership yet: they join workspace 1.
+  const [late] = await ctx.db`insert into users (provider, subject, login) values ('github', '77', 'late') returning id::int as id`;
+  await ctx.db`insert into sessions (id, user_id, expires_at) values (encode(sha256('late-token'), 'hex'), ${late.id}, now() + interval '1 day')`;
+  const r = await ctx.req("/agents", { headers: { cookie: "oa_session=late-token" } });
+  expect(r.status).toBe(200);
+  const [m] = await ctx.db`select workspace_id::int as ws from memberships where user_id = ${late.id}`;
+  expect(m).toEqual({ ws: W1 });
+  // A page published by the previous release (no workspace column in its insert) is in workspace 1 and listed.
+  await ctx.db`insert into artifacts (id, title) values ('oldpage', 'From 0.9.0')`;
+  await ctx.db`insert into versions (artifact_id, version, entry, files, total_bytes) values ('oldpage', 1, 'index.html', '[]', 0)`;
+  expect(await (await ctx.req("/everything", { headers: { cookie } })).text()).toContain("From 0.9.0");
+});

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Artifacts, COUNT_CAP, pageText } from "../src/artifacts.ts";
 import { makeStorage } from "../src/storage.ts";
 import { json, setup } from "./helpers.ts";
+import { FIRST_WORKSPACE as W1 } from "../src/workspaces.ts";
 
 const page = (title: string, body = "") => `<!doctype html><title>${title}</title><p>${body}</p>`;
 
@@ -22,7 +23,7 @@ async function library() {
 describe("search", () => {
   test("matches title, summary and project, any case, and ignores punctuation-only searches", async () => {
     const { artifacts, ids } = await library();
-    const ids_ = async (q: string) => (await artifacts.search({ q })).items.map((a) => a.id).sort();
+    const ids_ = async (q: string) => (await artifacts.search(W1, { q })).items.map((a) => a.id).sort();
     expect(await ids_("INFRA PLAN")).toEqual([ids.plan]);
     expect(await ids_("churn")).toEqual([ids.report]); // in the summary only
     expect(await ids_("metrics")).toEqual([ids.report]);
@@ -33,19 +34,19 @@ describe("search", () => {
   test("filters by project, no project, agent and tag, and says who published the latest version", async () => {
     const { artifacts, ids, req, other } = await library();
     await req(`/api/artifacts/${ids.plan}/versions`, json({ html: page("Q1 infra plan", "v2") }, other));
-    const one = async (f: Parameters<Artifacts["search"]>[0]) => (await artifacts.search(f)).items.map((a) => a.id).sort();
+    const one = async (f: Parameters<Artifacts["search"]>[1]) => (await artifacts.search(W1, f)).items.map((a) => a.id).sort();
     expect(await one({ projects: ["metrics"] })).toEqual([ids.report]);
     expect(await one({ noProject: true })).toEqual([ids.notes]);
     expect(await one({ projects: ["infra"], noProject: true })).toEqual([ids.notes, ids.plan].sort());
     expect(await one({ agents: ["codex-ci"] })).toEqual([ids.report]); // who created the page, not who updated it
     expect(await one({ tags: ["plan", "report"] })).toEqual([ids.plan, ids.report].sort());
-    const [plan] = (await artifacts.search({ q: "infra plan" })).items;
+    const [plan] = (await artifacts.search(W1, { q: "infra plan" })).items;
     expect(plan).toMatchObject({ id: ids.plan, agent: "claude-yuki", by: "codex-ci", latest_version: 2 });
   });
 
   test("pages through results in each sort order", async () => {
     const { artifacts } = await library();
-    const titles = async (sort: "updated" | "created" | "title", offset = 0) => (await artifacts.search({ sort, limit: 2, offset, count: true }));
+    const titles = async (sort: "updated" | "created" | "title", offset = 0) => (await artifacts.search(W1, { sort, limit: 2, offset, count: true }));
     const first = await titles("title");
     expect(first.items.map((a) => a.title)).toEqual(["Loose notes", "Q1 infra plan"]);
     expect(first).toMatchObject({ more: true, total: 3, capped: false });
@@ -55,13 +56,13 @@ describe("search", () => {
     expect((await titles("updated")).items.map((a) => a.title)).toEqual(["Loose notes", "Weekly metrics report"]);
     expect((await titles("created")).items.map((a) => a.title)).toEqual(["Loose notes", "Weekly metrics report"]);
     // Without count, nothing is counted.
-    expect((await artifacts.search({ limit: 1 })).total).toBeNull();
+    expect((await artifacts.search(W1, { limit: 1 })).total).toBeNull();
   });
 
   test("a broad search stops counting at the cap, and the pages say so", async () => {
     const { db, artifacts, req, session } = await library();
     await db`insert into artifacts (id, title, summary) select 'bulk' || g, 'Bulk page ' || g, 'Bulk' from generate_series(1, ${COUNT_CAP + 5}) g`;
-    const r = await artifacts.search({ q: "bulk", limit: 24, count: true });
+    const r = await artifacts.search(W1, { q: "bulk", limit: 24, count: true });
     expect(r).toMatchObject({ total: COUNT_CAP, capped: true, more: true });
     expect(r.items).toHaveLength(24);
     const cookie = await session();
@@ -74,17 +75,17 @@ describe("search", () => {
 
   test("facets and project lists refresh as soon as something is published", async () => {
     const { artifacts, publish } = await library();
-    expect((await artifacts.facets()).total).toBe(3);
-    expect((await artifacts.projectSummaries()).map((p) => p.name)).toContain("infra");
+    expect((await artifacts.facets(W1)).total).toBe(3);
+    expect((await artifacts.projectSummaries(W1)).map((p) => p.name)).toContain("infra");
     // Another instance's publish (here, the app's) shows up once the cache expires or this instance publishes.
     const app = artifacts;
     await publish({ html: page("Design review"), project: "design" });
-    expect((await app.facets()).total).toBe(3);
-    await app.publish({ files: [{ path: "index.html", data: new TextEncoder().encode(page("Another")) }] }, {});
-    expect((await app.facets()).total).toBe(5);
-    expect((await app.projectSummaries()).map((p) => p.name)).toContain("design");
-    expect(await app.projectSummary("design")).toMatchObject({ name: "design", pages: 1 });
-    expect(await app.projectSummary("nope")).toBeNull();
+    expect((await app.facets(W1)).total).toBe(3);
+    await app.publish(W1, { files: [{ path: "index.html", data: new TextEncoder().encode(page("Another")) }] }, {});
+    expect((await app.facets(W1)).total).toBe(5);
+    expect((await app.projectSummaries(W1)).map((p) => p.name)).toContain("design");
+    expect(await app.projectSummary(W1, "design")).toMatchObject({ name: "design", pages: 1 });
+    expect(await app.projectSummary(W1, "nope")).toBeNull();
   });
 
   test("the search index exists and Postgres uses it", async () => {
@@ -112,7 +113,7 @@ describe("full-text search", () => {
     };
     return { ...ctx, ids: { ...ctx.ids, ...more } };
   }
-  const found = async (a: Artifacts, q: string, f: Parameters<Artifacts["search"]>[0] = {}) => (await a.search({ q, ...f })).items.map((x) => x.id);
+  const found = async (a: Artifacts, q: string, f: Parameters<Artifacts["search"]>[1] = {}) => (await a.search(W1, { q, ...f })).items.map((x) => x.id);
 
   test("finds words in any order, as prefixes, in other forms, and in the page text", async () => {
     const { artifacts, ids } = await texts();
@@ -135,15 +136,15 @@ describe("full-text search", () => {
   test("puts the best match first, and marks matches in the page text", async () => {
     const { artifacts, ids } = await texts();
     // "pricing" is in the notes' summary (weight B) but only in the launch checklist's page text (weight C).
-    const r = await artifacts.search({ q: "pricing" });
+    const r = await artifacts.search(W1, { q: "pricing" });
     expect(r.items.map((x) => x.id)).toEqual([ids.notes, ids.phrase]);
-    const body = (await artifacts.search({ q: "kubernetes" })).items[0]!;
+    const body = (await artifacts.search(W1, { q: "kubernetes" })).items[0]!;
     expect(body.snippet).toContain("\u27e6kubernetes\u27e7");
     // A match in the title alone has no passage of page text to show.
-    const title = (await artifacts.search({ q: "storage" })).items.find((x) => x.id === ids.body)!;
+    const title = (await artifacts.search(W1, { q: "storage" })).items.find((x) => x.id === ids.body)!;
     expect(title.snippet).toBeNull();
     // Other orders still apply when asked for, and the API keeps newest first unless told otherwise.
-    expect((await artifacts.search({ q: "pricing", sort: "updated" })).items.map((x) => x.id)).toEqual([ids.phrase, ids.notes]);
+    expect((await artifacts.search(W1, { q: "pricing", sort: "updated" })).items.map((x) => x.id)).toEqual([ids.phrase, ids.notes]);
   });
 
   test("the API and the Everything page search the page text", async () => {

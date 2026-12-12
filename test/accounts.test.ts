@@ -5,6 +5,7 @@ import { scrub, startupPage } from "../src/startup-page.ts";
 import { Updates } from "../src/updates.ts";
 import { Installer } from "../src/installer.ts";
 import { makeStorage } from "../src/storage.ts";
+import { FIRST_WORKSPACE as W1 } from "../src/workspaces.ts";
 
 /** A server with no GitHub app or OIDC: only email and password accounts. */
 const noProvider = { GITHUB_CLIENT_ID: undefined, GITHUB_CLIENT_SECRET: undefined, GITHUB_ORG: undefined };
@@ -164,9 +165,9 @@ describe("invites and reset links", () => {
 
   test("an invite makes a member account once, for that email only", async () => {
     const { req, app, admin, db } = await withAdmin();
-    const inv = await app.accounts.invite("Sam@Example.com", "member", admin);
+    const inv = await app.accounts.invite(W1, "Sam@Example.com", "member", admin);
     expect(inv.link).toStartWith(`${APP}/invite/`);
-    expect((await app.accounts.pendingInvites()).map((i) => i.email)).toEqual(["sam@example.com"]);
+    expect((await app.accounts.pendingInvites(W1)).map((i) => i.email)).toEqual(["sam@example.com"]);
 
     const page = await req(new URL(inv.link).pathname);
     expect(page.status).toBe(200);
@@ -184,29 +185,29 @@ describe("invites and reset links", () => {
 
     // Used: the link is gone.
     expect((await req(new URL(inv.link).pathname)).status).toBe(404);
-    expect((await app.accounts.pendingInvites()).length).toBe(0);
-    await expect(app.accounts.invite("sam@example.com", "member", admin)).rejects.toThrow(/already has an account/);
+    expect((await app.accounts.pendingInvites(W1)).length).toBe(0);
+    await expect(app.accounts.invite(W1, "sam@example.com", "member", admin)).rejects.toThrow(/already has an account/);
   });
 
   test("an admin invite makes an admin; a newer invite replaces the old one; cancel works", async () => {
     const { req, app, admin } = await withAdmin();
-    const old = await app.accounts.invite("kim@example.com", "member", admin);
-    const inv = await app.accounts.invite("kim@example.com", "admin", admin);
+    const old = await app.accounts.invite(W1, "kim@example.com", "member", admin);
+    const inv = await app.accounts.invite(W1, "kim@example.com", "admin", admin);
     expect(await app.accounts.readLink(tokenOf(old.link), "invite")).toBeNull();
     const r = await req(new URL(inv.link).pathname, form({ name: "Kim", password: "kims long password" }));
     expect(await (await req("/settings/people", { headers: { cookie: sessionOf(r)! } })).text()).toContain("Make invite link");
 
-    const gone = await app.accounts.invite("lee@example.com", "member", admin);
-    const [p] = await app.accounts.pendingInvites();
-    await app.accounts.cancelInvite(p!.id);
+    const gone = await app.accounts.invite(W1, "lee@example.com", "member", admin);
+    const [p] = await app.accounts.pendingInvites(W1);
+    await app.accounts.cancelInvite(W1, p!.id);
     expect((await req(new URL(gone.link).pathname)).status).toBe(404);
-    await expect(app.accounts.invite("not an email", "member", admin)).rejects.toThrow(/email address/);
+    await expect(app.accounts.invite(W1, "not an email", "member", admin)).rejects.toThrow(/email address/);
   });
 
   test("a reset link sets a new password and ends the account's other sessions", async () => {
     const { req, app, admin, db } = await withAdmin();
     const before = sessionOf(await req("/auth/password", form({ email: "yuki@example.com", password: "correct horse battery" })))!;
-    const reset = await app.accounts.resetLink(admin.id, admin);
+    const reset = await app.accounts.resetLink(W1, admin.id, admin);
     expect(reset.link).toStartWith(`${APP}/reset/`);
     const r = await req(new URL(reset.link).pathname, form({ password: "a brand new password" }));
     expect(r.status).toBe(302);
@@ -218,13 +219,13 @@ describe("invites and reset links", () => {
     expect((await req(new URL(reset.link).pathname)).status).toBe(404);
     // GitHub people have no password to reset.
     const [gh] = await db`insert into users (provider, subject, login) values ('github', '9', 'octo') returning id`;
-    await expect(app.accounts.resetLink(Number(gh.id), admin)).rejects.toThrow(/Only email and password accounts/);
+    await expect(app.accounts.resetLink(W1, Number(gh.id), admin)).rejects.toThrow(/Only email and password accounts/);
   });
 
   test("the people list shows how each person signs in", async () => {
     const { app, admin, session } = await withAdmin();
     await session("octo");
-    const people = await app.accounts.people();
+    const people = await app.accounts.people(W1);
     expect(people.map((p) => [p.login, p.provider, p.admin])).toEqual([
       ["yuki@example.com", "local", true],
       ["octo", "github", false],

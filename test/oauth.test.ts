@@ -4,6 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import { APP, json, setup } from "./helpers.ts";
+import { FIRST_WORKSPACE as W1 } from "../src/workspaces.ts";
 
 type Ctx = Awaited<ReturnType<typeof setup>>;
 const REDIRECT = "http://localhost:33418/callback";
@@ -175,7 +176,7 @@ test("revoking the agent on the API keys page ends its sign-ins", async () => {
   const c = await codeFor(ctx, cookie);
   const t = (await (await token(ctx, { grant_type: "authorization_code", client_id: c.clientId, code: c.code, code_verifier: c.verifier })).json()) as { access_token: string; refresh_token: string };
   const [k] = await ctx.db`select id from api_keys`;
-  await ctx.auth.revokeKey(Number(k.id));
+  await ctx.auth.revokeKey(W1, Number(k.id));
   const res = await ctx.req("/mcp", json({ jsonrpc: "2.0", id: 1, method: "tools/list" }, t.access_token));
   expect(res.status).toBe(401);
   expect(((await res.json()) as { error: string }).error).toContain("Sign in again");
@@ -230,7 +231,7 @@ test("the consent page needs a session, its own form, and a registered redirect"
 
 test("an agent name someone else has is refused", async () => {
   const ctx = await setup();
-  await ctx.auth.createKey("shared-name", null);
+  await ctx.auth.createKey(W1, "shared-name", null);
   const cookie = await ctx.session("yuki");
   const { provider, s } = memoryProvider();
   await expect(new Client({ name: "c", version: "1" }).connect(transportFor(ctx, provider))).rejects.toBeInstanceOf(UnauthorizedError);
