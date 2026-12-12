@@ -50,11 +50,27 @@ How to register the app with each provider: [self-hosting.md](self-hosting.md#3-
 | Setting | Default | What it's for |
 | ------- | ------- | ------------- |
 | `SITE_NAME` | `openartifactd` | Name shown in the UI and told to agents |
+| `HOUSE_STYLE` | | Your design rules, added to the guide agents read before they publish ([below](#house-style)). One line; `\n` starts a new line |
+| `HOUSE_STYLE_FILE` | | A Markdown file with the house style instead, for longer rules. Mount it into the app container |
 | `ADMIN_USERS` | the first person who signed in | Who may update the server: logins or emails, comma-separated. `github:<login>` or `oidc:<login>` for one provider only |
 | `MAX_UPLOAD_MB` | `10` | Largest upload per version |
 | `PORT` | `8787` | Port the app listens on inside its container |
 | `DEV_LOGIN` | | `true`: a "Dev sign-in" button for trying it out. Refused unless `APP_URL` is `http://localhost` |
 | `COMPOSE_PROFILES` | | Read by Docker Compose, not the app. `proxy` starts the bundled Caddy, which gets HTTPS certificates for `APP_URL` and `CONTENT_HOST` (one host for pages only). Needs ports 80 and 443 |
+
+### House style
+
+The MCP server has a `guide` tool that agents are told to read before their first page: which visual fits the
+content (flowchart, comparison, timeline, cause chain), TL;DR first, diagrams over paragraphs, a neutral colour
+palette, and checking the page in a browser before publishing. It names no brand. Set `HOUSE_STYLE` to add your
+own, and it takes precedence over the defaults:
+
+```bash
+HOUSE_STYLE="Brand: Acme. Accent #0F766E (teal), tint #CCFBF1, ink #111827. Put 'Acme' in the page footer.\n- Headings in Inter if installed, else the system font."
+```
+
+Agents read it at the end of the guide's design topic. Name colours by hex, say what each is for, and keep it
+short: the guide carries at most 8,000 characters of it.
 
 ## Storage
 

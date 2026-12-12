@@ -3,6 +3,7 @@ import { contentBase, contentIdFromHost, contentOrigin, contentRequest, loadConf
 import { checkViewToken, makeViewToken, newArtifactId } from "../src/crypto.ts";
 import { summarize, titleFromHtml } from "../src/artifacts.ts";
 import { safeNext } from "../src/auth.ts";
+import { HOUSE_STYLE_LIMIT, loadHouseStyle } from "../src/guide.ts";
 
 const base = {
   APP_URL: "https://artifacts.example.com",
@@ -123,4 +124,27 @@ test("sign-in only redirects inside the app", () => {
   expect(safeNext("//evil.com")).toBe("/");
   expect(safeNext("https://evil.com")).toBe("/");
   expect(safeNext(undefined)).toBe("/");
+});
+
+describe("house style", () => {
+  const noFile = () => {
+    throw new Error("ENOENT");
+  };
+  test("unset or blank is no house style", () => {
+    expect(loadConfig(base).houseStyle).toBeNull();
+    expect(loadHouseStyle({ HOUSE_STYLE: "  " }, noFile)).toBeNull();
+  });
+  test("HOUSE_STYLE is used as written, with \\n as a line break", () => {
+    expect(loadConfig({ ...base, HOUSE_STYLE: " Accent #0F766E\\nDark ink " }).houseStyle).toBe("Accent #0F766E\nDark ink");
+  });
+  test("HOUSE_STYLE_FILE is read when HOUSE_STYLE is unset", () => {
+    const read = (path: string) => (path === "/style.md" ? "# Brand\n\nAccent #0F766E\n" : noFile());
+    expect(loadHouseStyle({ HOUSE_STYLE_FILE: "/style.md" }, read)).toBe("# Brand\n\nAccent #0F766E");
+    expect(loadHouseStyle({ HOUSE_STYLE: "inline", HOUSE_STYLE_FILE: "/style.md" }, read)).toBe("inline");
+    expect(() => loadHouseStyle({ HOUSE_STYLE_FILE: "/missing.md" }, read)).toThrow(/HOUSE_STYLE_FILE: can't read \/missing.md/);
+  });
+  test("a long house style is cut", () => {
+    const style = loadHouseStyle({ HOUSE_STYLE: "x".repeat(HOUSE_STYLE_LIMIT + 50) }, noFile)!;
+    expect(style.startsWith("x".repeat(HOUSE_STYLE_LIMIT) + "\n\n(House style cut")).toBe(true);
+  });
 });

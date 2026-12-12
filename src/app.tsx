@@ -41,6 +41,7 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
     appUrl: cfg.appUrl,
     // Same short-lived view tokens the viewer uses, so agents can download files with plain curl.
     siteName: cfg.siteName,
+    houseStyle: cfg.houseStyle,
     filesBase: (id, version) => contentBase(cfg, id, makeViewToken(cfg.secret, id, version)),
   });
   const app = new Hono<Env>() as Hono<Env> & { docs: Docs; websocket: Docs["websocket"] };

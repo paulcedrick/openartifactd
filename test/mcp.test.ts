@@ -4,8 +4,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { setup } from "./helpers.ts";
 
 /** Connects the official MCP client to the app, the same way any agent would. */
-async function connect(key: string) {
-  const ctx = await setup();
+async function connect(key: string, env: Record<string, string> = {}) {
+  const ctx = await setup(env);
   const realKey = key === "issue" ? await ctx.apiKey("claude-yuki") : key;
   const transport = new StreamableHTTPClientTransport(new URL("http://localhost:8787/mcp"), {
     requestInit: { headers: { authorization: `Bearer ${realKey}` } },
@@ -19,7 +19,7 @@ async function connect(key: string) {
 test("an MCP client can publish, update, find and read artifacts", async () => {
   const { client } = await connect("issue");
   const { tools } = await client.listTools();
-  expect(tools.map((t) => t.name).sort()).toEqual(["add_comment", "create_doc", "edit_doc", "get_artifact", "list_artifacts", "list_comments", "publish_artifact", "read_artifact", "read_doc", "reply_comment", "resolve_comment", "start_upload"]);
+  expect(tools.map((t) => t.name).sort()).toEqual(["add_comment", "create_doc", "edit_doc", "get_artifact", "guide", "list_artifacts", "list_comments", "publish_artifact", "read_artifact", "read_doc", "reply_comment", "resolve_comment", "start_upload"]);
   expect(tools.find((t) => t.name === "read_artifact")!._meta).toEqual({ "anthropic/maxResultSizeChars": 500_000 });
 
   const pub = await client.callTool({
@@ -48,6 +48,50 @@ test("an MCP client can publish, update, find and read artifacts", async () => {
 
   const bad = await client.callTool({ name: "publish_artifact", arguments: { title: "x", files: [{ path: "a.exe", content: "x" }] } });
   expect(bad.isError).toBe(true);
+  await client.close();
+});
+
+test("agents are told to read the guide, which is brand-neutral by default", async () => {
+  const { client } = await connect("issue");
+  expect(client.getInstructions()).toContain("call guide");
+  const { tools } = await client.listTools();
+  for (const name of ["publish_artifact", "start_upload"]) {
+    expect(tools.find((t) => t.name === name)!.description).toContain("guide tool first");
+  }
+
+  const all = await client.callTool({ name: "guide", arguments: {} });
+  expect(all.isError).toBeFalsy();
+  const text = (all.content as { text: string }[])[0]!.text;
+  expect(text).toStartWith("# How to make a good page on openartifactd");
+  for (const heading of ["## Pages: when and how", "## Design", "## Diagrams", "## Check the page before you publish"]) {
+    expect(text).toContain(heading);
+  }
+  expect(text).toContain("TL;DR");
+  expect(text).toContain("| A bug or incident | Cause chain");
+  expect(text).toContain("openartifactd has no house style");
+
+  const one = await client.callTool({ name: "guide", arguments: { topic: "diagrams" } });
+  const diagrams = (one.content as { text: string }[])[0]!.text;
+  expect(diagrams).toStartWith("## Diagrams");
+  expect(diagrams).not.toContain("## Design");
+
+  const bad = await client.callTool({ name: "guide", arguments: { topic: "fonts" } });
+  expect(bad.isError).toBe(true);
+  expect((bad.content as { text: string }[])[0]!.text).toContain("pages, design, diagrams, check");
+  await client.close();
+});
+
+test("a server's house style is added to the guide's design topic", async () => {
+  const { client } = await connect("issue", {
+    SITE_NAME: "Acme Artifacts",
+    HOUSE_STYLE: "Accent teal #0F766E, tint mint #CCFBF1.\\n- Dark ink text, generous whitespace.",
+  });
+  const design = (await client.callTool({ name: "guide", arguments: { topic: "design" } })).content as { text: string }[];
+  expect(design[0]!.text).toContain("## House style for Acme Artifacts");
+  expect(design[0]!.text).toContain("the house style wins");
+  expect(design[0]!.text).toEndWith("Accent teal #0F766E, tint mint #CCFBF1.\n- Dark ink text, generous whitespace.");
+  const check = (await client.callTool({ name: "guide", arguments: { topic: "check" } })).content as { text: string }[];
+  expect(check[0]!.text).not.toContain("House style");
   await client.close();
 });
 
