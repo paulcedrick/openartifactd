@@ -2,3 +2,7 @@ openartifactd
 Copyright 2026 Paul Cedrick
 
 Licensed under the Elastic License 2.0 (see LICENSE).
+
+The design guide served by the MCP server (src/guide.ts) draws on ideas from Impeccable
+(https://github.com/pbakaus/impeccable), Copyright 2025 Paul Bakaus, licensed under the Apache License 2.0.
+The guide's text is written for openartifactd and does not copy Impeccable's files.

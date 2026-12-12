@@ -51,6 +51,9 @@ no wildcard: [self-hosting](#self-hosting) has the details.
 - **Publish from anything.** An MCP server with tools for pages (`publish_artifact`,
   `start_upload`, `read_artifact`, `list_artifacts`, `get_artifact`) and docs (`create_doc`,
   `read_doc`, `edit_doc`, and `list_comments`, `add_comment`, `reply_comment`, `resolve_comment`), plus a small HTTP API for scripts and CI.
+- **Better pages from every agent.** The MCP server's `guide` tool gives agents design rules before they
+  publish: pick the visual by what's being explained, TL;DR first, diagrams over paragraphs, check the page in
+  a browser first. It is brand-neutral; set `HOUSE_STYLE` to add your own colours and rules.
 - **Docs that people and agents write together.** Besides HTML pages, an artifact can be a doc:
   a block editor in the browser, like Notion, with live cursors. Agents write and edit docs in
   Markdown, one block at a time, and their changes merge with what people are typing. Docs keep

@@ -19,6 +19,9 @@ https://github.com/paulcedrick/openartifactd/tree/main/plugins/claude-code
 
 ## Steps
 
+0. **Read the guide.** Call the server's `guide` tool once per session before your first page
+   (for example `mcp__artifacts__guide`) and follow it: which visual fits the content, layout,
+   colours (including the server's house style), and checking the page before publishing.
 1. **Write the page to a folder on disk.** Put the entry page at `index.html`. Use relative
    links for CSS, JS and images. A single self-contained `index.html` is simplest. Don't put
    secrets in it: everyone who can sign in to the server can read it.

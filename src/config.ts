@@ -2,6 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import { updaterToken } from "./updater/shared.ts";
+import { loadHouseStyle } from "./guide.ts";
 
 export type GitHubConfig = {
   clientId: string;
@@ -35,6 +36,8 @@ export type Config = {
   version: string;
   /** Name shown in the UI and told to agents, e.g. "Acme Artifacts". */
   siteName: string;
+  /** Extra design rules the MCP guide gives agents (HOUSE_STYLE or HOUSE_STYLE_FILE). Null: brand-neutral defaults. */
+  houseStyle: string | null;
   /** Public URL of the app, no trailing slash, e.g. https://artifacts.example.com */
   appUrl: string;
   /**
@@ -244,6 +247,7 @@ export function loadConfig(env: Env = process.env): Config {
     port,
     version: appVersion(),
     siteName: env.SITE_NAME?.trim() || "openartifactd",
+    houseStyle: loadHouseStyle(env, (path) => readFileSync(path, "utf8")),
     appUrl,
     contentHost,
     contentMode,

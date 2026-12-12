@@ -8,6 +8,7 @@ import { fileKey, type Storage } from "./storage.ts";
 import { DocEditError, type Docs, type Op } from "./docs.ts";
 import type { ThreadView } from "./doc-comments.ts";
 import { UPLOAD_TTL_MINUTES, type UploadMeta, type Uploads } from "./uploads.ts";
+import { GUIDE_TOPICS, guideText, type GuideTopic } from "./guide.ts";
 
 /** read_artifact returns text files inline up to this many bytes in total. */
 export const INLINE_LIMIT = 400_000;
@@ -31,11 +32,29 @@ const fileSchema = {
 /** Tool definitions. `site` is the instance name, so agents know where their pages go. */
 export const tools = (site: string) => [
   {
+    name: "guide",
+    description:
+      `How to make a good page on ${site}: when a page beats a chat reply, which visual fits the content, layout, colours, diagrams, ` +
+      "and checking the page before publishing, plus this server's house style if it has one. " +
+      "Call it before your first publish_artifact or start_upload in a session, and follow it. Pass `topic` to read one part.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        topic: {
+          type: "string",
+          enum: [...GUIDE_TOPICS],
+          description: "pages: when and how to make one; design: visual by content type, first screen, layout, type, colours, what to avoid, house style; ui: tools, dashboards and interactive pages; diagrams: drawing them in SVG; check: looking at the page before publishing. Default: all of it.",
+        },
+      },
+    },
+  },
+  {
     name: "publish_artifact",
     description:
       `Publish an HTML page (a plan, report, design option, etc.) to ${site} and get back a link people with access to ${site} can open. ` +
       "Pass `html` for a single self-contained page, or `files` for a page with separate CSS, JS or images (include an index.html). " +
-      "To update an artifact you published before, pass its `id`: that adds a new version at the same link.",
+      "To update an artifact you published before, pass its `id`: that adds a new version at the same link. " +
+      "Read the guide tool first if you haven't in this session.",
     inputSchema: {
       type: "object",
       properties: {
@@ -55,6 +74,7 @@ export const tools = (site: string) => [
       "Get a one-time link to publish files from disk with curl. Prefer this to publish_artifact whenever the page is already saved as files: " +
       "the files go straight from disk to the site, so the page doesn't have to be written out again in this call. " +
       "Pass `id` to publish a new version of an existing artifact at the same link. The reply has the exact curl command. " +
+      "Read the guide tool first if you haven't in this session. " +
       `The link works once and expires after ${UPLOAD_TTL_MINUTES} minutes.`,
     inputSchema: {
       type: "object",
@@ -229,6 +249,8 @@ export type McpDeps = {
   storage: Storage;
   appUrl: string;
   siteName: string;
+  /** This server's house style for the guide tool, or null for the brand-neutral defaults. */
+  houseStyle?: string | null;
   /** Base URL (ending in /) that serves one version's files without cookies, valid for a couple of hours. */
   filesBase: (id: string, version: number) => string;
 };
@@ -267,6 +289,8 @@ export class McpServer {
           serverInfo: { name: "openartifactd", version: "0.1.0" },
           instructions:
             `Publish HTML pages to ${this.deps.siteName} with publish_artifact and share the returned link. ` +
+            "Before your first page in a session, call guide and follow it: it says which visual fits the content, how to lay out the page, " +
+            "the colours to use, and how to check the page before publishing. " +
             "For writing people will keep editing (plans, specs, notes), make a doc with create_doc and change it with read_doc and edit_doc. " +
             "Reuse an artifact's id to publish a new version instead of creating duplicates. " +
             "When the page is already saved as files, use start_upload and curl instead of publish_artifact. " +
@@ -291,6 +315,13 @@ export class McpServer {
       ...(isError ? { isError: true } : {}),
     });
     try {
+      if (name === "guide") {
+        const topic = str(args.topic);
+        if (topic && !(GUIDE_TOPICS as readonly string[]).includes(topic)) {
+          return text(`No guide topic "${topic}". Topics: ${GUIDE_TOPICS.join(", ")}, or leave out topic for all of it.`, undefined, true);
+        }
+        return text(guideText(this.deps.siteName, this.deps.houseStyle ?? null, topic as GuideTopic | undefined));
+      }
       if (name === "publish_artifact") {
         const r = await this.artifacts.publish(fromJson(args), actor);
         const url = `${this.appUrl}/a/${r.id}`;
