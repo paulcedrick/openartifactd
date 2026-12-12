@@ -14,7 +14,7 @@ Claude has artifacts built in. openartifactd gives the same thing to every harne
 Code, Codex, Cursor, your own agents and plain scripts, over MCP or HTTP, on infrastructure you
 run.
 
-**Website:** <https://paulcedrick.github.io/openartifactd/>
+**Website:** <https://openartifactd.dev>
 
 > **Status:** early. It runs in production for one team, and the API may still change
 > before 1.0.
