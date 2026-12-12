@@ -27,8 +27,13 @@ export type Identity = {
   avatar_url: string | null;
 };
 
-export const SESSION_COOKIE = "oa_session";
-const STATE_COOKIE = "oa_oauth_state";
+/**
+ * Over https the cookies carry the __Host- prefix: the browser then only accepts them from the app's own host, so a
+ * page or site on a sibling subdomain can't plant its own session or sign-in state for the app.
+ */
+const LEGACY_SESSION_COOKIE = "oa_session";
+export const sessionCookie = (cfg: Config) => (secure(cfg) ? "__Host-oa_session" : LEGACY_SESSION_COOKIE);
+const stateCookie = (cfg: Config) => (secure(cfg) ? "__Host-oa_oauth_state" : "oa_oauth_state");
 /** Sessions are short so that removing someone at the provider ends their access within a week. */
 const SESSION_DAYS = 7;
 
@@ -94,28 +99,38 @@ export class Auth {
     const token = randomString(43);
     const expires = new Date(Date.now() + SESSION_DAYS * 86400_000);
     await this.db`insert into sessions (id, user_id, expires_at) values (${sha256(token)}, ${userId}, ${expires})`;
-    setCookie(c, SESSION_COOKIE, token, {
-      httpOnly: true,
-      secure: secure(this.cfg),
-      sameSite: "Lax",
-      path: "/",
-      expires,
-    });
+    this.setSessionCookie(c, token, expires);
+  }
+
+  private setSessionCookie(c: Context, token: string, expires: Date) {
+    setCookie(c, sessionCookie(this.cfg), token, { httpOnly: true, secure: secure(this.cfg), sameSite: "Lax", path: "/", expires });
   }
 
   async userFromSession(c: Context): Promise<User | null> {
-    const token = getCookie(c, SESSION_COOKIE);
+    const name = sessionCookie(this.cfg);
+    let token = getCookie(c, name);
+    // Sessions from before 0.7.0 used the plain name over https too. Move them to the new cookie, once, so nobody
+    // has to sign in again. Only when there's no new cookie, so a planted old-style cookie never replaces it.
+    const legacy = !token && name !== LEGACY_SESSION_COOKIE ? getCookie(c, LEGACY_SESSION_COOKIE) : undefined;
+    token ??= legacy;
     if (!token) return null;
     const [u] = await this.db`
-      select u.id, u.login, u.name, u.avatar_url, u.provider, u.email from sessions s join users u on u.id = s.user_id
+      select u.id, u.login, u.name, u.avatar_url, u.provider, u.email, s.expires_at from sessions s join users u on u.id = s.user_id
       where s.id = ${sha256(token)} and s.expires_at > now()`;
-    return u ? this.withAdmin(u as UserRow) : null;
+    if (legacy) {
+      deleteCookie(c, LEGACY_SESSION_COOKIE, { path: "/" });
+      if (u) this.setSessionCookie(c, legacy, new Date(u.expires_at));
+    }
+    if (!u) return null;
+    const { expires_at: _, ...user } = u;
+    return this.withAdmin(user as UserRow);
   }
 
   async logout(c: Context): Promise<void> {
-    const token = getCookie(c, SESSION_COOKIE);
+    const token = getCookie(c, sessionCookie(this.cfg)) ?? getCookie(c, LEGACY_SESSION_COOKIE);
     if (token) await this.db`delete from sessions where id = ${sha256(token)}`;
-    deleteCookie(c, SESSION_COOKIE, { path: "/" });
+    deleteCookie(c, sessionCookie(this.cfg), { path: "/", secure: secure(this.cfg) });
+    deleteCookie(c, LEGACY_SESSION_COOKIE, { path: "/" });
   }
 
   async upsertUser(me: Identity): Promise<User> {
@@ -175,11 +190,12 @@ export class Auth {
 
   private saveState(c: Context, p: ProviderId, next: string, verifier = ""): string {
     const state = randomString(24);
-    setCookie(c, STATE_COOKIE, [p, state, verifier, safeNext(next)].join("|"), {
+    setCookie(c, stateCookie(this.cfg), [p, state, verifier, safeNext(next)].join("|"), {
       httpOnly: true,
       secure: secure(this.cfg),
       sameSite: "Lax",
-      path: "/auth",
+      // __Host- cookies must be path=/
+      path: "/",
       maxAge: 600,
     });
     return state;
@@ -187,8 +203,8 @@ export class Auth {
 
   /** Checks the state cookie against the callback. Returns the code, PKCE verifier and where to go after. */
   private takeState(c: Context, p: ProviderId): { code: string; verifier: string; next: string } | null {
-    const [provider, state, verifier, ...rest] = (getCookie(c, STATE_COOKIE) ?? "").split("|");
-    deleteCookie(c, STATE_COOKIE, { path: "/auth" });
+    const [provider, state, verifier, ...rest] = (getCookie(c, stateCookie(this.cfg)) ?? "").split("|");
+    deleteCookie(c, stateCookie(this.cfg), { path: "/", secure: secure(this.cfg) });
     const code = c.req.query("code");
     if (provider !== p || !state || state !== c.req.query("state") || !code) return null;
     return { code, verifier: verifier ?? "", next: safeNext(rest.join("|")) };

@@ -27,6 +27,8 @@ export type ViewerProps = {
   /** For a doc: whether this is the live doc, or the saved blocks of an older version. */
   doc: { live: boolean; blocks: string | null; prev: string | null } | null;
   frameUrl: string;
+  /** Single-host mode: pages run in an opaque origin (the content host also says so in its CSP). */
+  sealed?: boolean;
   link: string;
   more: { id: string; kind: "page" | "doc"; title: string; updated_at: When }[];
 };
@@ -37,7 +39,9 @@ const WIDTHS: Record<Width, string> = { full: "100%", tablet: "820px", phone: "3
 const LiveDoc = lazy(() => import("@/components/doc-editor").then((m) => ({ default: m.LiveDoc })));
 const SavedDoc = lazy(() => import("@/components/doc-editor").then((m) => ({ default: m.SavedDoc })));
 
-const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads";
+// With wildcard pages each page has its own origin, so it may keep it (and its storage). Sealed pages may not.
+const SANDBOX_OWN_ORIGIN = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads";
+const SANDBOX = SANDBOX_OWN_ORIGIN.replace(" allow-same-origin", "");
 
 export default function Viewer(props: ViewerProps) {
   const { shell, artifact: a, frameUrl, link, more, doc } = props;
@@ -231,7 +235,7 @@ export default function Viewer(props: ViewerProps) {
             <iframe
               src={frameUrl}
               title={a.title}
-              sandbox={SANDBOX}
+              sandbox={props.sealed ? SANDBOX : SANDBOX_OWN_ORIGIN}
               referrerPolicy="no-referrer"
               allow="clipboard-write; fullscreen"
               style={{ width: WIDTHS[width] }}

@@ -91,8 +91,8 @@ describe("publish API", () => {
 });
 
 describe("viewing", () => {
-  async function published() {
-    const ctx = await setup();
+  async function published(env: Record<string, string> = {}) {
+    const ctx = await setup(env);
     const key = await ctx.apiKey();
     const form = new FormData();
     form.append("file", new File([PAGE], "index.html"));
@@ -145,6 +145,55 @@ describe("viewing", () => {
     expect((await req("/", { host: u.host, headers: { cookie } })).status).toBe(404);
     expect((await req("/api/artifacts", { host: u.host })).status).toBe(404);
     expect(cfg.contentHost).toContain("{id}");
+  });
+
+  test("single-host mode serves every page from one host, sealed in an opaque origin", async () => {
+    const ctx = await published({ CONTENT_HOST: "pages.localhost:8787" });
+    const { id, key } = ctx;
+    const { id: other } = (await (await ctx.req("/api/artifacts", json({ title: "Other", html: PAGE }, key))).json()) as { id: string };
+    const cookie = await ctx.session();
+    const html = await (await ctx.req(`/a/${id}`, { headers: { cookie } })).text();
+    const src = html.match(/<iframe[^>]+src="([^"]+)"/)?.[1]?.replace(/&amp;/g, "&");
+    expect(src).toStartWith(`http://pages.localhost:8787/${id}/t/1.`);
+    const sandbox = html.match(/<iframe[^>]+sandbox="([^"]+)"/)![1]!;
+    expect(sandbox).toContain("allow-scripts");
+    expect(sandbox).not.toContain("allow-same-origin");
+
+    const u = new URL(src!);
+    // Opened by a browser (in the viewer, or on its own in a tab): sealed by the CSP, with the storage stand-ins.
+    const framed = await ctx.req(u.pathname, { host: u.host, headers: { "sec-fetch-dest": "iframe" } });
+    expect(framed.status).toBe(200);
+    expect(framed.headers.get("content-security-policy")).toBe(
+      "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads; frame-ancestors http://localhost:8787",
+    );
+    expect(framed.headers.get("vary")).toBe("sec-fetch-dest");
+    const body = await framed.text();
+    expect(body).toContain("storage for sealed pages");
+    expect(body.replace(/<script>\/\* openartifactd[^]*?<\/script>/, "")).toBe(PAGE);
+    const tab = await ctx.req(u.pathname, { host: u.host, headers: { "sec-fetch-dest": "document" } });
+    expect(await tab.text()).toContain("storage for sealed pages");
+    // Agents downloading the files get them exactly as published.
+    const raw = await ctx.req(u.pathname, { host: u.host });
+    expect(raw.headers.get("content-security-policy")).toStartWith("sandbox ");
+    expect(await raw.text()).toBe(PAGE);
+    // Relative assets, and only with this page's token.
+    expect((await ctx.req(u.pathname.replace(/index\.html$/, "assets/app.css"), { host: u.host })).status).toBe(200);
+    expect((await ctx.req(u.pathname.replace(id, other), { host: u.host })).status).toBe(403);
+    // The pages host never serves the app, and the app's host never serves pages.
+    expect((await ctx.req("/", { host: u.host, headers: { cookie } })).status).toBe(404);
+    expect((await ctx.req("/api/artifacts", { host: u.host })).status).toBe(404);
+    expect((await ctx.req(u.pathname, { headers: { cookie } })).status).not.toBe(200);
+  });
+
+  test("a session cookie a page sent in the background counts for nothing", async () => {
+    const { req, id, session } = await published();
+    const cookie = await session();
+    // A link from a page on a sibling host: a navigation, so the session counts.
+    expect((await req(`/a/${id}`, { headers: { cookie, "sec-fetch-site": "same-site", "sec-fetch-mode": "navigate" } })).status).toBe(200);
+    expect((await req(`/a/${id}`, { headers: { cookie, "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors" } })).status).toBe(200);
+    // A fetch or image from that page: as if signed out.
+    expect((await req(`/a/${id}`, { headers: { cookie, "sec-fetch-site": "same-site", "sec-fetch-mode": "no-cors" } })).status).toBe(302);
+    expect((await req("/api/artifacts", { headers: { cookie, "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors" } })).status).toBe(401);
   });
 
   test("home lists projects; project pages, Everything and search filter", async () => {

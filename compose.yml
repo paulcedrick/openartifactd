@@ -1,5 +1,6 @@
-# openartifactd and its Postgres. Put a reverse proxy in front that sends both APP_URL's
-# host and every CONTENT_HOST subdomain to port 8787 (see docs/self-hosting.md).
+# openartifactd and its Postgres. For HTTPS, either turn on the bundled Caddy (the "proxy" profile below: set
+# COMPOSE_PROFILES=proxy in .env), or put your own reverse proxy in front that sends both APP_URL's host and
+# CONTENT_HOST to port 8787 with the Host header kept (docs/self-hosting.md).
 name: openartifactd
 
 services:
@@ -43,6 +44,26 @@ services:
       - backups:/backups
     networks: [updates]
 
+  # Optional HTTPS: Caddy with automatic certificates for APP_URL and CONTENT_HOST (single-host pages). Off unless the
+  # proxy profile is on: COMPOSE_PROFILES=proxy in .env, or `docker compose --profile proxy up -d`. Needs ports 80 and
+  # 443 free on this server, and the Caddyfile next to this file.
+  proxy:
+    image: caddy:2-alpine
+    profiles: [proxy]
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [app]
+
   db:
     image: postgres:17-alpine
     restart: unless-stopped
@@ -67,3 +88,6 @@ volumes:
   files:
   # pg_dump files the updater takes before each update; it keeps the last 5.
   backups:
+  # Caddy's certificates and keys (proxy profile).
+  caddy-data:
+  caddy-config:

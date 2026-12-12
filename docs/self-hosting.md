@@ -1,8 +1,8 @@
 # Self-hosting openartifactd
 
 openartifactd is one Bun process plus Postgres. The part that takes some care is the
-domains: uploaded pages run real JavaScript, so they're served from a different domain from
-the app, with one subdomain per artifact.
+domains: uploaded pages run real JavaScript, so they're served from a host of their own, never
+the app's. The simplest setup is two ordinary DNS records and the bundled Caddy for HTTPS.
 
 Just trying it? `compose.trial.yml` runs it on your own computer with a dev sign-in and no
 domains at all: see the [quick start](../README.md#quick-start).
@@ -15,45 +15,131 @@ On a server with Docker and Docker Compose v2 (amd64 or arm64):
 curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/install.sh | sh
 ```
 
-It makes an `openartifactd` folder, downloads the release's `compose.yml` into it, asks for the
-two domains (section 1) and a sign-in (section 3), writes a short `.env` with a random
-`SESSION_SECRET` and database password, starts the app, Postgres and the updater, and waits for
-`/healthz` to answer. If the app doesn't come up, it prints the log lines that say which setting
-is wrong. Running it again in the same folder keeps the `.env` it wrote.
+It makes an `openartifactd` folder, downloads the release's `compose.yml` and `Caddyfile` into it,
+asks for the app's address and where pages go (section 1), how to get HTTPS (section 2) and a
+sign-in (section 3), writes a short `.env` with a random `SESSION_SECRET` and database password,
+starts the app, Postgres, the updater and (if you picked it) Caddy, and waits for `/healthz` to
+answer. If the app doesn't come up, it prints the log lines that say which setting is wrong.
+Running it again in the same folder keeps the `.env` it wrote.
 
-What's left after that is DNS and HTTPS (section 2). For automation, give the answers as
-environment variables instead (`APP_DOMAIN`, `PAGES_DOMAIN`, then `GITHUB_CLIENT_ID`… or
-`OIDC_ISSUER`…; the top of [install.sh](../install.sh) lists them), and `OA_DIR` or
-`OA_RELEASE` to pick the folder or a release.
+What's left after that is two DNS records. For automation, give the answers as environment
+variables instead (`APP_DOMAIN`, `PAGES_HOST` or `PAGES_DOMAIN`, `OA_PROXY=caddy` or `own`,
+then `GITHUB_CLIENT_ID`… or `OIDC_ISSUER`…; the top of [install.sh](../install.sh) lists them),
+and `OA_DIR` or `OA_RELEASE` to pick the folder or a release.
+
+```
+            DNS: two ordinary A records            one server, docker compose
+ artifacts.example.com ─┐                ┌──────────────────────────────────────────┐
+                        ├──▶ :80 / :443 ─▶│ proxy (Caddy, automatic HTTPS)           │
+ pages.example.com ─────┘                │     │ keeps the Host header              │
+                                         │     ▼                                    │
+                                         │ app :8787 ── Host = APP_URL?    → UI, API, MCP
+                                         │          └─ Host = CONTENT_HOST → page files only
+                                         │ db (Postgres) · updater                  │
+                                         └──────────────────────────────────────────┘
+```
+
+Already run a reverse proxy, or a platform such as Coolify, Dokploy or Portainer? Pick "my own"
+for HTTPS, and see [platforms.md](platforms.md).
 
 The sections below explain each part, and how to do it all by hand.
 
-## 1. Pick two domains
+## 1. Pick where pages go
 
 | Setting | Example | What it's for |
 | ------- | ------- | ------------- |
 | `APP_URL` | `https://artifacts.example.com` | The UI, API, MCP server and sign-in |
-| `CONTENT_HOST` | `{id}.example-content.net` | Uploaded pages. `{id}` becomes the artifact id |
+| `CONTENT_HOST` | `pages.example.com` | Uploaded pages, and nothing else |
 
-`CONTENT_HOST` must be on a **different registrable domain** from `APP_URL` (the app refuses
-to start otherwise), so a page can't read or set the app's cookies. Don't set cookies or host
-anything that signs people in on the content domain.
+`CONTENT_HOST` comes in two shapes. Pick one:
 
-Keep `{id}` a single label directly under a domain you control, as in
+| | One host for all pages | A subdomain per page |
+| --- | --- | --- |
+| `CONTENT_HOST` | `pages.example.com` | `{id}.example-content.net` |
+| DNS | Two ordinary records | One record, plus a wildcard (`*.example-content.net`) |
+| Certificate | Two ordinary ones (the bundled Caddy gets them) | A wildcard one: DNS challenge or a CDN |
+| Domains | Pages may share the app's domain | Pages need a second domain |
+| Each page | Runs sealed: an opaque origin, nothing kept between visits | Its own origin, with its own storage |
+| Use it when | You want the simple setup. Most teams | Pages must keep `localStorage` or use web workers |
+
+### How pages are kept apart from the app and from each other
+
+Pages are written by people and agents, and an agent can be tricked into publishing a hostile
+page, so a page is treated as untrusted code either way.
+
+**One host.** Every page is served with `Content-Security-Policy: sandbox allow-scripts …`
+(without `allow-same-origin`), and the viewer's frame says the same. The browser gives each page
+an opaque origin, also when it's opened in a tab of its own, so a page:
+
+- can't read or change another page, or anything another page saved;
+- can't read, set or send the app's cookies: its requests count as cross-site, so the browser
+  leaves `SameSite` cookies off even when pages share the app's domain;
+- can't register a service worker, so it can't take over the pages host;
+- still loads its own files, scripts, styles, images and modules, and fetches its own data.
+
+Browser storage (`localStorage`, `sessionStorage`, cookies) is what a sealed page gives up. So
+that pages which touch it keep working, the app adds a few lines to each page a browser opens,
+which stand in for that storage until the page is closed. Agents downloading the files get them
+exactly as published. Web workers loaded from a file don't run; inline (blob) workers do.
+
+`CONTENT_HOST` may be a subdomain of the app's domain (`pages.example.com` next to
+`artifacts.example.com`), but not the app's own host: a browser that ignored the sandbox would
+then run the page as the app.
+
+**A subdomain per page.** Each page is its own origin, so it keeps the sandbox's
+`allow-same-origin` and its storage. Then `CONTENT_HOST` must be on a **different registrable
+domain** from `APP_URL` (the app refuses to start otherwise), so a page can't set cookies the app
+would read. Keep `{id}` a single label directly under a domain you control, as in
 `{id}.example-content.net` or `{id}-art.example-content.net`, so one wildcard certificate
-(`*.example-content.net`) covers every artifact.
+(`*.example-content.net`) covers every page.
 
-## 2. DNS and TLS
+**Both ways**, the app's cookies are `__Host-` cookies over HTTPS, which a sibling subdomain
+can't plant or replace, and the app ignores its session cookie on requests another site's page
+sent in the background (it checks `Sec-Fetch-Site` and `Sec-Fetch-Mode`). Don't host anything
+else that signs people in on the pages host.
 
-Point `artifacts.example.com` and `*.example-content.net` at your server. The proxy in front
-of openartifactd must pass the original `Host` header through, because that's how the app
-tells the two kinds of request apart. Docs are edited live over a WebSocket on the app domain
-(`/collab/<id>`), so the proxy must also pass WebSocket upgrades through. All three options below
-do both by default; with nginx, add `proxy_http_version 1.1` and the `Upgrade` and `Connection`
-headers.
+## 2. DNS and HTTPS
 
-Wildcard certificates need a DNS challenge (or a CDN that issues them for you). Three common
-setups:
+The proxy in front of openartifactd must pass the original `Host` header through, because that's
+how the app tells the two kinds of request apart. Docs are edited live over a WebSocket on the
+app's host (`/collab/<id>`), so the proxy must also pass WebSocket upgrades through. Caddy,
+Traefik and Cloudflare do both by default; with nginx, add `proxy_http_version 1.1` and the
+`Upgrade` and `Connection` headers.
+
+### One host for pages, with the bundled Caddy
+
+Point both names at your server with ordinary A (and AAAA) records, then turn on the `proxy`
+profile, which `install.sh` does when you pick it:
+
+```bash
+echo COMPOSE_PROFILES=proxy >> .env      # next to compose.yml and the Caddyfile
+docker compose up -d
+```
+
+Caddy reads `APP_URL` and `CONTENT_HOST` from `.env` and gets a certificate for each from
+Let's Encrypt on its own, once DNS points at the server and ports 80 and 443 reach it. If the app
+doesn't open over HTTPS, `docker compose logs proxy` says why (usually DNS that doesn't point here
+yet, or a firewall). Certificates are kept in the `caddy-data` volume. To use your own proxy later,
+remove the `COMPOSE_PROFILES` line and `docker compose up -d --remove-orphans`.
+
+### One host for pages, with your own proxy
+
+Send both hosts to `127.0.0.1:8787`, keeping the `Host` header. Any proxy works, with ordinary
+certificates. Caddy, for example:
+
+```
+artifacts.example.com, pages.example.com {
+	reverse_proxy localhost:8787
+}
+```
+
+Coolify, Dokploy, Portainer and Cloudflare Tunnel: [platforms.md](platforms.md).
+
+### A subdomain per page
+
+Point `artifacts.example.com` and `*.example-content.net` at your server. Wildcard certificates
+need a DNS challenge (or a CDN that issues them for you), so the bundled Caddy doesn't do this
+setup. Three common ones:
 
 **Caddy** with a [DNS provider module](https://caddyserver.com/docs/modules/) (this example uses
 Cloudflare's; build Caddy with it via `xcaddy` or download a build that includes it):
@@ -89,6 +175,13 @@ labels:
   - traefik.http.routers.oa-content.tls.domains[0].main=*.example-content.net
   - traefik.http.services.oa.loadbalancer.server.port=8787
 ```
+
+### Switching later
+
+Changing `CONTENT_HOST` from one shape to the other only changes where pages are served: links
+to pages (`<APP_URL>/a/<id>`) keep working, because the viewer signs a fresh page address each
+time. Pages that kept data in `localStorage` on their own subdomain lose it when they move to the
+single host.
 
 ## 3. Sign-in
 
@@ -133,13 +226,14 @@ not `common`. Sign-in uses the authorization code flow with PKCE.
 
 ## 5. Run it
 
-`install.sh` does this part. By hand: every release has `compose.yml` and `env.example` attached.
-In an empty folder:
+`install.sh` does this part. By hand: every release has `compose.yml`, `Caddyfile` and `env.example`
+attached. In an empty folder:
 
 ```bash
 curl -fsSLO https://github.com/paulcedrick/openartifactd/releases/latest/download/compose.yml
+curl -fsSLO https://github.com/paulcedrick/openartifactd/releases/latest/download/Caddyfile
 curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/env.example -o .env
-# fill in .env: the domains, SESSION_SECRET, POSTGRES_PASSWORD and a sign-in
+# fill in .env: APP_URL, CONTENT_HOST, SESSION_SECRET, POSTGRES_PASSWORD and a sign-in
 docker compose up -d
 ```
 
@@ -148,7 +242,7 @@ their defaults. In a clone of this repository, `cp .env.example .env` is the sam
 `docker compose up -d --build` builds the image from your checkout instead of pulling it.
 
 Compose pulls the release image from `ghcr.io/paulcedrick/openartifactd` (amd64 and arm64). The app
-listens on `127.0.0.1:8787` for your proxy. Check `<APP_URL>/healthz` (it answers
+listens on `127.0.0.1:8787` for your proxy (or the bundled Caddy, which reaches it inside compose). Check `<APP_URL>/healthz` (it answers
 `{"status":"ok","version":"…","schema":…}`) and sign in; the first person to sign in is the admin.
 Then connect your first agent: MCP clients sign in through the browser with no key
 ([README](../README.md#connect-an-agent)), and scripts use a key from `<APP_URL>/settings/keys`.

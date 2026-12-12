@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { contentIdFromHost, contentOrigin, loadConfig } from "../src/config.ts";
+import { contentBase, contentIdFromHost, contentOrigin, contentRequest, loadConfig } from "../src/config.ts";
 import { checkViewToken, makeViewToken, newArtifactId } from "../src/crypto.ts";
 import { summarize, titleFromHtml } from "../src/artifacts.ts";
 import { safeNext } from "../src/auth.ts";
@@ -29,8 +29,32 @@ describe("config", () => {
     expect(contentIdFromHost(cfg, "a.b.example-content.net")).toBeNull();
   });
 
-  test("uploaded pages may not share the app's domain", () => {
+  test("wildcard pages may not share the app's domain", () => {
     expect(() => loadConfig({ ...base, CONTENT_HOST: "{id}.u.example.com" })).toThrow(/different domain/);
+  });
+
+  test("single-host pages: one plain host, which may share the app's domain but not its host", () => {
+    const cfg = loadConfig({ ...base, CONTENT_HOST: "pages.example.com" });
+    expect(cfg.contentMode).toBe("single");
+    expect(contentBase(cfg, "abc12345", "1.2.sig")).toBe("https://pages.example.com/abc12345/t/1.2.sig/");
+    expect(contentRequest(cfg, "pages.example.com", "/abc12345/t/1.2.sig/index.html")).toEqual({ id: "abc12345", path: "/t/1.2.sig/index.html" });
+    expect(contentRequest(cfg, "PAGES.example.com", "/_probe")).toEqual({ id: null, path: "/_probe" });
+    expect(contentRequest(cfg, "artifacts.example.com", "/abc12345/t/x/")).toBeNull();
+    expect(contentRequest(cfg, "abc12345.pages.example.com", "/t/x/")).toBeNull();
+    expect(contentIdFromHost(cfg, "abc12345.pages.example.com")).toBeNull();
+    // Pasted with a scheme or a trailing slash: still the host.
+    expect(loadConfig({ ...base, CONTENT_HOST: "https://Pages.Example.com/" }).contentHost).toBe("pages.example.com");
+    expect(() => loadConfig({ ...base, CONTENT_HOST: "artifacts.example.com" })).toThrow(/different host/);
+    expect(() => loadConfig({ ...base, CONTENT_HOST: "*.example-content.net" })).toThrow(/can't contain \*/);
+    expect(() => loadConfig({ ...base, CONTENT_HOST: "pages.example.com/x" })).toThrow(/no path/);
+    expect(() => loadConfig({ ...base, CONTENT_HOST: "{id}.{id}.example.net" })).toThrow(/once/);
+  });
+
+  test("wildcard mode still works as before", () => {
+    const cfg = loadConfig(base);
+    expect(cfg.contentMode).toBe("wildcard");
+    expect(contentBase(cfg, "abc12345", "1.2.sig")).toBe("https://abc12345.example-content.net/t/1.2.sig/");
+    expect(contentRequest(cfg, "abc12345.example-content.net", "/t/x/")).toEqual({ id: "abc12345", path: "/t/x/" });
   });
 
   test("dev sign-in only on localhost", () => {
