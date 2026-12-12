@@ -6,29 +6,29 @@ skills, `/openartifactd:publish`, `/openartifactd:edit` and `/openartifactd:doc`
 also picks up on its own when you ask it to publish or change an artifact or write a doc.
 
 The plugin holds no secrets and no server address. The MCP server it relies on is connected
-separately, so one key works everywhere you use Claude.
+separately.
 
 ## Connect it
 
-1. Create a key at `<your server>/settings/keys`, named after you and the tool, e.g.
-   `claude-yuki`. Every publish is credited to the key's name.
-2. Add the MCP server. Pick one:
-   - **claude.ai connector.** On claude.ai, add a custom connector with the URL
-     `<your server>/mcp`, sign-in by API key sent as `Authorization: Bearer`, and paste the
-     key. It then works in Claude Code (when signed in with your claude.ai account), the
-     desktop app, cloud sessions and claude.ai chat.
-   - **Claude Code only:** run this on each computer, with your key in place of `oa_your_key`.
+1. Add the MCP server. Pick one:
+   - **Claude Code:**
 
      ```bash
-     claude mcp add --transport http artifacts https://artifacts.example.com/mcp \
-       --scope user --header "Authorization: Bearer oa_your_key"
+     claude mcp add --transport http artifacts https://artifacts.example.com/mcp --scope user
      ```
 
-     To read the key from an `OA_KEY` environment variable instead, use single quotes:
-     `--header 'Authorization: Bearer ${OA_KEY}'`. With double quotes your shell fills the
-     key in when you run the command, or leaves it empty if `OA_KEY` isn't set yet. The
-     [main README](../../README.md#connect-an-agent) covers remote machines and Claude Code
-     on the web.
+     Then type `/mcp`, pick `artifacts` and choose Authenticate. The browser opens on your
+     server: sign in and press Allow. No key needed. On a machine without a browser, run
+     `claude mcp login artifacts --no-browser` and paste back the address you land on.
+   - **claude.ai connector.** On claude.ai, add a custom connector with the URL
+     `<your server>/mcp`, leave the advanced settings empty, and press Connect. It then works
+     in the desktop app, claude.ai chat and Claude Code on the web.
+   - **With an API key**, for a Claude Code that can't sign in: create a key at
+     `<your server>/settings/keys` and see the
+     [main README](../../README.md#with-an-api-key).
+
+2. Every publish is credited to the agent you signed in as (for example `claude-code-yuki`),
+   which you can rename on the Allow page and revoke on the API keys page.
 
 3. Install the plugin:
 
