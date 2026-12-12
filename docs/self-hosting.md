@@ -4,6 +4,30 @@ openartifactd is one Bun process plus Postgres. The part that takes some care is
 domains: uploaded pages run real JavaScript, so they're served from a different domain from
 the app, with one subdomain per artifact.
 
+Just trying it? `compose.trial.yml` runs it on your own computer with a dev sign-in and no
+domains at all: see the [quick start](../README.md#quick-start).
+
+## The short way
+
+On a server with Docker and Docker Compose v2 (amd64 or arm64):
+
+```bash
+curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/install.sh | sh
+```
+
+It makes an `openartifactd` folder, downloads the release's `compose.yml` into it, asks for the
+two domains (section 1) and a sign-in (section 3), writes a short `.env` with a random
+`SESSION_SECRET` and database password, starts the app, Postgres and the updater, and waits for
+`/healthz` to answer. If the app doesn't come up, it prints the log lines that say which setting
+is wrong. Running it again in the same folder keeps the `.env` it wrote.
+
+What's left after that is DNS and HTTPS (section 2). For automation, give the answers as
+environment variables instead (`APP_DOMAIN`, `PAGES_DOMAIN`, then `GITHUB_CLIENT_ID`… or
+`OIDC_ISSUER`…; the top of [install.sh](../install.sh) lists them), and `OA_DIR` or
+`OA_RELEASE` to pick the folder or a release.
+
+The sections below explain each part, and how to do it all by hand.
+
 ## 1. Pick two domains
 
 | Setting | Example | What it's for |
@@ -109,17 +133,26 @@ not `common`. Sign-in uses the authorization code flow with PKCE.
 
 ## 5. Run it
 
+`install.sh` does this part. By hand: every release has `compose.yml` and `env.example` attached.
+In an empty folder:
+
 ```bash
-cp .env.example .env   # fill it in
+curl -fsSLO https://github.com/paulcedrick/openartifactd/releases/latest/download/compose.yml
+curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/env.example -o .env
+# fill in .env: the domains, SESSION_SECRET, POSTGRES_PASSWORD and a sign-in
 docker compose up -d
 ```
 
-Compose pulls the release image from `ghcr.io/paulcedrick/openartifactd` (amd64 and arm64). To build
-from your checkout instead, run `docker compose up -d --build`.
+`.env` only needs the settings in it; [configuration.md](configuration.md) lists the rest with
+their defaults. In a clone of this repository, `cp .env.example .env` is the same file, and
+`docker compose up -d --build` builds the image from your checkout instead of pulling it.
 
-The app listens on `127.0.0.1:8787` for your proxy. Check `<APP_URL>/healthz` (it answers
-`{"status":"ok","version":"…","schema":…}`), sign in, and create an API key for your first agent at
-`<APP_URL>/settings/keys`. The account menu also shows the version you're running.
+Compose pulls the release image from `ghcr.io/paulcedrick/openartifactd` (amd64 and arm64). The app
+listens on `127.0.0.1:8787` for your proxy. Check `<APP_URL>/healthz` (it answers
+`{"status":"ok","version":"…","schema":…}`) and sign in; the first person to sign in is the admin.
+Then connect your first agent: MCP clients sign in through the browser with no key
+([README](../README.md#connect-an-agent)), and scripts use a key from `<APP_URL>/settings/keys`.
+The account menu also shows the version you're running.
 
 ## Versions and upgrading
 

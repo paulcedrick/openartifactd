@@ -296,8 +296,8 @@ curl -X POST https://artifacts.example.com/api/artifacts/&lt;id&gt;/versions \
 <section class="band" id="self-host">
   <div class="wrap two">
     <div class="side">
-      <h2>Self-host with Docker Compose.</h2>
-      <p>Compose pulls the release image from GitHub's container registry and runs the app, Postgres and the updater. Your reverse proxy sits in front.</p>
+      <h2>Self-host with one command.</h2>
+      <p>The install script downloads the release's compose file, asks for your domains and a sign-in, writes the secrets and starts the app, Postgres and the updater. Nothing to clone. Your reverse proxy sits in front.</p>
       <div class="needs">
         <div><b>Two domains</b>One for the app, a separate one with a wildcard record for pages.</div>
         <div><b>A sign-in</b>A GitHub OAuth app or an OIDC client.</div>
@@ -305,16 +305,18 @@ curl -X POST https://artifacts.example.com/api/artifacts/&lt;id&gt;/versions \
       </div>
       <p><a href="https://github.com/paulcedrick/openartifactd/blob/main/docs/self-hosting.md">Read the self-hosting guide</a> for DNS, TLS with Caddy, Cloudflare or Traefik, sign-in and storage.</p>
     </div>
-    <div class="code">
-      <button class="copy-btn" type="button">Copy</button>
-<pre><code>git clone https://github.com/paulcedrick/openartifactd
-cd openartifactd
-cp .env.example .env   <span class="c"># APP_URL, CONTENT_HOST, sign-in, storage</span>
-docker compose up -d
-
-<span class="c"># then check it's up</span>
-curl https://artifacts.example.com/healthz
-<span class="c"># {"status":"ok","version":"0.3.0","schema":3}</span></code></pre>
+    <div>
+      <div class="code">
+        <button class="copy-btn" type="button">Copy</button>
+<pre style="white-space:pre-wrap;word-break:break-all"><code><span class="c"># on a server with Docker</span>
+curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/install.sh | sh</code></pre>
+      </div>
+      <p class="code-note">Just looking? This runs it on your laptop in about a minute, with a dev sign-in and no domains. Then open <a href="http://localhost:8787">localhost:8787</a>.</p>
+      <div class="code" style="margin-top:12px">
+        <button class="copy-btn" type="button">Copy</button>
+<pre style="white-space:pre-wrap;word-break:break-all"><code><span class="c"># try it locally</span>
+curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/compose.trial.yml | docker compose -f - up</code></pre>
+      </div>
     </div>
   </div>
 </section>

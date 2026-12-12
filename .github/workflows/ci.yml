@@ -28,6 +28,9 @@ jobs:
       # Builds two versions with their updaters and drives a real update, a go-back and a refused broken release.
       - name: The updater, end to end
         run: ./updater-check
+      # The no-clone paths: the trial compose file, and install.sh writing .env and starting the stack.
+      - name: Trial and install script
+        run: ./install-check
 
   # Merging a version change releases it (docs/releasing.md): the version must be new and come with its notes.
   release:

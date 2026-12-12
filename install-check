@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Runs the two ways in that need no clone, against an image built from this checkout:
+#   1. the trial: compose.trial.yml comes up on localhost and the dev sign-in works
+#   2. the install: install.sh, answered from the environment as automation would, writes a short .env with fresh
+#      secrets, starts the app, Postgres and the updater, and the app answers on 127.0.0.1:8787
+#
+#   ./install-check [image] [updater-image]
+# image defaults to openartifactd (what CI builds); the updater is built from this checkout unless given.
+# Needs Docker and port 8787 free.
+set -euo pipefail
+cd "$(dirname "$0")"
+root=$PWD
+image="${1:-openartifactd}"
+tag=install-check
+repo=ghcr.io/paulcedrick/openartifactd
+work=$(mktemp -d)
+
+cleanup() {
+  docker compose -p oa-install-check-trial -f "$root/compose.trial.yml" down -v >/dev/null 2>&1 || true
+  [[ -d "$work/openartifactd" ]] && (cd "$work/openartifactd" && docker compose down -v >/dev/null 2>&1 || true)
+  rm -rf "$work"
+}
+trap cleanup EXIT
+fail() { echo "install-check: $*" >&2; exit 1; }
+
+# compose files name ghcr.io images by OA_VERSION, so the local build goes under that name with a tag of its own.
+docker tag "$image" "$repo:$tag"
+if [[ -n "${2:-}" ]]; then docker tag "$2" "$repo:$tag-updater"
+else docker build -q --target updater -t "$repo:$tag-updater" . >/dev/null; fi
+
+wait_up() {
+  for _ in $(seq 1 90); do curl -fsS http://127.0.0.1:8787/healthz >/dev/null 2>&1 && return 0; sleep 1; done
+  return 1
+}
+
+echo "== trial"
+OA_VERSION=$tag docker compose -p oa-install-check-trial -f compose.trial.yml up -d --pull never --quiet-pull 2>/dev/null
+wait_up || { docker compose -p oa-install-check-trial -f compose.trial.yml logs app; fail "the trial didn't answer"; }
+login=$(curl -fsS http://127.0.0.1:8787/login)
+grep -q "Dev sign-in" <<< "$login" || fail "the trial's sign-in page has no Dev sign-in"
+echo "trial is up with Dev sign-in"
+docker compose -p oa-install-check-trial -f compose.trial.yml down -v >/dev/null 2>&1
+
+echo "== install.sh"
+cd "$work"
+# First run writes the files only: it would start stable, the release, and this check is about this build.
+OA_FILES_URL="file://$root" OA_START=no </dev/null \
+  APP_DOMAIN=https://artifacts.example.com/ PAGES_DOMAIN='*.example-content.net' \
+  GITHUB_CLIENT_ID=check GITHUB_CLIENT_SECRET=check GITHUB_USERS=alice \
+  sh "$root/install.sh" > install.log 2>&1 || { cat install.log; fail "install.sh failed"; }
+env=$(cat openartifactd/.env)
+for want in "APP_URL=https://artifacts.example.com" "CONTENT_HOST={id}.example-content.net" "GITHUB_USERS=alice"; do
+  grep -qxF "$want" <<< "$env" || fail ".env lacks $want"
+done
+secret=$(sed -n 's/^SESSION_SECRET=//p' openartifactd/.env)
+password=$(sed -n 's/^POSTGRES_PASSWORD=//p' openartifactd/.env)
+[[ ${#secret} -ge 48 && "$password" =~ ^[A-Za-z0-9]{24,}$ ]] || fail "the generated secrets are too short or not URL-safe"
+[[ $(stat -c %a openartifactd/.env) == 600 ]] || fail ".env should be readable only by its owner"
+echo "install.sh wrote compose.yml and .env with fresh secrets"
+
+# Second run, on this build: keeps .env, starts everything and waits for the app.
+sed -i "s/^OA_VERSION=.*/OA_VERSION=$tag/" openartifactd/.env
+OA_FILES_URL="file://$root" OA_PULL=no </dev/null sh "$root/install.sh" > rerun.log 2>&1 || { cat rerun.log; fail "starting with install.sh failed"; }
+grep -q "Keeping the .env" rerun.log || { cat rerun.log; fail "a second run didn't keep .env"; }
+grep -q "is running on 127.0.0.1:8787" rerun.log || { cat rerun.log; fail "install.sh didn't report the app running"; }
+[[ $(sed -n 's/^SESSION_SECRET=//p' openartifactd/.env) == "$secret" ]] || fail "a second run changed SESSION_SECRET"
+cd openartifactd
+[[ $(docker compose ps --format '{{.Service}}' | sort | tr '\n' ' ') == "app db updater " ]] || fail "not all three services run"
+curl -fsS -H "Host: artifacts.example.com" http://127.0.0.1:8787/login | grep -q "GitHub" || fail "no GitHub sign-in on the installed app"
+echo "install.sh started app, db and updater, and kept .env on a second run"

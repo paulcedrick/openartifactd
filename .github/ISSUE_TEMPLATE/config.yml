@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and help with setup
+    url: https://github.com/paulcedrick/openartifactd/discussions
+    about: Ask how to install, configure or connect an agent, and share what you built.
+  - name: Self-hosting guide
+    url: https://github.com/paulcedrick/openartifactd/blob/main/docs/self-hosting.md
+    about: Domains, HTTPS, sign-in, storage and updates.
+  - name: Report a security problem
+    url: https://github.com/paulcedrick/openartifactd/security/advisories/new
+    about: Privately, not in a public issue.
