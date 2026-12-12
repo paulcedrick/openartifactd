@@ -28,7 +28,7 @@ import { createKey, revokeKey } from "@/server/data";
 
 export type KeyRow = { id: number; label: string; prefix: string; created_at: When; last_used_at: When | null; revoked_at: When | null; created_by: string | null; signed_in_from: string | null };
 
-type Setup = { id: string; name: string; intro: string; code: string; more?: { title: string; text: string; code: string }[] };
+type Setup = { id: string; name: string; intro: string; code: string; more?: { title: string; text: string; code: string; open?: boolean }[] };
 
 export type KeysProps = { shell: Shell; keys: KeyRow[] };
 
@@ -45,35 +45,61 @@ export default function Keys({ shell, keys }: KeysProps) {
   // Right after a key is created, the setups carry it, so the command can be run as copied.
   const key = created?.key ?? "oa_your_key";
   const fill = created ? "Your new key is filled in." : "Put your key in place of oa_your_key.";
+  // Apps that support MCP sign-in need no key: they open the browser and someone presses Allow. Keys are for the rest.
   const setups: Setup[] = [
     {
       id: "claude",
       name: "Claude Code",
-      intro: `${fill} Run this once on each computer where you use Claude Code; it saves the key in ~/.claude.json.`,
-      code: `claude mcp add --transport http artifacts ${app}/mcp \\\n  --scope user --header "Authorization: Bearer ${key}"`,
+      intro: "Run this once, then type /mcp in Claude Code, pick artifacts and choose Authenticate. Your browser opens here; press Allow. No key needed, and Claude Code keeps the sign-in fresh by itself.",
+      code: `claude mcp add --transport http artifacts ${app}/mcp --scope user`,
       more: [
         {
-          title: "Or keep the key in an environment variable",
-          text: "Set OA_KEY where Claude Code starts, such as ~/.zshrc, then add the server with single quotes. Claude Code then reads OA_KEY each time it starts, and the key isn't saved in its config. With double quotes, your shell would fill the key in right away, or leave it empty if OA_KEY isn't set yet.",
-          code: `export OA_KEY=${key}   # in ~/.zshrc or ~/.bashrc\nclaude mcp add --transport http artifacts ${app}/mcp \\\n  --scope user --header 'Authorization: Bearer \${OA_KEY}'`,
+          title: "On a remote machine (SSH, VM, container)",
+          text: "With no browser there, sign in from the terminal instead. It prints a link: open it on your own computer, press Allow, then copy the address the browser ends up on (a localhost page that won't load) and paste it back at the prompt.",
+          code: `claude mcp add --transport http artifacts ${app}/mcp --scope user\nclaude mcp login artifacts --no-browser`,
         },
         {
-          title: "On a remote machine or in a cloud session",
-          text: "The setup stays on the computer where you ran it, so on a server or VM, run it there too. Claude Code on the web doesn't get servers added with claude mcp add: set OA_KEY in the cloud environment's variables and commit this .mcp.json to the repository. It holds no key.",
-          code: `{\n  "mcpServers": {\n    "artifacts": {\n      "type": "http",\n      "url": "${app}/mcp",\n      "headers": { "Authorization": "Bearer \${OA_KEY}" }\n    }\n  }\n}`,
+          title: "Claude Code on the web",
+          text: "Cloud sessions use your claude.ai connectors, not servers added with claude mcp add. Add this server as a connector (the claude.ai tab) and it's there in every session.",
+          code: `${app}/mcp`,
+        },
+        {
+          title: "With an API key instead",
+          // Right after creating a key, this is what the person is here for.
+          open: !!created,
+          text: `For scripts and CI, or a Claude Code you can't sign in from. Create a key above. ${fill} The first form saves the key in ~/.claude.json. The second reads OA_KEY each time Claude Code starts; keep the single quotes, or your shell fills the key in right away (or leaves it empty if OA_KEY isn't set yet).`,
+          code: `claude mcp add --transport http artifacts ${app}/mcp \\\n  --scope user --header "Authorization: Bearer ${key}"\n\n# or, with the key in an environment variable:\nexport OA_KEY=${key}   # in ~/.zshrc or ~/.bashrc\nclaude mcp add --transport http artifacts ${app}/mcp \\\n  --scope user --header 'Authorization: Bearer \${OA_KEY}'`,
         },
       ],
     },
     {
+      id: "claudeai",
+      name: "claude.ai",
+      intro: "In claude.ai, open Settings → Connectors → Add custom connector, paste this URL and press Connect. Leave the advanced settings empty. After you press Allow, it works in claude.ai chats, the desktop and mobile apps, and Claude Code on the web.",
+      code: `${app}/mcp`,
+    },
+    {
+      id: "codex",
+      name: "Codex",
+      intro: "Add this to ~/.codex/config.toml, then run codex mcp login artifacts once. Your browser opens here; press Allow. On a machine without a browser, add --no-browser and paste the address you land on back into the terminal.",
+      code: `[mcp_servers.artifacts]\nurl = "${app}/mcp"`,
+    },
+    {
+      id: "opencode",
+      name: "OpenCode",
+      intro: "Add this to opencode.json, then run opencode mcp auth artifacts once. Your browser opens here; press Allow.",
+      code: `{\n  "mcp": {\n    "artifacts": { "type": "remote", "url": "${app}/mcp" }\n  }\n}`,
+    },
+    {
       id: "json",
       name: "Other MCP clients",
-      intro: `Cursor, Windsurf, VS Code and most others take an entry like this; check where your client keeps it. ${created ? "Your new key is filled in." : "Put your key in place of <key>."}`,
-      code: `{\n  "mcpServers": {\n    "artifacts": {\n      "url": "${app}/mcp",\n      "headers": { "Authorization": "Bearer ${created?.key ?? "<key>"}" }\n    }\n  }\n}`,
+      intro: `Cursor, VS Code, Windsurf and most others take an entry like this; check where your client keeps it. Clients with MCP sign-in open the browser to sign in. For one without it, create a key above and add "headers": { "Authorization": "Bearer ${created?.key ?? "<key>"}" }.`,
+      code: `{\n  "mcpServers": {\n    "artifacts": {\n      "url": "${app}/mcp"\n    }\n  }\n}`,
     },
     {
       id: "http",
       name: "HTTP",
-      intro: "Without MCP, scripts can publish with a plain POST. Set OA_KEY to your key first; curl reads it on every run.",
+      intro: "Without MCP, scripts can publish with a plain POST and an API key from above. Set OA_KEY to your key first; curl reads it on every run.",
       code: `export OA_KEY=${key}\ncurl -X POST ${app}/api/artifacts \\\n  -H "Authorization: Bearer $OA_KEY" \\\n  -F title="Q1 plan" -F project=roadmap -F file=@plan.html`,
     },
   ];
@@ -83,7 +109,7 @@ export default function Keys({ shell, keys }: KeysProps) {
         <div>
           <h1 className="text-[34px] leading-[1.05] font-semibold tracking-[-0.02em] sm:text-[40px]">API keys</h1>
           <p className="mt-2 max-w-2xl text-base text-muted-foreground">
-            Give each agent its own key. Every page shows which key published it, and you can revoke one without touching the others.
+            Agents connect by signing in from their app (no key needed), or with a key you create here. Every page shows which agent published it, and you can revoke one without touching the others.
           </p>
         </div>
 
@@ -227,7 +253,7 @@ export default function Keys({ shell, keys }: KeysProps) {
                 <p className="text-[13px] text-muted-foreground">{s.intro}</p>
                 <Code code={s.code} label={`Copy ${s.name} setup`} />
                 {s.more?.map((m) => (
-                  <details key={m.title} className="group mt-2 rounded-xl ring-1 ring-border">
+                  <details key={m.title} open={m.open} className="group mt-2 rounded-xl ring-1 ring-border">
                     <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 font-medium select-none [&::-webkit-details-marker]:hidden">
                       <ChevronRightIcon className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />
                       {m.title}

@@ -215,7 +215,11 @@ describe("viewing", () => {
     const page = await (await req("/settings/keys", { headers: { cookie } })).text();
     expect(page).toContain("claude-yuki");
     expect(page).toContain("http://localhost:8787/mcp");
-    // The setup says where the key goes, and the env-var form is single-quoted so the shell leaves ${OA_KEY} alone.
+    // Sign-in first: the Claude Code command has no key in it.
+    expect(page).toContain("claude mcp add --transport http artifacts http://localhost:8787/mcp --scope user<");
+    // Only the open tab is rendered on the server; the others are listed.
+    for (const tab of [">claude.ai<", ">Codex<", ">OpenCode<"]) expect(page).toContain(tab);
+    // The key forms say where the key goes, and the env-var form is single-quoted so the shell leaves ${OA_KEY} alone.
     expect(page).toContain("Authorization: Bearer oa_your_key");
     expect(page).toContain("Authorization: Bearer ${OA_KEY}&#x27;");
     expect(page).not.toContain("Bearer $OA_KEY&quot;");
