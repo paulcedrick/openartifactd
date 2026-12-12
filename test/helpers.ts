@@ -39,7 +39,7 @@ export async function setup(extraEnv: Record<string, string> = {}, deps: { updat
   });
   shared ??= await openDb(DB_URL!);
   const db = shared;
-  await db`truncate upload_tokens, sessions, versions, artifacts, api_keys, users restart identity cascade`;
+  await db`truncate upload_tokens, sessions, versions, artifacts, oauth_clients, api_keys, users restart identity cascade`;
   const app = createApp(cfg, db, makeStorage(cfg.storage), { ui }, deps);
   const auth = new Auth(db, cfg);
 

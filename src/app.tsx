@@ -186,6 +186,24 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
       401,
       { "www-authenticate": `Bearer realm="${new URL(cfg.appUrl).host}"` },
     );
+  /**
+   * /mcp without a usable token. The header points MCP clients at the sign-in metadata, so Claude Code and the
+   * like open the browser to sign in; the body says what to do for anyone reading it by hand.
+   */
+  const mcpUnauthorized = (c: Context) => {
+    const sent = c.req.header("authorization");
+    const expired = sent && /^Bearer\s+oat_/.test(sent);
+    const error = !sent
+      ? `Sign in to use ${cfg.siteName}'s MCP server. MCP clients that support sign-in (like Claude Code: run /mcp and pick Authenticate) open the browser for you. Others can send an API key from ${cfg.appUrl}/settings/keys as Authorization: Bearer oa_….`
+      : expired
+        ? "This sign-in expired or its agent was revoked. Sign in again (in Claude Code: /mcp, then Authenticate)."
+        : /^Bearer\s+\S/.test(sent)
+          ? `This API key is unknown or revoked. Sign in instead, or create a new key at ${cfg.appUrl}/settings/keys.`
+          : `The Authorization header must be "Bearer " and then the key. If you used $OA_KEY, it may not have been set when the server was added.`;
+    const challenge = [`Bearer resource_metadata="${auth.oauth.resourceMetadataUrl}"`];
+    if (sent) challenge.push(`error="invalid_token"`, `error_description="${error.replace(/["\\]/g, "")}"`);
+    return c.json({ error }, 401, { "www-authenticate": challenge.join(", ") });
+  };
   const tooLarge = (c: Context) =>
     Number(c.req.header("content-length") ?? 0) > cfg.maxUploadBytes * 1.4 + 65536
       ? c.json({ error: `Too large (limit ${cfg.maxUploadBytes / 1048576} MB).` }, 413)
@@ -457,10 +475,90 @@ export function createApp(cfg: Config, db: Db, storage: Storage, web?: Web, deps
     return server.upgrade(c.req.raw, { data }) ? new Response(null) : c.text("Expected a WebSocket.", 426);
   });
 
+  // ----- MCP sign-in (OAuth 2.1 for /mcp; see src/oauth.ts) -----
+  // Metadata, registration, token and revocation are called by apps, some from a browser page, so they allow any
+  // origin. None of them reads cookies.
+  const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, mcp-protocol-version", "access-control-allow-methods": "GET, POST, OPTIONS" };
+  const oauthPaths = ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/oauth/register", "/oauth/token", "/oauth/revoke"];
+  for (const path of oauthPaths) app.options(path, (c) => c.body(null, 204, cors));
+  app.get("/.well-known/oauth-protected-resource", (c) => c.json(auth.oauth.resourceMetadata(), 200, cors));
+  app.get("/.well-known/oauth-protected-resource/mcp", (c) => c.json(auth.oauth.resourceMetadata(), 200, cors));
+  app.get("/.well-known/oauth-authorization-server", (c) => c.json(auth.oauth.serverMetadata(), 200, cors));
+  /** Token and revoke take form posts (RFC 6749); JSON is accepted too, for lenient clients. */
+  const params = async (c: Context): Promise<Record<string, string | undefined>> => {
+    const type = c.req.header("content-type") ?? "";
+    const raw: Record<string, unknown> = type.includes("application/json")
+      ? await c.req.json().catch(() => ({}))
+      : Object.fromEntries(new URLSearchParams(await c.req.text()));
+    return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, typeof v === "string" ? v : undefined]));
+  };
+  app.post("/oauth/register", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const r = await auth.oauth.register(body);
+    return c.json(r.json, r.status, cors);
+  });
+  app.post("/oauth/token", async (c) => {
+    const r = await auth.oauth.token(await params(c));
+    return c.json(r.json, r.status as 200, { ...cors, "cache-control": "no-store" });
+  });
+  app.post("/oauth/revoke", async (c) => {
+    await auth.oauth.revoke(await params(c));
+    return c.body(null, 200, cors);
+  });
+  // The consent page. It needs a session, so the same sign-in rules decide who can connect an app.
+  const consent = async (c: Context<Env>, extra: Partial<NonNullable<UiContext["oauth"]>>, status = 200) => {
+    const res = await toUi(c, { oauth: { error: null, agent: "", client: null, redirectHost: null, fields: {}, ...extra } }, status);
+    // Never inside another site's frame, so nobody can trick a click on Allow.
+    res.headers.set("x-frame-options", "DENY");
+    res.headers.set("content-security-policy", "frame-ancestors 'none'");
+    res.headers.set("cache-control", "no-store");
+    return res;
+  };
+  app.get("/oauth/authorize", async (c) => {
+    const p = c.req.query();
+    const checked = await auth.oauth.check(p);
+    if ("page" in checked) return consent(c, { error: checked.page }, 400);
+    if ("redirect" in checked) return c.redirect(checked.redirect);
+    const user = c.get("user");
+    if (!user) return loginRedirect(c);
+    const req = checked.ok;
+    return consent(c, {
+      client: req.client.name,
+      redirectHost: new URL(req.redirectUri).host || req.redirectUri,
+      agent: await auth.oauth.suggestAgent(user, req.client),
+      fields: consentFields(req, user),
+    });
+  });
+  const consentFields = (req: { client: { id: string }; redirectUri: string; challenge: string; state: string | null; resource: string | null; scope: string | null }, user: User) => {
+    const f: Record<string, string> = { client_id: req.client.id, redirect_uri: req.redirectUri, response_type: "code", code_challenge: req.challenge, code_challenge_method: "S256" };
+    if (req.state) f.state = req.state;
+    if (req.resource) f.resource = req.resource;
+    if (req.scope) f.scope = req.scope;
+    // Ties the form to this person and this request, on top of the same-origin check every signed-in post gets.
+    f.csrf = makeViewToken(cfg.secret, `oauth-${user.id}-${req.client.id}-${req.challenge}`, 0, 1800);
+    return f;
+  };
+  app.post("/oauth/authorize", async (c) => {
+    const user = c.get("user");
+    if (!user) return loginRedirect(c);
+    const form = Object.fromEntries(Object.entries(await c.req.parseBody()).map(([k, v]) => [k, typeof v === "string" ? v : undefined]));
+    const checked = await auth.oauth.check(form);
+    if ("page" in checked) return consent(c, { error: checked.page }, 400);
+    if ("redirect" in checked) return c.redirect(checked.redirect);
+    const req = checked.ok;
+    if (checkViewToken(cfg.secret, `oauth-${user.id}-${req.client.id}-${req.challenge}`, form.csrf ?? "") !== 0)
+      return consent(c, { error: "This page was open too long, or came from somewhere else. Start the sign-in again from your app." }, 403);
+    if (form.decision !== "allow") return c.redirect(auth.oauth.deny(req));
+    const r = await auth.oauth.approve(user, req, form.agent ?? "");
+    if ("error" in r)
+      return consent(c, { error: r.error, client: req.client.name, redirectHost: new URL(req.redirectUri).host || req.redirectUri, agent: form.agent ?? "", fields: consentFields(req, user) }, 400);
+    return c.redirect(r.redirect);
+  });
+
   // ----- MCP -----
   app.post("/mcp", async (c) => {
     const key = await auth.keyFromRequest(c);
-    if (!key) return unauthorized(c);
+    if (!key) return mcpUnauthorized(c);
     let body: unknown;
     try {
       body = await c.req.json();

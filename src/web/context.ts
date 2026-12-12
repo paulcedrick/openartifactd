@@ -16,6 +16,18 @@ export type UiContext = {
   svc: { cfg: Config; db: Db; storage: Storage; artifacts: Artifacts; docs: Docs; auth: Auth; updates: Updates; installer: Installer };
   /** A refused sign-in, shown once on the sign-in page. */
   loginError?: string;
+  /** The MCP sign-in consent page: the app asking, or why the request was refused. */
+  oauth?: {
+    error: string | null;
+    /** What the app calls itself. */
+    client: string | null;
+    /** Where the browser goes after Allow, so people can tell a local app from a website. */
+    redirectHost: string | null;
+    /** Suggested agent name. */
+    agent: string;
+    /** Hidden fields the form posts back. */
+    fields: Record<string, string>;
+  };
 };
 
 /** Renders one UI request: a page or a server function call. */

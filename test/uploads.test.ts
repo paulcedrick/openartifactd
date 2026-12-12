@@ -155,8 +155,12 @@ test("401 replies say what's wrong and carry WWW-Authenticate", async () => {
   const { req } = await setup();
   const none = await req("/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   expect(none.status).toBe(401);
-  expect(none.headers.get("www-authenticate")).toBe('Bearer realm="localhost:8787"');
-  expect(((await none.json()) as { error: string }).error).toContain("Send an API key");
+  // /mcp points MCP clients at sign-in (test/oauth.test.ts); the REST API asks for a key.
+  expect(none.headers.get("www-authenticate")).toBe('Bearer resource_metadata="http://localhost:8787/.well-known/oauth-protected-resource/mcp"');
+  expect(((await none.json()) as { error: string }).error).toContain("send an API key");
+  const api = await req("/api/artifacts");
+  expect(api.headers.get("www-authenticate")).toBe('Bearer realm="localhost:8787"');
+  expect(((await api.json()) as { error: string }).error).toContain("Send an API key");
   const wrong = await req("/api/artifacts", { headers: { authorization: "Bearer oa_nope" } });
   expect(wrong.status).toBe(401);
   expect(((await wrong.json()) as { error: string }).error).toContain("unknown or revoked");
