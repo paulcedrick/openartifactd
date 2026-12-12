@@ -93,14 +93,46 @@ the UI to `dist/`, which `bun src/server.ts` serves in production. Add more shad
 
 ## Connect an agent
 
-Create a key at `<APP_URL>/settings/keys`, one per agent, then point the agent at
-`<APP_URL>/mcp` with the header `Authorization: Bearer <key>`.
+Create a key at `<APP_URL>/settings/keys`, one per agent. The key (`oa_…`) is shown once, so
+copy it then. Point the agent at `<APP_URL>/mcp` with the header `Authorization: Bearer <key>`.
 
-**Claude Code:**
+**Claude Code:** run this once on each computer where you use Claude Code, with your key in
+place of `oa_your_key`. Claude Code saves the key in `~/.claude.json`.
 
 ```bash
 claude mcp add --transport http artifacts https://artifacts.example.com/mcp \
-  --scope user --header "Authorization: Bearer $OA_KEY"
+  --scope user --header "Authorization: Bearer oa_your_key"
+```
+
+To keep the key out of Claude Code's config, put it in an environment variable and add the
+server with **single quotes**. Claude Code then reads `OA_KEY` each time it starts:
+
+```bash
+export OA_KEY=oa_your_key   # in ~/.zshrc or ~/.bashrc, so it is set wherever Claude Code starts
+claude mcp add --transport http artifacts https://artifacts.example.com/mcp \
+  --scope user --header 'Authorization: Bearer ${OA_KEY}'
+```
+
+With double quotes (`"… $OA_KEY"`) your shell fills in the value when you run the command:
+the key ends up saved in `~/.claude.json` anyway, or saved empty if `OA_KEY` wasn't set yet,
+and every call fails with 401. Check what was saved with `claude mcp get artifacts`, and
+`claude mcp list` warns about a missing variable.
+
+**On another machine:** the setup above stays on the computer where you ran it. On a server
+or VM, run it there too. Claude Code on the web doesn't get servers added with
+`claude mcp add`; instead, set `OA_KEY` in the cloud environment's variables and commit a
+`.mcp.json` like this to the repository (it holds no key):
+
+```json
+{
+  "mcpServers": {
+    "artifacts": {
+      "type": "http",
+      "url": "https://artifacts.example.com/mcp",
+      "headers": { "Authorization": "Bearer ${OA_KEY}" }
+    }
+  }
+}
 ```
 
 The [Claude Code plugin](plugins/claude-code/) adds `publish` and `edit` skills that teach
@@ -125,7 +157,8 @@ like this; check where your client keeps it:
 }
 ```
 
-**HTTP**, for scripts and CI:
+**HTTP**, for scripts and CI. curl reads `$OA_KEY` on every run, so set it first
+(`export OA_KEY=oa_your_key`, or a CI secret):
 
 ```bash
 # one page

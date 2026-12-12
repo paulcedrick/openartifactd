@@ -6,7 +6,7 @@ import { ProjectArt } from "./bits";
 
 /** The home screen before anything is published: three steps to the first page. */
 export function FirstRun({ appUrl }: { appUrl: string }) {
-  const cmd = `claude mcp add --transport http artifacts ${appUrl}/mcp --header "Authorization: Bearer $OA_KEY"`;
+  const cmd = `claude mcp add --transport http artifacts ${appUrl}/mcp --scope user --header "Authorization: Bearer oa_your_key"`;
   return (
     <main className="mx-auto grid max-w-[1120px] items-center gap-12 px-4 pt-12 pb-16 sm:px-8 lg:grid-cols-[minmax(0,1fr)_380px]">
       <div className="flex flex-col gap-6">
@@ -22,6 +22,10 @@ export function FirstRun({ appUrl }: { appUrl: string }) {
             </Link>
           </Step>
           <Step n={2} title="Connect it over MCP">
+            <span className="text-muted-foreground">
+              In Claude Code, run this with your key in place of <code className="font-mono text-[13px] text-foreground">oa_your_key</code>. The keys page has the setup for other
+              clients and for keeping the key in an environment variable.
+            </span>
             <span className="mt-1 flex items-start gap-2">
               <code className="block min-w-0 flex-1 rounded-lg bg-muted px-3 py-2 font-mono text-[13px] break-all">{cmd}</code>
               <CopyButton text={cmd} message="Command copied" label="Copy command" iconOnly />

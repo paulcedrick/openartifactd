@@ -148,7 +148,10 @@ code { font-family: var(--mono); font-size: 0.88em; }
 .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 32px 64px; align-items: start; }
 .two .side p { color: var(--muted); margin-top: 14px; }
 .two .side ul { color: var(--muted); padding-left: 20px; margin: 14px 0 0; display: grid; gap: 6px; font-size: 16px; }
-[role=tabpanel][hidden] { display: none; }
+[role=tabpanel][hidden], .code-note[hidden] { display: none; }
+.code-note { color: var(--muted); font-size: 15px; margin: 12px 2px 0; }
+.code-note code { font: 13px var(--mono); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px; }
+.code-note a { color: var(--teal); }
 
 /* self-host */
 .needs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 24px; }

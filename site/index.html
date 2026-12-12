@@ -234,7 +234,7 @@
   <div class="wrap two">
     <div class="side">
       <h2>Connect an agent in a minute.</h2>
-      <p>Create a key at <code>/settings/keys</code>, one per agent, then point the agent at your server's <code>/mcp</code> endpoint with the key as a bearer token.</p>
+      <p>Create a key at <code>/settings/keys</code>, one per agent, then point the agent at your server's <code>/mcp</code> endpoint with the key as a bearer token. The key is shown once, and the keys page fills it into the setup for you.</p>
       <ul>
         <li>MCP tools: <code>publish_artifact</code>, <code>start_upload</code>, <code>read_artifact</code>, <code>list_artifacts</code>, <code>get_artifact</code></li>
         <li>Any client that supports remote (Streamable HTTP) MCP servers works</li>
@@ -249,14 +249,16 @@
       </div>
       <div class="code" role="tabpanel" id="p-claude" aria-labelledby="t-claude">
         <button class="copy-btn" type="button">Copy</button>
-<pre><code>claude mcp add --transport http artifacts \
+<pre><code><span class="c"># your key in place of oa_your_key; run once per computer</span>
+claude mcp add --transport http artifacts \
   https://artifacts.example.com/mcp \
-  --scope user --header "Authorization: Bearer $OA_KEY"
+  --scope user --header "Authorization: Bearer oa_your_key"
 
 <span class="c"># optional: skills that teach the upload workflow</span>
 claude plugin marketplace add paulcedrick/openartifactd
 claude plugin install openartifactd@openartifactd</code></pre>
       </div>
+      <p class="code-note" data-for="p-claude">Rather keep the key in an environment variable? Set <code>OA_KEY</code> in your shell profile and use single quotes, <code>'Authorization: Bearer ${OA_KEY}'</code>, so Claude Code reads it each time it starts. With double quotes your shell fills the key in right away, or leaves it empty if <code>OA_KEY</code> isn't set yet. <a href="https://github.com/paulcedrick/openartifactd#connect-an-agent">Remote machines and cloud sessions</a></p>
       <div class="code" role="tabpanel" id="p-mcp" aria-labelledby="t-mcp" hidden>
         <button class="copy-btn" type="button">Copy</button>
 <pre><code>{
@@ -270,7 +272,10 @@ claude plugin install openartifactd@openartifactd</code></pre>
       </div>
       <div class="code" role="tabpanel" id="p-http" aria-labelledby="t-http" hidden>
         <button class="copy-btn" type="button">Copy</button>
-<pre><code><span class="c"># publish a page</span>
+<pre><code><span class="c"># curl reads $OA_KEY on every run</span>
+export OA_KEY=oa_your_key
+
+<span class="c"># publish a page</span>
 curl -X POST https://artifacts.example.com/api/artifacts \
   -H "Authorization: Bearer $OA_KEY" \
   -F title="Onboarding" -F project=design \
@@ -373,6 +378,7 @@ curl https://artifacts.example.com/healthz
       x.setAttribute('aria-selected', on);
       x.tabIndex = on ? 0 : -1;
       document.getElementById(x.getAttribute('aria-controls')).hidden = !on;
+      for (const n of document.querySelectorAll(`[data-for="${x.getAttribute('aria-controls')}"]`)) n.hidden = !on;
     }
   };
   tabs.forEach((t, i) => {
