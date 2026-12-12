@@ -1,0 +1,56 @@
+# Try openartifactd on your own computer in about a minute. Needs only Docker.
+#
+#   curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/compose.trial.yml | docker compose -f - up
+#
+# or, in a clone of the repository: docker compose -f compose.trial.yml up
+#
+# Then open http://localhost:8787 and press "Dev sign-in". Everything stays on this computer: the dev sign-in only
+# works on localhost, and pages are served from <id>-art.localhost, which browsers send to this machine.
+# This is for trying it out, not for a server: install on a server with install.sh (docs/self-hosting.md).
+#
+# Port 8787 taken? Pick another: OA_PORT=8800 docker compose -f compose.trial.yml up
+# Done? docker compose -p openartifactd-trial down -v   removes the containers and the trial's data.
+name: openartifactd-trial
+
+services:
+  app:
+    image: ghcr.io/paulcedrick/openartifactd:${OA_VERSION:-stable}
+    restart: unless-stopped
+    environment:
+      APP_URL: http://localhost:${OA_PORT:-8787}
+      CONTENT_HOST: "{id}-art.localhost:${OA_PORT:-8787}"
+      # Fine for a trial on localhost. A real server gets a random one from install.sh.
+      SESSION_SECRET: trial-on-localhost-only-not-a-secret
+      DATABASE_URL: postgres://openartifactd:openartifactd@db:5432/openartifactd
+      DEV_LOGIN: "true"
+      SITE_NAME: openartifactd trial
+      FS_STORAGE_DIR: /app/data/files
+      # No update checks or updater in a trial: pull a newer image with `docker compose pull` instead.
+      UPDATE_CHECK: "off"
+      UPDATER_URL: "off"
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${OA_PORT:-8787}:8787"
+    volumes:
+      - files:/app/data
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: openartifactd
+      POSTGRES_DB: openartifactd
+      POSTGRES_PASSWORD: openartifactd
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openartifactd -d openartifactd"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  db-data:
+  files:

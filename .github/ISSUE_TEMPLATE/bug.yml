@@ -1,0 +1,48 @@
+name: Something isn't working
+description: A bug in openartifactd, its install, or its setup instructions
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting it. Please leave out keys, secrets and private URLs.
+        A security problem? Don't open an issue: see the [security policy](https://github.com/paulcedrick/openartifactd/security/policy).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From the account menu, or `curl <APP_URL>/healthz`.
+      placeholder: 0.6.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How it runs
+      options:
+        - install.sh
+        - Docker Compose, set up by hand
+        - The trial (compose.trial.yml)
+        - Coolify, Dokploy, Portainer or another platform
+        - From source (bun run dev / bun src/server.ts)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: Agent or client, if it's about one
+      placeholder: Claude Code 2.1, Codex, curl…
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The last lines of `docker compose logs app`, if they say anything.
+      render: text

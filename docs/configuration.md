@@ -1,0 +1,80 @@
+# Configuration
+
+openartifactd reads every setting from the environment. With Docker Compose they live in `.env`
+beside `compose.yml`; after a change, run `docker compose up -d`. A setting that's wrong stops the
+app at start with a message that names it: `docker compose logs app` shows it.
+
+[`install.sh`](../install.sh) writes a short `.env` with only what a server needs, and
+[`.env.example`](../.env.example) is the same short list to fill in by hand. Everything else has a
+default and is listed here.
+
+## Required
+
+| Setting | Example | What it's for |
+| ------- | ------- | ------------- |
+| `APP_URL` | `https://artifacts.example.com` | Public URL of the app, no trailing slash. Locally: `http://localhost:8787` |
+| `CONTENT_HOST` | `{id}.example-content.net` | Where uploaded pages are served. `{id}` becomes each artifact's id, so every artifact gets its own origin. Must be on a different domain from `APP_URL`, with a wildcard DNS record and certificate. Locally: `{id}-art.localhost:8787` |
+| `SESSION_SECRET` | `openssl rand -base64 48` | Long random string. Signs the links to uploaded pages, and the updater's token comes from it |
+| `POSTGRES_PASSWORD` | a random string | Password for the bundled Postgres; compose builds `DATABASE_URL` from it. Letters and digits only, since it goes into a URL |
+| `DATABASE_URL` | `postgres://user:pass@host:5432/db` | Only when running the app outside compose |
+
+And one way to sign in: GitHub, OpenID Connect, or both (below). `DEV_LOGIN=true` counts too, on
+`http://localhost` only.
+
+## Sign-in
+
+How to register the app with each provider: [self-hosting.md](self-hosting.md#3-sign-in).
+
+**GitHub OAuth app.** Callback URL: `<APP_URL>/auth/github/callback`
+
+| Setting | What it's for |
+| ------- | ------------- |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The OAuth app |
+| `GITHUB_ORG` | Active members of these orgs may sign in. Comma-separated |
+| `GITHUB_USERS` | These logins may sign in, org or not. Comma-separated. Set this, `GITHUB_ORG`, or both |
+| `GITHUB_OAUTH_BASE`, `GITHUB_API_BASE` | GitHub Enterprise Server, e.g. `https://github.example.com` and `https://github.example.com/api/v3` |
+
+**OpenID Connect** (Google, Microsoft Entra, Okta, Auth0, Keycloak, Authentik…). Redirect URI: `<APP_URL>/auth/oidc/callback`
+
+| Setting | Default | What it's for |
+| ------- | ------- | ------------- |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | | The client. The issuer must match the provider's discovery document exactly |
+| `OIDC_NAME` | `single sign-on` | Button label: "Sign in with …" |
+| `OIDC_ALLOWED_DOMAINS` | | Verified emails at these domains may sign in. Comma-separated |
+| `OIDC_ALLOWED_EMAILS` | | These verified emails may sign in. Comma-separated |
+| `OIDC_ALLOW_ANY_USER` | | `true`: anyone the provider lets through, when you limit access in the provider itself. Set this or one of the two above |
+| `OIDC_SCOPES` | `openid email profile` | |
+
+## The server
+
+| Setting | Default | What it's for |
+| ------- | ------- | ------------- |
+| `SITE_NAME` | `openartifactd` | Name shown in the UI and told to agents |
+| `ADMIN_USERS` | the first person who signed in | Who may update the server: logins or emails, comma-separated. `github:<login>` or `oidc:<login>` for one provider only |
+| `MAX_UPLOAD_MB` | `10` | Largest upload per version |
+| `PORT` | `8787` | Port the app listens on inside its container |
+| `DEV_LOGIN` | | `true`: a "Dev sign-in" button for trying it out. Refused unless `APP_URL` is `http://localhost` |
+
+## Storage
+
+| Setting | Default | What it's for |
+| ------- | ------- | ------------- |
+| `STORAGE` | `fs` | `fs` (a folder), `s3` (any S3-compatible bucket) or `r2` (Cloudflare R2 shorthand) |
+| `FS_STORAGE_DIR` | `./data/files` | The folder, for `fs`. Compose puts it on the `files` volume |
+| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | region `auto` | For `s3`. Keep the bucket private: the app serves the files itself |
+| `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | | For `r2` |
+
+## Versions and updates
+
+How these fit together: [self-hosting.md](self-hosting.md#versions-and-upgrading) and [updater.md](updater.md).
+
+| Setting | Default | What it's for |
+| ------- | ------- | ------------- |
+| `OA_VERSION` | `stable` | Which release image compose runs: `stable` (every release), a minor line like `0.6` (patches only), an exact version like `0.6.0`, or `edge` (every change on main). The updater rewrites it |
+| `OA_CHANNEL` | `OA_VERSION` | Which new releases admins are told about, if not the same as `OA_VERSION`: `stable` or a minor line |
+| `UPDATE_CHECK` | on | `off`: never look for new releases, e.g. on a closed network. Otherwise the app checks GHCR once a day |
+| `UPDATER_URL` | `http://updater:8788` | Where the app finds the updater. `off`: no updater, update by hand |
+| `UPDATER_TOKEN` | from `SESSION_SECRET` | The secret the app and the updater share. Leave it empty |
+| `UPDATER_PULL` | | `never`: only install images already on this machine (closed networks) |
+| `KEEP_BACKUPS` | `5` | Database backups the updater keeps in the `backups` volume |
+| `WATCH_SECONDS` | `60` | How long a new version must stay healthy before an update counts |

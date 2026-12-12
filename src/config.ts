@@ -1,4 +1,4 @@
-// All settings come from the environment. See .env.example for the list.
+// All settings come from the environment. docs/configuration.md lists them.
 
 import { readFileSync } from "node:fs";
 import { updaterToken } from "./updater/shared.ts";
@@ -192,7 +192,7 @@ export function loadConfig(env: Env = process.env): Config {
   const github = loadGitHub(env);
   const oidc = loadOidc(env);
   if (!github && !oidc && !devLogin) {
-    throw new Error("Set up a way to sign in: GitHub (GITHUB_CLIENT_ID, …) or OIDC (OIDC_ISSUER, …). See .env.example");
+    throw new Error("Set up a way to sign in: GitHub (GITHUB_CLIENT_ID, …) or OIDC (OIDC_ISSUER, …). See docs/configuration.md");
   }
 
   return {

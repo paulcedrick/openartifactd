@@ -1,5 +1,10 @@
 # openartifactd
 
+[![Release](https://img.shields.io/github/v/release/paulcedrick/openartifactd?sort=semver)](https://github.com/paulcedrick/openartifactd/releases)
+[![Image](https://img.shields.io/badge/image-ghcr.io%2Fpaulcedrick%2Fopenartifactd-0f766e)](https://github.com/paulcedrick/openartifactd/pkgs/container/openartifactd)
+[![License: Elastic 2.0](https://img.shields.io/badge/license-Elastic%202.0-blue)](LICENSE)
+[![Website](https://img.shields.io/badge/website-openartifactd-0b3b36)](https://paulcedrick.github.io/openartifactd/)
+
 A self-hosted artifact server for AI agents. Any agent or tool publishes an HTML page (a
 plan, a report, a prototype, a set of design options) and gets back a link that only people
 who can sign in to your server can open. Publishing again adds a new version at the same
@@ -13,6 +18,31 @@ run.
 
 > **Status:** early. It runs in production for one team, and the API may still change
 > before 1.0.
+
+## Quick start
+
+**Try it on your computer** in about a minute. It needs only Docker:
+
+```bash
+curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/compose.trial.yml | docker compose -f - up
+```
+
+Open <http://localhost:8787> and press **Dev sign-in**. Pages are served from
+`<id>-art.localhost`, which Chrome, Edge and Firefox send to your own machine (Safari does too on
+recent macOS). Ctrl+C stops it; `docker compose -p openartifactd-trial down -v` removes it and its
+data.
+
+**Install it on a server** with Docker. Nothing to clone:
+
+```bash
+curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/install.sh | sh
+```
+
+It asks for your two domains and a sign-in (a GitHub OAuth app or any OpenID Connect provider),
+writes a short `.env` with fresh secrets, and starts the app, Postgres and the updater. Then point
+DNS at the server and put an HTTPS proxy in front: [self-hosting](#self-hosting) has the details.
+
+**Connect an agent** by signing in, with no key to paste: [Connect an agent](#connect-an-agent).
 
 ## Features
 
@@ -55,41 +85,6 @@ browser ───────────┘  (Bun + Hono, one process)    └�
 - **Sessions last 7 days**, so removing someone at GitHub or your identity provider ends their
   access within a week.
 - **API keys** are stored as SHA-256 hashes.
-
-## Try it locally
-
-Needs [Bun](https://bun.sh) and a Postgres database.
-
-```bash
-cp .env.example .env
-# Set: APP_URL=http://localhost:8787  CONTENT_HOST={id}-art.localhost:8787
-#      SESSION_SECRET=anything  DATABASE_URL=postgres://…  DEV_LOGIN=true
-bun install
-bun run dev
-```
-
-Open <http://localhost:8787> and use "Dev sign-in". Browsers resolve `*.localhost` to your
-machine, so the content domain works with no DNS setup. `DEV_LOGIN=true` is refused for any
-`APP_URL` other than `http://localhost`.
-
-### The web UI
-
-The screens are a [TanStack Start](https://tanstack.com/start) app in `src/web`, built from
-[shadcn/ui](https://ui.shadcn.com) components (Base UI, Tailwind 4):
-
-- `routes/` has one file per screen. Each route checks its search params (filters, sort, paging)
-  and loads its data through a server function in `server/data.ts`.
-- The first page comes from the server as HTML. After that, links, filters and paging change the
-  screen in the browser without a page load, and hovering a link loads its data ahead of the click.
-- The Hono app (`src/app.tsx`) stays in front of the UI. The content domain, sessions, the CSRF
-  check, sign-in, the API and MCP are all handled there first. Only then does a request reach the
-  UI, with the signed-in user and the app's services in its request context.
-
-`bun run dev` runs Vite with hot reload, with the same Hono app in front (Vite can't hand doc
-sockets to it, so in dev they go to a second Bun server on port 8789, `DEV_SOCKET_PORT`, through
-Vite's proxy). `bun run build` writes
-the UI to `dist/`, which `bun src/server.ts` serves in production. Add more shadcn components with
-`bunx shadcn@latest add <name>`.
 
 ## Connect an agent
 
@@ -202,21 +197,43 @@ Pages may contain HTML, CSS, JS, JSON, text, images and fonts: up to 200 files a
 
 ## Self-hosting
 
-You need two domains: one for the app and a separate one, with a wildcard DNS record and
-certificate, for uploaded pages. [docs/self-hosting.md](docs/self-hosting.md) covers DNS,
-TLS, the reverse proxy, sign-in and storage. Every setting is listed in
-[.env.example](.env.example).
+On a server with Docker (amd64 or arm64), one command installs it, with nothing to clone:
 
 ```bash
-cp .env.example .env   # fill it in
-docker compose up -d   # pulls ghcr.io/paulcedrick/openartifactd:stable
+curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download/install.sh | sh
 ```
+
+It downloads the release's `compose.yml`, asks for the app's domain, the domain for pages and a
+sign-in, writes `.env` with a new `SESSION_SECRET` and database password, starts everything and
+waits until the app answers. Run it again in the same folder to start it again; it keeps your
+`.env`. Without a terminal, pass the answers as environment variables (listed at the top of
+[install.sh](install.sh)).
+
+You need two domains: one for the app and a separate one, with a wildcard DNS record and
+certificate, for uploaded pages, and a reverse proxy in front.
+[docs/self-hosting.md](docs/self-hosting.md) covers DNS, TLS, the proxy, sign-in and storage, and
+[docs/configuration.md](docs/configuration.md) lists every setting. To set it up by hand instead,
+download `compose.yml` and `env.example` from the [latest release](https://github.com/paulcedrick/openartifactd/releases/latest),
+save the second as `.env`, fill it in, and run `docker compose up -d`.
 
 Releases are tagged on GitHub with notes. `OA_VERSION` in `.env` picks `stable`, a minor line such as
 `0.5` (patches only), an exact version, or `edge`; [upgrading](docs/self-hosting.md#versions-and-upgrading)
 is `docker compose pull app && docker compose up -d app`.
 
 ## Development
+
+Needs [Bun](https://bun.sh) and a Postgres database.
+
+```bash
+cp .env.example .env
+# Set: APP_URL=http://localhost:8787  CONTENT_HOST={id}-art.localhost:8787
+#      SESSION_SECRET=anything  DATABASE_URL=postgres://…  DEV_LOGIN=true
+bun install
+bun run dev
+```
+
+Open <http://localhost:8787> and use "Dev sign-in". `DEV_LOGIN=true` is refused for any
+`APP_URL` other than `http://localhost`.
 
 ```bash
 ./check
@@ -228,6 +245,27 @@ runs them directly.
 
 A pull request that raises `version` in `package.json` releases that version when it merges;
 see [releasing](docs/releasing.md).
+
+### The web UI
+
+The screens are a [TanStack Start](https://tanstack.com/start) app in `src/web`, built from
+[shadcn/ui](https://ui.shadcn.com) components (Base UI, Tailwind 4):
+
+- `routes/` has one file per screen. Each route checks its search params (filters, sort, paging)
+  and loads its data through a server function in `server/data.ts`.
+- The first page comes from the server as HTML. After that, links, filters and paging change the
+  screen in the browser without a page load, and hovering a link loads its data ahead of the click.
+- The Hono app (`src/app.tsx`) stays in front of the UI. The content domain, sessions, the CSRF
+  check, sign-in, the API and MCP are all handled there first. Only then does a request reach the
+  UI, with the signed-in user and the app's services in its request context.
+
+`bun run dev` runs Vite with hot reload, with the same Hono app in front (Vite can't hand doc
+sockets to it, so in dev they go to a second Bun server on port 8789, `DEV_SOCKET_PORT`, through
+Vite's proxy). `bun run build` writes
+the UI to `dist/`, which `bun src/server.ts` serves in production. Add more shadcn components with
+`bunx shadcn@latest add <name>`.
+
+### The website
 
 The website is plain HTML and CSS in [`site/`](site/). Changes to it go live on GitHub Pages when they
 merge to `main` (`.github/workflows/pages.yml`); open `site/index.html` in a browser to preview.
