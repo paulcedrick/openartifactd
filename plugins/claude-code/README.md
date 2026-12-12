@@ -17,12 +17,18 @@ separately, so one key works everywhere you use Claude.
      `<your server>/mcp`, sign-in by API key sent as `Authorization: Bearer`, and paste the
      key. It then works in Claude Code (when signed in with your claude.ai account), the
      desktop app, cloud sessions and claude.ai chat.
-   - **Claude Code only:**
+   - **Claude Code only:** run this on each computer, with your key in place of `oa_your_key`.
 
      ```bash
      claude mcp add --transport http artifacts https://artifacts.example.com/mcp \
        --scope user --header "Authorization: Bearer oa_your_key"
      ```
+
+     To read the key from an `OA_KEY` environment variable instead, use single quotes:
+     `--header 'Authorization: Bearer ${OA_KEY}'`. With double quotes your shell fills the
+     key in when you run the command, or leaves it empty if `OA_KEY` isn't set yet. The
+     [main README](../../README.md#connect-an-agent) covers remote machines and Claude Code
+     on the web.
 
 3. Install the plugin:
 

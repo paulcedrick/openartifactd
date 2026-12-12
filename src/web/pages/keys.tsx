@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
+import { ChevronRightIcon, KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
 import { AppShell } from "@/components/shell";
 import { AgentAvatar } from "@/components/bits";
 import { CopyButton } from "@/components/copy-button";
@@ -28,6 +28,8 @@ import { createKey, revokeKey } from "@/server/data";
 
 export type KeyRow = { id: number; label: string; prefix: string; created_at: When; last_used_at: When | null; revoked_at: When | null; created_by: string | null };
 
+type Setup = { id: string; name: string; intro: string; code: string; more?: { title: string; text: string; code: string }[] };
+
 export type KeysProps = { shell: Shell; keys: KeyRow[] };
 
 export default function Keys({ shell, keys }: KeysProps) {
@@ -40,24 +42,39 @@ export default function Keys({ shell, keys }: KeysProps) {
   const { created, error } = result;
   const now = shell.now;
   const app = shell.site.appUrl;
-  const setups = [
+  // Right after a key is created, the setups carry it, so the command can be run as copied.
+  const key = created?.key ?? "oa_your_key";
+  const fill = created ? "Your new key is filled in." : "Put your key in place of oa_your_key.";
+  const setups: Setup[] = [
     {
       id: "claude",
       name: "Claude Code",
-      intro: "Run this once; the key is read from $OA_KEY.",
-      code: `claude mcp add --transport http artifacts ${app}/mcp \\\n  --scope user --header "Authorization: Bearer $OA_KEY"`,
+      intro: `${fill} Run this once on each computer where you use Claude Code; it saves the key in ~/.claude.json.`,
+      code: `claude mcp add --transport http artifacts ${app}/mcp \\\n  --scope user --header "Authorization: Bearer ${key}"`,
+      more: [
+        {
+          title: "Or keep the key in an environment variable",
+          text: "Set OA_KEY where Claude Code starts, such as ~/.zshrc, then add the server with single quotes. Claude Code then reads OA_KEY each time it starts, and the key isn't saved in its config. With double quotes, your shell would fill the key in right away, or leave it empty if OA_KEY isn't set yet.",
+          code: `export OA_KEY=${key}   # in ~/.zshrc or ~/.bashrc\nclaude mcp add --transport http artifacts ${app}/mcp \\\n  --scope user --header 'Authorization: Bearer \${OA_KEY}'`,
+        },
+        {
+          title: "On a remote machine or in a cloud session",
+          text: "The setup stays on the computer where you ran it, so on a server or VM, run it there too. Claude Code on the web doesn't get servers added with claude mcp add: set OA_KEY in the cloud environment's variables and commit this .mcp.json to the repository. It holds no key.",
+          code: `{\n  "mcpServers": {\n    "artifacts": {\n      "type": "http",\n      "url": "${app}/mcp",\n      "headers": { "Authorization": "Bearer \${OA_KEY}" }\n    }\n  }\n}`,
+        },
+      ],
     },
     {
       id: "json",
       name: "Other MCP clients",
-      intro: "Cursor, Windsurf, VS Code and most others take an entry like this; check where your client keeps it.",
-      code: `{\n  "mcpServers": {\n    "artifacts": {\n      "url": "${app}/mcp",\n      "headers": { "Authorization": "Bearer <key>" }\n    }\n  }\n}`,
+      intro: `Cursor, Windsurf, VS Code and most others take an entry like this; check where your client keeps it. ${created ? "Your new key is filled in." : "Put your key in place of <key>."}`,
+      code: `{\n  "mcpServers": {\n    "artifacts": {\n      "url": "${app}/mcp",\n      "headers": { "Authorization": "Bearer ${created?.key ?? "<key>"}" }\n    }\n  }\n}`,
     },
     {
       id: "http",
       name: "HTTP",
-      intro: "Without MCP, scripts can publish with a plain POST.",
-      code: `curl -X POST ${app}/api/artifacts \\\n  -H "Authorization: Bearer $OA_KEY" \\\n  -F title="Q1 plan" -F project=roadmap -F file=@plan.html`,
+      intro: "Without MCP, scripts can publish with a plain POST. Set OA_KEY to your key first; curl reads it on every run.",
+      code: `export OA_KEY=${key}\ncurl -X POST ${app}/api/artifacts \\\n  -H "Authorization: Bearer $OA_KEY" \\\n  -F title="Q1 plan" -F project=roadmap -F file=@plan.html`,
     },
   ];
   return (
@@ -206,15 +223,33 @@ export default function Keys({ shell, keys }: KeysProps) {
             {setups.map((s) => (
               <TabsContent key={s.id} value={s.id} className="flex flex-col gap-2 pt-2">
                 <p className="text-[13px] text-muted-foreground">{s.intro}</p>
-                <div className="relative">
-                  <pre className="overflow-x-auto rounded-xl bg-stone-900 p-4 pr-14 font-mono text-[13px] leading-relaxed text-stone-100 dark:bg-black/40">{s.code}</pre>
-                  <CopyButton text={s.code} message="Copied" label={`Copy ${s.name} setup`} iconOnly variant="secondary" className="absolute top-2.5 right-2.5" />
-                </div>
+                <Code code={s.code} label={`Copy ${s.name} setup`} />
+                {s.more?.map((m) => (
+                  <details key={m.title} className="group mt-2 rounded-xl ring-1 ring-border">
+                    <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 font-medium select-none [&::-webkit-details-marker]:hidden">
+                      <ChevronRightIcon className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />
+                      {m.title}
+                    </summary>
+                    <div className="flex flex-col gap-2 px-4 pb-4">
+                      <p className="text-[13px] text-muted-foreground">{m.text}</p>
+                      <Code code={m.code} label={`Copy: ${m.title}`} />
+                    </div>
+                  </details>
+                ))}
               </TabsContent>
             ))}
           </Tabs>
         </section>
       </main>
     </AppShell>
+  );
+}
+
+function Code({ code, label }: { code: string; label: string }) {
+  return (
+    <div className="relative">
+      <pre className="overflow-x-auto rounded-xl bg-stone-900 p-4 pr-14 font-mono text-[13px] leading-relaxed text-stone-100 dark:bg-black/40">{code}</pre>
+      <CopyButton text={code} message="Copied" label={label} iconOnly variant="secondary" className="absolute top-2.5 right-2.5" />
+    </div>
   );
 }
