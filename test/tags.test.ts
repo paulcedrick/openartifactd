@@ -1,6 +1,8 @@
 // Browsing by tag: the tags index, a tag's page across projects, and renaming or merging tags.
 
 import { describe, expect, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Artifacts, similarTags } from "../src/artifacts.ts";
 import { makeStorage } from "../src/storage.ts";
 import { callScreen, json, screenResult, setup } from "./helpers.ts";
@@ -25,7 +27,7 @@ async function library() {
   await t.db`insert into artifacts (workspace_id, id, title, summary, tags) values (${w2.id}, 'elsewhere1', 'Elsewhere', '', '{cloud,secret-tag}')`;
   const artifacts = new Artifacts(t.db, makeStorage(t.cfg.storage), t.cfg.maxUploadBytes);
   const tagsOf = async (id: string) => (await t.db`select tags from artifacts where id = ${id}`)[0].tags as string[];
-  return { ...t, ids, artifacts, tagsOf, w2: Number(w2.id) };
+  return { ...t, key, publish, ids, artifacts, tagsOf, w2: Number(w2.id) };
 }
 
 describe("tags", () => {
@@ -120,5 +122,95 @@ describe("search by tag", () => {
     expect(await found({ tags: ["managed-cloud", "walkthrough"] })).toEqual([ids.p1, ids.p2, ids.both, ids.home].sort());
     const oldest = (await artifacts.search(W1, { allTags: ["managed-cloud"], sort: "oldest" })).items.map((a) => a.id);
     expect(oldest).toEqual([ids.p1, ids.p2, ids.both]);
+  });
+});
+
+/** The official MCP client, connected with an agent's key. */
+async function agent(t: Awaited<ReturnType<typeof library>>) {
+  const transport = new StreamableHTTPClientTransport(new URL("http://localhost:8787/mcp"), {
+    requestInit: { headers: { authorization: `Bearer ${t.key}` } },
+    fetch: (input, init) => t.app.fetch(new Request(input, init)) as Promise<Response>,
+  });
+  const client = new Client({ name: "test-agent", version: "1.0.0" });
+  await client.connect(transport);
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const r = await client.callTool({ name, arguments: args });
+    return { error: !!r.isError, text: (r.content as { text: string }[])[0]!.text, data: r.structuredContent as Record<string, unknown> };
+  };
+  return call;
+}
+
+describe("agents and tags", () => {
+  test("a tag has one spelling: case, spaces and underscores all become the same tag", async () => {
+    const t = await library();
+    const id = await t.publish("Spelled three ways", "openartifactd", ["Managed Cloud", "managed_cloud", "  -Plan-  "]);
+    expect(await t.tagsOf(id)).toEqual(["managed-cloud", "plan"]);
+  });
+
+  test("list_tags tells an agent which tags exist, counted inside a project when asked", async () => {
+    const t = await library();
+    const call = await agent(t);
+    const all = await call("list_tags", {});
+    const counts = Object.fromEntries((all.data.tags as { tag: string; artifacts: number }[]).map((x) => [x.tag, x.artifacts]));
+    expect(counts).toMatchObject({ "managed-cloud": 3, walkthrough: 3, cloud: 2 });
+    expect(counts["secret-tag"]).toBeUndefined();
+    expect(all.text).toContain("- managed-cloud: 3 (billing, openartifactd)");
+    const inTasq = await call("list_tags", { project: "tasq" });
+    expect((inTasq.data.tags as { tag: string; artifacts: number }[]).map((x) => [x.tag, x.artifacts])).toEqual([
+      ["home", 1],
+      ["walkthrough", 1],
+    ]);
+  });
+
+  test("update_artifact replaces tags and moves projects with no new version; refuses a doc's title and unknown ids", async () => {
+    const t = await library();
+    const call = await agent(t);
+    const r = await call("update_artifact", { id: t.ids.plan, tags: ["managed-cloud", "Plan"], project: "cloud" });
+    expect(r.error).toBe(false);
+    expect(r.data).toMatchObject({ tags: ["managed-cloud", "plan"], project: "cloud" });
+    expect(await t.tagsOf(t.ids.plan)).toEqual(["managed-cloud", "plan"]);
+    const [{ n }] = await t.db`select count(*)::int as n from versions where artifact_id = ${t.ids.plan}`;
+    expect(n).toBe(1);
+    // The tag pages follow at once.
+    expect((await t.artifacts.tags(W1)).find((x) => x.tag === "managed-cloud")!.artifacts).toBe(4);
+
+    const doc = ((await (await t.req("/api/docs", json({ markdown: "# Notes" }, t.key))).json()) as { id: string }).id;
+    const titled = await call("update_artifact", { id: doc, title: "Renamed" });
+    expect(titled).toMatchObject({ error: true });
+    expect(titled.text).toContain("first heading");
+    expect((await call("update_artifact", { id: doc, tags: ["notes"] })).data).toMatchObject({ tags: ["notes"] });
+    expect(await call("update_artifact", { id: "nope1234", tags: ["x"] })).toMatchObject({ error: true, text: "No artifact with id nope1234." });
+  });
+
+  test("list_artifacts and the API match every tag asked for, not any", async () => {
+    const t = await library();
+    const call = await agent(t);
+    const found = await call("list_artifacts", { tags: ["managed-cloud", "walkthrough"] });
+    expect((found.data.artifacts as { id: string }[]).map((a) => a.id).sort()).toEqual([t.ids.p1, t.ids.p2].sort());
+    const api = (await (await t.req("/api/artifacts?tag=cloud&tag=managed-cloud", { headers: { authorization: `Bearer ${t.key}` } })).json()) as { artifacts: { id: string }[] };
+    expect(api.artifacts.map((a) => a.id)).toEqual([t.ids.both]);
+  });
+
+  test("the API lists tags and changes an artifact's tags; it needs a key and a real id", async () => {
+    const t = await library();
+    const auth = { authorization: `Bearer ${t.key}` };
+    const tags = (await (await t.req("/api/tags?project=tasq", { headers: auth })).json()) as { tags: { tag: string }[] };
+    expect(tags.tags.map((x) => x.tag)).toEqual(["home", "walkthrough"]);
+    const patch = (id: string, body: unknown, headers: Record<string, string> = auth) =>
+      t.req(`/api/artifacts/${id}`, { method: "PATCH", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+    const ok = await patch(t.ids.home, { tags: "home, Home Page" });
+    expect(ok.status).toBe(200);
+    expect(await t.tagsOf(t.ids.home)).toEqual(["home", "home-page"]);
+    expect((await patch(t.ids.home, { tags: ["x"] }, {})).status).toBe(401);
+    expect(await t.tagsOf(t.ids.home)).toEqual(["home", "home-page"]);
+    expect((await patch("nope1234", { tags: ["x"] })).status).toBe(404);
+  });
+
+  test("anyone in the workspace can change a page's tags from its details", async () => {
+    const t = await library();
+    const sam = await t.session("sam", { subject: "2" });
+    const r = await screenResult(await callScreen(t.req, "saveTags", sam, { id: t.ids.home, tags: ["home", " Needs Review "] }));
+    expect(r).toEqual({ tags: ["home", "needs-review"] });
+    expect(await t.tagsOf(t.ids.home)).toEqual(["home", "needs-review"]);
   });
 });

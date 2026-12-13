@@ -480,8 +480,33 @@ export function createApp(
     if (!who) return unauthorized(c);
     const q = c.req.query();
     const kind = q.kind === "doc" || q.kind === "page" ? q.kind : undefined;
-    const rows = await artifacts.list(who.ws, { q: q.q, project: q.project, agent: q.agent, tag: q.tag, kind, limit: Number(q.limit ?? 50), sort: q.sort === "relevance" ? "relevance" : undefined });
+    // ?tag=a&tag=b: artifacts with both.
+    const rows = await artifacts.list(who.ws, { q: q.q, project: q.project, agent: q.agent, tags: c.req.queries("tag"), kind, limit: Number(q.limit ?? 50), sort: q.sort === "relevance" ? "relevance" : undefined });
     return c.json({ artifacts: rows.map(view) });
+  });
+  app.get("/api/tags", async (c) => {
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
+    const rows = await artifacts.tags(who.ws, c.req.query("project") || undefined);
+    return c.json({ tags: rows.map((t) => ({ tag: t.tag, artifacts: t.artifacts, projects: t.projects, updated_at: t.updated_at })) });
+  });
+  /** Tags, project or title, with no new version. JSON: { tags?: string[] | "a,b", project?: string | null, title?: string }. */
+  app.patch("/api/artifacts/:id", async (c) => {
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
+    const b = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!b || typeof b !== "object") return c.json({ error: "Send a JSON body with tags, project or title." }, 400);
+    try {
+      const a = await artifacts.describe(who.ws, c.req.param("id"), {
+        title: typeof b.title === "string" ? b.title : undefined,
+        project: b.project === null ? null : typeof b.project === "string" ? b.project : undefined,
+        tags: Array.isArray(b.tags) ? b.tags.map(String) : typeof b.tags === "string" ? b.tags.split(",") : undefined,
+      });
+      return a ? c.json(view(a)) : c.json({ error: "Not found" }, 404);
+    } catch (e) {
+      if (e instanceof PublishError) return c.json({ error: e.message }, e.status);
+      throw e;
+    }
   });
   app.get("/api/projects", async (c) => {
     const who = await actorFor(c);
