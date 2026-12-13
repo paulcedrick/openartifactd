@@ -103,6 +103,7 @@ async function snapshot(ctx: Ctx) {
 const bearer = (key: string) => ({ authorization: `Bearer ${key}` });
 const get = (path: (c: Ctx) => string): Call => (who, c) => c.req(path(c), { headers: bearer(who.key) });
 const post = (path: (c: Ctx) => string, body: (c: Ctx) => unknown): Call => (who, c) => c.req(path(c), json(body(c), who.key));
+const patch = (path: (c: Ctx) => string, body: (c: Ctx) => unknown): Call => (who, c) => c.req(path(c), { ...json(body(c), who.key), method: "PATCH" });
 const del = (path: (c: Ctx) => string): Call => (who, c) => c.req(path(c), { method: "DELETE", headers: bearer(who.key) });
 const page = (path: (c: Ctx) => string): Call => (who, c) => c.req(path(c), { headers: { cookie: who.cookie } });
 const tool = (name: string, args: (c: Ctx) => Record<string, unknown>): Call => (who, c) =>
@@ -154,6 +155,8 @@ const ROUTES: Record<string, Row> = {
   "GET /api/artifacts": [{ call: get(() => "/api/artifacts?q=kiwi"), reads: true }, { call: get(() => "/api/artifacts"), reads: true }],
   "GET /api/projects": [{ call: get(() => "/api/projects"), reads: true }],
   "GET /api/artifacts/:id": [{ call: get((c) => `/api/artifacts/${c.ids.page}`), reads: true }],
+  "GET /api/tags": [{ call: get(() => "/api/tags"), reads: true }, { call: get(() => `/api/tags?project=${MARK}-proj`), reads: true }],
+  "PATCH /api/artifacts/:id": [{ call: patch((c) => `/api/artifacts/${c.ids.page}`, () => ({ tags: ["stolen"], title: "stolen" })) }],
   "DELETE /api/artifacts/:id": [{ call: del((c) => `/api/artifacts/${c.ids.page}`) }, { call: del((c) => `/api/artifacts/${c.ids.doc}`) }],
   "DELETE /api/artifacts/:id/versions/:version": [{ call: del((c) => `/api/artifacts/${c.ids.page}/versions/1`) }],
   "POST /api/docs": [{ call: post(() => "/api/docs", () => ({ markdown: "# Mallory's doc" })) }],
@@ -204,6 +207,8 @@ const TOOLS: Record<string, Row> = {
   read_artifact: [{ call: tool("read_artifact", (c) => ({ id: c.ids.page })), reads: true }],
   list_artifacts: [{ call: tool("list_artifacts", () => ({ query: "kiwi" })), reads: true }, { call: tool("list_artifacts", () => ({})), reads: true }],
   get_artifact: [{ call: tool("get_artifact", (c) => ({ id: c.ids.page })), reads: true }],
+  list_tags: [{ call: tool("list_tags", () => ({})), reads: true }, { call: tool("list_tags", () => ({ project: `${MARK}-proj` })), reads: true }],
+  update_artifact: [{ call: tool("update_artifact", (c) => ({ id: c.ids.page, tags: ["stolen"], project: "stolen" })) }, { call: tool("update_artifact", (c) => ({ id: c.ids.doc, tags: ["stolen"] })) }],
   delete_artifact: [{ call: tool("delete_artifact", (c) => ({ id: c.ids.page, version: 1 })) }, { call: tool("delete_artifact", (c) => ({ id: c.ids.doc })) }],
   create_doc: [{ call: tool("create_doc", () => ({ markdown: "# Mallory's notes" })) }],
   read_doc: [{ call: tool("read_doc", (c) => ({ id: c.ids.doc })), reads: true }],
@@ -223,6 +228,7 @@ const SCREENS: Record<string, Row> = {
   tagsData: [{ call: screen("tagsData", () => ({})), reads: true }],
   tagData: [{ call: screen("tagData", () => ({ tag: `${MARK}tag`, search: {} })), reads: true }],
   renameTag: [{ call: screen("renameTag", () => ({ from: `${MARK}tag`, to: "stolen" })) }],
+  saveTags: [{ call: screen("saveTags", (c) => ({ id: c.ids.page, tags: ["stolen"] })) }],
   agentsData: [{ call: screen("agentsData"), reads: true }],
   viewerData: [{ call: screen("viewerData", (c) => ({ id: c.ids.page, search: {} })), reads: true }, { call: screen("viewerData", (c) => ({ id: c.ids.doc, search: { v: 1 } })), reads: true }],
   saveDocVersion: [{ call: screen("saveDocVersion", (c) => ({ id: c.ids.doc, note: "mine" })) }],

@@ -215,8 +215,17 @@ export const typeFor = (path: string) => TYPES[path.split(".").pop()!.toLowerCas
 const MAX_FILES = 200;
 const PATH_RE = /^(?!.*\.\.)(?!\/)[A-Za-z0-9._\-/ ]{1,200}$/;
 
+/** One spelling per tag: lowercase, with spaces and underscores as hyphens ("Managed Cloud", "managed_cloud": managed-cloud). */
+export const normalizeTag = (t: string) =>
+  t
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/^-+|-+$/g, "");
+
 export function normalizeTags(tags: string[] | undefined): string[] {
-  return [...new Set((tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean))].slice(0, 12);
+  return [...new Set((tags ?? []).map(normalizeTag).filter(Boolean))].slice(0, 12);
 }
 
 function pickEntry(files: UploadFile[]): string {
@@ -362,14 +371,19 @@ export class Artifacts {
   }
 
   /** Simple listing for the API and MCP: one value per filter. */
-  async list(ws: WorkspaceId, f: { q?: string; project?: string; agent?: string; tag?: string; kind?: Kind; limit?: number; sort?: "updated" | "relevance" } = {}): Promise<ListedArtifact[]> {
+  async list(
+    ws: WorkspaceId,
+    f: { q?: string; project?: string; agent?: string; tag?: string; tags?: string[]; kind?: Kind; limit?: number; sort?: "updated" | "relevance" } = {},
+  ): Promise<ListedArtifact[]> {
+    // `tag` and `tags` together: every one of them.
+    const all = normalizeTags([...(f.tag ? [f.tag] : []), ...(f.tags ?? [])]);
     const { items } = await this.search(ws, {
       q: f.q,
       // Newest first, as the API and MCP tool have always listed, unless the caller asks for best match.
       sort: f.sort ?? "updated",
       projects: f.project ? [f.project] : undefined,
       agents: f.agent ? [f.agent] : undefined,
-      tags: f.tag ? [f.tag] : undefined,
+      allTags: all.length ? all : undefined,
       kinds: f.kind ? [f.kind] : undefined,
       limit: f.limit,
     });
@@ -717,17 +731,38 @@ export class Artifacts {
       limit ${Math.min(Math.max(f.limit ?? 20, 1), 200)}`;
   }
 
-  /** Every tag in the workspace, most used first. */
-  tags(ws: WorkspaceId): Promise<TagSummary[]> {
-    return this.cached(ws, "tags", () =>
+  /** Every tag in the workspace, most used first; with a project, counted inside it. */
+  tags(ws: WorkspaceId, project?: string): Promise<TagSummary[]> {
+    const load = () =>
       this.db.in(ws)`
         select t as tag, count(*)::int as artifacts,
                coalesce(array_agg(distinct a.project) filter (where a.project is not null), '{}') as projects,
                max(a.updated_at) as updated_at
         from artifacts a, unnest(a.tags) t
-        where a.workspace_id = ${ws}
-        group by t order by count(*) desc, t`,
-    );
+        where a.workspace_id = ${ws} and ${project === undefined ? this.db`true` : this.db`a.project = ${project}`}
+        group by t order by count(*) desc, t` as Promise<TagSummary[]>;
+    return project === undefined ? this.cached(ws, "tags", load) : load();
+  }
+
+  /**
+   * Changes an artifact's title, project or tags without a new version. `tags` replaces the list. A doc's title
+   * follows its first heading, so it can't be set here. Returns the artifact as it is now, or null if there is none.
+   */
+  async describe(ws: WorkspaceId, id: string, f: { title?: string; project?: string | null; tags?: string[] }): Promise<Artifact | null> {
+    const [row] = await this.db.in(ws)`select kind from artifacts where id = ${id.toLowerCase()} and workspace_id = ${ws}`;
+    if (!row) return null;
+    const title = f.title?.trim();
+    if (f.title !== undefined && !title) throw new PublishError("A title can't be empty.");
+    if (title && row.kind === "doc") throw new PublishError("A doc's title is its first heading: change the heading with edit_doc.");
+    const tags = f.tags === undefined ? null : normalizeTags(f.tags);
+    await this.db.in(ws)`
+      update artifacts set
+        title = coalesce(${title?.slice(0, 200) ?? null}, title),
+        project = case when ${f.project !== undefined} then ${f.project?.trim() || null} else project end,
+        tags = coalesce(${tags ? this.db.array(tags, "text") : null}::text[], tags)
+      where id = ${id.toLowerCase()} and workspace_id = ${ws}`;
+    this.clearCache(ws);
+    return this.get(ws, id);
   }
 
   /** One tag's counts, projects, agents and related tags; null when no artifact carries it. */

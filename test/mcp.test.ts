@@ -19,7 +19,7 @@ async function connect(key: string, env: Record<string, string> = {}) {
 test("an MCP client can publish, update, find and read artifacts", async () => {
   const { client } = await connect("issue");
   const { tools } = await client.listTools();
-  expect(tools.map((t) => t.name).sort()).toEqual(["add_comment", "create_doc", "delete_artifact", "edit_doc", "get_artifact", "guide", "list_artifacts", "list_comments", "publish_artifact", "read_artifact", "read_doc", "reply_comment", "resolve_comment", "start_upload"]);
+  expect(tools.map((t) => t.name).sort()).toEqual(["add_comment", "create_doc", "delete_artifact", "edit_doc", "get_artifact", "guide", "list_artifacts", "list_comments", "list_tags", "publish_artifact", "read_artifact", "read_doc", "reply_comment", "resolve_comment", "start_upload", "update_artifact"]);
   expect(tools.find((t) => t.name === "read_artifact")!._meta).toEqual({ "anthropic/maxResultSizeChars": 500_000 });
 
   const pub = await client.callTool({

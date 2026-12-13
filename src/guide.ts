@@ -25,7 +25,10 @@ For writing people will keep editing (specs, notes), make a doc with create_doc 
    owner and caveat the reader needs; cut only your own filler.
 4. **Check the page before you publish** (see the check topic).
 5. **Publish.** start_upload and curl when the page is on disk; publish_artifact with html or files when curl
-   can't reach the server. Set title, project (the repo or product) and a few lowercase tags. To revise a page,
+   can't reach the server. Set title, project (the repo or product) and a few lowercase tags. Call list_tags
+   first and reuse a tag that fits: one for the feature or ticket (managed-cloud, eng-144) and one for the kind
+   of page (plan, design-options, walkthrough, research). Each tag has a page listing everything with it, so a
+   new spelling of an existing tag splits that page. Fix tags later with update_artifact. To revise a page,
    find its id with list_artifacts and publish a new version with id and note: the link stays the same.
 6. **Reply in two to four lines** that say what the page concludes, plus the link. Never a bare link, and
    don't paste the page's content back into the chat.
