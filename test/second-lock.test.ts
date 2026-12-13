@@ -63,7 +63,8 @@ test("a query that forgets its workspace filter still gets and changes only its 
 });
 
 test("the setup check says when the database keeps workspaces apart", async () => {
-  const t = await setup();
+  // No updater to ask: the check would wait on it.
+  const t = await setup({ UPDATER_URL: "off" });
   const updates = new Updates(t.cfg.updates, t.cfg.version);
   const parts = { cfg: t.cfg, storage: t.storage, accounts: t.app.accounts, updates, installer: new Installer(t.cfg.updater, updates) };
   const summary = async (db: typeof t.db) =>
