@@ -25,6 +25,13 @@ export const asWorkspace = (id: number | string | bigint): WorkspaceId => Number
 
 export type WorkspaceRole = "owner" | "admin" | "member";
 
+/** Owners and admins manage the workspace's people and may revoke any of its agents. Members publish and read. */
+export const canManage = (role: WorkspaceRole): boolean => role === "owner" || role === "admin";
+
+/** Someone's role in a workspace, counting server admins as admins of the first workspace. */
+export const effectiveRole = (ws: WorkspaceId, role: WorkspaceRole, serverAdmin: boolean): WorkspaceRole =>
+  serverAdmin && ws === FIRST_WORKSPACE && role === "member" ? "admin" : role;
+
 export type Workspace = { id: WorkspaceId; slug: string; name: string; created_at: Date };
 
 export class Workspaces {
@@ -51,22 +58,33 @@ export class Workspaces {
   }
 
   async isMember(ws: WorkspaceId, userId: number): Promise<boolean> {
-    const [m] = await this.db`select 1 from memberships where workspace_id = ${ws} and user_id = ${userId}`;
+    const [m] = await this.db`select 1 from memberships where workspace_id = ${ws} and user_id = ${userId} and removed_at is null`;
     return !!m;
   }
 
   /**
-   * The workspace a signed-in person works in: the session's active one if they still belong to it, else their first.
-   * On a one-workspace server, someone who belongs to none (signed in before workspaces, or added by the release
-   * before this one during an update) joins the first workspace, as everyone who may sign in is its member.
+   * The workspace a signed-in person works in, and their role there: the session's active one if they still belong
+   * to it, else their first. Null when they were removed from every workspace they were in.
+   * On a one-workspace server, someone who never belonged to any (signed in before workspaces, or added by the
+   * release before this one during an update) joins the first workspace, as everyone who may sign in is its member.
    */
-  async forPerson(userId: number, active: number | null): Promise<WorkspaceId> {
-    const [m] = await this.db`
-      select workspace_id from memberships where user_id = ${userId}
-      order by (workspace_id = ${active ?? 0}) desc, workspace_id limit 1`;
-    if (m) return asWorkspace(m.workspace_id);
+  async forPerson(userId: number, active: number | null): Promise<{ ws: WorkspaceId; role: WorkspaceRole } | null> {
+    const rows = await this.db`
+      select workspace_id, role, removed_at from memberships where user_id = ${userId}
+      order by removed_at is not null, (workspace_id = ${active ?? 0}) desc, workspace_id limit 1`;
+    const m = rows[0];
+    if (m && m.removed_at === null) return { ws: asWorkspace(m.workspace_id), role: m.role as WorkspaceRole };
+    if (m) return null;
     await this.join(FIRST_WORKSPACE, userId);
-    return FIRST_WORKSPACE;
+    return { ws: FIRST_WORKSPACE, role: "member" };
+  }
+
+  /** Whether someone was removed from every workspace they belonged to, so may not sign in. */
+  async removedEverywhere(userId: number): Promise<boolean> {
+    // any-workspace: about the person across all the workspaces they were in.
+    const [r] = await this.db`
+      select bool_and(removed_at is not null) as gone from memberships where user_id = ${userId}`;
+    return r?.gone === true;
   }
 
   /**
@@ -76,7 +94,7 @@ export class Workspaces {
   async forPage(userId: number, id: string): Promise<WorkspaceId | null> {
     // any-workspace: finds which workspace the page is in, then checks the person belongs to it.
     const [row] = await this.db`
-      select a.workspace_id from artifacts a join memberships m on m.workspace_id = a.workspace_id and m.user_id = ${userId}
+      select a.workspace_id from artifacts a join memberships m on m.workspace_id = a.workspace_id and m.user_id = ${userId} and m.removed_at is null
       where a.id = ${id.toLowerCase()}`;
     return row ? asWorkspace(row.workspace_id) : null;
   }

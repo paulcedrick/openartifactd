@@ -3,7 +3,15 @@ import type { When } from "./lib/format";
 /** What every screen gets: who is signed in, the site, and the server's clock (so times match after hydration). */
 export type Shell = {
   site: { name: string; appUrl: string; version: string };
-  user: { login: string; name: string | null; avatar_url: string | null; admin: boolean } | null;
+  user: {
+    login: string;
+    name: string | null;
+    avatar_url: string | null;
+    /** A server admin: updates and the setup check. */
+    admin: boolean;
+    /** May manage the workspace's people: an owner or admin of it. */
+    manage: boolean;
+  } | null;
   /** A newer release on the server's channel. Only admins get it. */
   update: { version: string; url: string } | null;
   now: number;

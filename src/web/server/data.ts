@@ -10,9 +10,9 @@ import { layoutCookie, type Layout } from "../lib/urls";
 import { everythingSearch, homeSearch, loginSearch, projectSearch, viewerSearch } from "../lib/search";
 import type { Shell } from "../types";
 import type { KeyRow } from "../pages/keys";
-import { AccountError, type Role } from "../../accounts.ts";
+import { isAccountError, type Role } from "../../accounts.ts";
 import { runChecks } from "../../setup-check.ts";
-import type { WorkspaceId } from "../../workspaces.ts";
+import { canManage, type WorkspaceId, type WorkspaceRole } from "../../workspaces.ts";
 
 /**
  * Data for each screen. Every call goes through the Hono app first (src/app.tsx), which puts the
@@ -28,7 +28,7 @@ const updateFor = (c: UiContext): Shell["update"] => {
 
 const shellOf = (c: UiContext): Shell => ({
   site: { name: c.svc.cfg.siteName, appUrl: c.svc.cfg.appUrl, version: c.svc.cfg.version },
-  user: c.user ? { login: c.user.login, name: c.user.name, avatar_url: c.user.avatar_url, admin: c.user.admin } : null,
+  user: c.user ? { login: c.user.login, name: c.user.name, avatar_url: c.user.avatar_url, admin: c.user.admin, manage: !!c.role && canManage(c.role) } : null,
   update: updateFor(c),
   now: Date.now(),
 });
@@ -41,6 +41,8 @@ const signedIn = createMiddleware({ type: "function" }).server(({ next, context 
 
 /** The workspace a signed-in screen works in: the session's. */
 const wsOf = (c: UiContext): WorkspaceId => c.ws!;
+/** The signed-in person's role in that workspace. */
+const roleOf = (c: UiContext): WorkspaceRole => c.role ?? "member";
 
 /** A page opened by id is read in its own workspace, if this person is in it; otherwise it doesn't exist for them. */
 const pageWs = async (c: UiContext, id: string): Promise<WorkspaceId> => {
@@ -201,7 +203,13 @@ export const createDoc = createServerFn({ method: "POST" })
 
 export const keysData = createServerFn({ method: "GET" })
   .middleware([signedIn])
-  .handler(async ({ context }) => ({ shell: shellOf(context), keys: (await context.svc.auth.listKeys(wsOf(context))) as unknown as KeyRow[] }));
+  .handler(async ({ context }) => {
+    const manage = canManage(roleOf(context));
+    const rows = (await context.svc.auth.listKeys(wsOf(context))) as unknown as (KeyRow & { created_by_id: number | null })[];
+    // Admins may revoke any agent; others only the ones they connected.
+    const keys: KeyRow[] = rows.map(({ created_by_id, ...k }) => ({ ...k, can_revoke: manage || created_by_id === context.user!.id }));
+    return { shell: shellOf(context), keys };
+  });
 
 /** Creates a key and returns it once; the page shows it and never again. */
 export const createKey = createServerFn({ method: "POST" })
@@ -219,8 +227,8 @@ export const revokeKey = createServerFn({ method: "POST" })
   .middleware([signedIn])
   .validator((input: { id: number }) => ({ id: Number(input.id) }))
   .handler(async ({ context, data }) => {
-    await context.svc.auth.revokeKey(wsOf(context), data.id);
-    return { ok: true };
+    const ok = await context.svc.auth.revokeKey(wsOf(context), data.id, { userId: context.user!.id, role: roleOf(context) });
+    return ok ? { ok: true as const } : { error: "Only an admin or the person who connected this agent can revoke it." };
   });
 
 /** Server functions behind the update screen: admins only. */
@@ -289,10 +297,10 @@ export const accountData = createServerFn({ method: "GET" }).handler(({ context 
   devLogin: context.svc.cfg.devLogin,
 }));
 
-/** Admin screens: people and invites, and the setup check. */
-const adminScreen = createMiddleware({ type: "function" }).server(({ next, context }) => {
+/** The people screen's actions: the workspace's owners and admins. */
+const peopleScreen = createMiddleware({ type: "function" }).server(({ next, context }) => {
   if (!context.user || context.ws === null) throw redirect({ to: "/login" });
-  if (!context.user.admin) throw new Error("Only admins can do this.");
+  if (!canManage(roleOf(context))) throw new Error("Only admins can do this.");
   return next();
 });
 
@@ -300,10 +308,45 @@ export const peopleData = createServerFn({ method: "GET" })
   .middleware([signedIn])
   .handler(async ({ context }) => {
     const shell = shellOf(context);
-    if (!context.user!.admin) return { shell, admin: false as const };
+    if (!canManage(roleOf(context))) return { shell, admin: false as const };
     const { accounts, cfg } = context.svc;
-    return { shell, admin: true as const, localAccounts: cfg.localAccounts, people: await accounts.people(wsOf(context)), invites: await accounts.pendingInvites(wsOf(context)) };
+    const ws = wsOf(context);
+    return {
+      shell,
+      admin: true as const,
+      me: { id: context.user!.id, role: roleOf(context) },
+      localAccounts: cfg.localAccounts,
+      people: await accounts.people(ws),
+      removed: await accounts.removedPeople(ws),
+      invites: await accounts.pendingInvites(ws),
+    };
   });
+
+/** A change to someone in the workspace: nothing, or why it was refused. */
+const personCall = async (run: () => Promise<unknown>): Promise<{ ok: true } | { error: string }> => {
+  try {
+    await run();
+    return { ok: true };
+  } catch (e) {
+    if (isAccountError(e)) return { error: e.message };
+    throw e;
+  }
+};
+
+export const setPersonRole = createServerFn({ method: "POST" })
+  .middleware([peopleScreen])
+  .validator((input: { id: number; role: string }) => ({ id: Number(input.id), role: String(input.role ?? "") }))
+  .handler(({ context, data }) => personCall(() => context.svc.accounts.setRole(wsOf(context), { user: context.user!, role: roleOf(context) }, data.id, data.role)));
+
+export const removePerson = createServerFn({ method: "POST" })
+  .middleware([peopleScreen])
+  .validator((input: { id: number }) => ({ id: Number(input.id) }))
+  .handler(({ context, data }) => personCall(() => context.svc.accounts.removePerson(wsOf(context), { user: context.user!, role: roleOf(context) }, data.id)));
+
+export const addPersonBack = createServerFn({ method: "POST" })
+  .middleware([peopleScreen])
+  .validator((input: { id: number }) => ({ id: Number(input.id) }))
+  .handler(({ context, data }) => personCall(() => context.svc.accounts.addBack(wsOf(context), { user: context.user!, role: roleOf(context) }, data.id)));
 
 /** An invite or reset link, returned once: only its hash is kept. */
 type LinkResult = { link: { link: string; email: string; expires_at: Date; kind: "invite" | "reset" } } | { error: string };
@@ -311,18 +354,18 @@ const accountCall = async (run: () => Promise<{ link: string; email: string; exp
   try {
     return { link: { ...(await run()), kind } };
   } catch (e) {
-    if (e instanceof AccountError) return { error: e.message };
+    if (isAccountError(e)) return { error: e.message };
     throw e;
   }
 };
 
 export const inviteSomeone = createServerFn({ method: "POST" })
-  .middleware([adminScreen])
+  .middleware([peopleScreen])
   .validator((input: { email: string; role: Role }) => ({ email: String(input.email ?? "").slice(0, 300), role: (input.role === "admin" ? "admin" : "member") as Role }))
   .handler(({ context, data }) => accountCall(() => context.svc.accounts.invite(wsOf(context), data.email, data.role, context.user!), "invite"));
 
 export const cancelInvite = createServerFn({ method: "POST" })
-  .middleware([adminScreen])
+  .middleware([peopleScreen])
   .validator((input: { id: number }) => ({ id: Number(input.id) }))
   .handler(async ({ context, data }) => {
     await context.svc.accounts.cancelInvite(wsOf(context), data.id);
@@ -330,7 +373,7 @@ export const cancelInvite = createServerFn({ method: "POST" })
   });
 
 export const makeResetLink = createServerFn({ method: "POST" })
-  .middleware([adminScreen])
+  .middleware([peopleScreen])
   .validator((input: { id: number }) => ({ id: Number(input.id) }))
   .handler(({ context, data }) => accountCall(() => context.svc.accounts.resetLink(wsOf(context), data.id, context.user!), "reset"));
 

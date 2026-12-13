@@ -226,9 +226,9 @@ describe("invites and reset links", () => {
     const { app, admin, session } = await withAdmin();
     await session("octo");
     const people = await app.accounts.people(W1);
-    expect(people.map((p) => [p.login, p.provider, p.admin])).toEqual([
-      ["yuki@example.com", "local", true],
-      ["octo", "github", false],
+    expect(people.map((p) => [p.login, p.provider, p.role])).toEqual([
+      ["yuki@example.com", "local", "admin"],
+      ["octo", "github", "member"],
     ]);
     expect(admin.admin).toBe(true);
   });

@@ -17,10 +17,10 @@ import { DocEditError, Docs, type Op, type SocketData } from "./docs.ts";
 import { fromForm, fromJson } from "./publish-input.ts";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AccountPage, Ui, UiContext } from "./web/context.ts";
-import type { WorkspaceId } from "./workspaces.ts";
+import type { WorkspaceId, WorkspaceRole } from "./workspaces.ts";
 
 /** The signed-in person, and the workspace their session works in (null when nobody is signed in). */
-type Env = { Variables: { user: User | null; ws: WorkspaceId | null } };
+type Env = { Variables: { user: User | null; ws: WorkspaceId | null; role: WorkspaceRole | null } };
 
 const randomName = () => randomString(20);
 
@@ -165,6 +165,7 @@ export function createApp(
     const session = background ? null : await auth.sessionFromRequest(c);
     c.set("user", session?.user ?? null);
     c.set("ws", session?.ws ?? null);
+    c.set("role", session?.role ?? null);
     // Session-authenticated writes must come from our own pages.
     if (c.req.method !== "GET" && c.req.method !== "HEAD" && (c.get("user") || accountForm(c.req.path)) && !c.req.header("authorization")) {
       const origin = c.req.header("origin");
@@ -723,7 +724,7 @@ export function createApp(
   /** Hands the request to the UI with the user and services; `status` overrides the page's own. */
   async function toUi(c: Context<Env>, extra: Partial<UiContext> = {}, status?: number) {
     if (!web) return c.text("Not found", 404);
-    const res = await web.ui(c.req.raw, { user: c.get("user"), ws: c.get("ws"), svc, ...extra });
+    const res = await web.ui(c.req.raw, { user: c.get("user"), ws: c.get("ws"), role: c.get("role"), svc, ...extra });
     // A copy with headers we can add to (cookies set on `c` above, and the security headers below).
     const out = new Response(res.body, { status: status ?? res.status, statusText: res.statusText, headers: new Headers(res.headers) });
     for (const cookie of c.res.headers.getSetCookie()) out.headers.append("set-cookie", cookie);

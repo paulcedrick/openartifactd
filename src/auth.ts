@@ -5,14 +5,14 @@ import type { Config } from "./config.ts";
 import type { Db } from "./db.ts";
 import { newApiKey, randomString, sha256 } from "./crypto.ts";
 import { OAuth } from "./oauth.ts";
-import { asWorkspace, FIRST_WORKSPACE, Workspaces, type WorkspaceId } from "./workspaces.ts";
+import { asWorkspace, canManage, effectiveRole, FIRST_WORKSPACE, Workspaces, type WorkspaceId, type WorkspaceRole } from "./workspaces.ts";
 
 export type User = {
   id: number;
   login: string;
   name: string | null;
   avatar_url: string | null;
-  /** May update the server and manage people (role admin, ADMIN_USERS, or the first person who signed in). */
+  /** A server admin: may update the server and run the setup check (role admin, ADMIN_USERS, or the first person). */
   admin: boolean;
 };
 export type UserRow = Omit<User, "admin"> & { provider: string; email: string | null; role: string };
@@ -38,6 +38,9 @@ export const sessionCookie = (cfg: Config) => (secure(cfg) ? "__Host-oa_session"
 const stateCookie = (cfg: Config) => (secure(cfg) ? "__Host-oa_oauth_state" : "oa_oauth_state");
 /** Sessions are short so that removing someone at the provider ends their access within a week. */
 const SESSION_DAYS = 7;
+
+/** Why someone removed from every workspace can't sign in. */
+export const REMOVED = "An admin removed you from this server. Ask them to add you back.";
 
 const secure = (cfg: Config) => cfg.appUrl.startsWith("https://");
 
@@ -72,25 +75,29 @@ export class Auth {
    * Admins are people with the admin role (the account made at first-run setup, people invited as admins), and
    * people ADMIN_USERS names: a login on any provider, a `github:`, `oidc:` or `local:` login on that provider only,
    * or an email. Without ADMIN_USERS the first person who ever signed in is an admin too, as before local accounts.
+   * Server admins are also admins of the first workspace.
    */
   async withAdmin(row: UserRow): Promise<User> {
     const { provider, email, role, ...user } = row;
+    // Ids are bigints, which the driver returns as strings: compare them as the numbers the type says they are.
+    return { ...user, id: Number(user.id), admin: (await this.adminBy(row)) !== null };
+  }
+
+  /** Why someone is a server admin: their role, ADMIN_USERS, or being the first person; null if they aren't one. */
+  async adminBy(row: UserRow): Promise<"role" | "list" | "first" | null> {
+    if (row.role === "admin") return "role";
     const list = this.cfg.adminUsers;
-    let admin: boolean;
-    if (role === "admin") {
-      admin = true;
-    } else if (list.length) {
-      const login = user.login.toLowerCase();
-      admin = list.some((e) => e === login || e === `${provider}:${login}` || (e.includes("@") && !!email && e === email.toLowerCase()));
-    } else {
-      if (this.firstUserId === undefined) {
-        // any-workspace: server admins are a server-level role (updates, the setup check).
-        const [first] = await this.db`select id::int as id from users order by id limit 1`;
-        this.firstUserId = first?.id;
-      }
-      admin = this.firstUserId === Number(user.id);
+    if (list.length) {
+      const login = row.login.toLowerCase();
+      const email = row.email?.toLowerCase();
+      return list.some((e) => e === login || e === `${row.provider}:${login}` || (e.includes("@") && !!email && e === email)) ? "list" : null;
     }
-    return { ...user, admin };
+    if (this.firstUserId === undefined) {
+      // any-workspace: server admins are a server-level role (updates, the setup check).
+      const [first] = await this.db`select id::int as id from users order by id limit 1`;
+      this.firstUserId = first?.id;
+    }
+    return this.firstUserId === Number(row.id) ? "first" : null;
   }
 
   /** The sign-in buttons to show, in order. */
@@ -114,8 +121,11 @@ export class Auth {
     setCookie(c, sessionCookie(this.cfg), token, { httpOnly: true, secure: secure(this.cfg), sameSite: "Lax", path: "/", expires });
   }
 
-  /** The signed-in person and the workspace they're working in. */
-  async sessionFromRequest(c: Context): Promise<{ user: User; ws: WorkspaceId } | null> {
+  /**
+   * The signed-in person, the workspace they're working in and their role there. Null without a session, and for
+   * someone removed from every workspace they were in: they are signed out at their next request.
+   */
+  async sessionFromRequest(c: Context): Promise<{ user: User; ws: WorkspaceId; role: WorkspaceRole } | null> {
     const name = sessionCookie(this.cfg);
     let token = getCookie(c, name);
     // Sessions from before 0.7.0 used the plain name over https too. Move them to the new cookie, once, so nobody
@@ -132,8 +142,10 @@ export class Auth {
     }
     if (!u) return null;
     const { expires_at: _, active_workspace_id: active, ...user } = u;
-    const ws = await this.workspaces.forPerson(Number(u.id), active === null ? null : Number(active));
-    return { user: await this.withAdmin(user as UserRow), ws };
+    const m = await this.workspaces.forPerson(Number(u.id), active === null ? null : Number(active));
+    if (!m) return null;
+    const me = await this.withAdmin(user as UserRow);
+    return { user: me, ws: m.ws, role: effectiveRole(m.ws, m.role, me.admin) };
   }
 
   async logout(c: Context): Promise<void> {
@@ -188,17 +200,24 @@ export class Auth {
 
   listKeys(ws: WorkspaceId) {
     return this.db`
-      select k.id, k.label, k.prefix, k.created_at, k.last_used_at, k.revoked_at, u.login as created_by, k.signed_in_from
+      select k.id, k.label, k.prefix, k.created_at, k.last_used_at, k.revoked_at, u.login as created_by, k.created_by::int as created_by_id, k.signed_in_from
       from api_keys k left join users u on u.id = k.created_by where k.workspace_id = ${ws} order by k.revoked_at nulls first, k.label`;
   }
 
-  /** Revokes a key of this workspace. A key of another workspace is left alone, as if it didn't exist. */
-  async revokeKey(ws: WorkspaceId, id: number): Promise<void> {
-    const revoked = await this.db`update api_keys set revoked_at = now() where id = ${id} and workspace_id = ${ws} and revoked_at is null returning id`;
-    if (!revoked.length) return;
+  /**
+   * Revokes a key of this workspace, if `by` may: the workspace's admins may revoke any key, others only keys they
+   * made. False when it wasn't revoked: another workspace's key, someone else's, or already revoked.
+   */
+  async revokeKey(ws: WorkspaceId, id: number, by: { userId: number; role: WorkspaceRole }): Promise<boolean> {
+    const anyKey = canManage(by.role);
+    const revoked = await this.db`
+      update api_keys set revoked_at = now()
+      where id = ${id} and workspace_id = ${ws} and revoked_at is null and (${anyKey} or created_by = ${by.userId}) returning id`;
+    if (!revoked.length) return false;
     // Its sign-ins end too. (Lookups check revoked_at as well; this just tidies up.)
     // any-workspace: the key was found in this workspace just above.
     await this.db`delete from oauth_tokens where key_id = ${id}`;
+    return true;
   }
 
   // ---- OAuth round trip, shared by both providers ----
@@ -263,6 +282,7 @@ export class Auth {
     const who = p === "github" ? await this.githubIdentity(st.code) : await this.oidcIdentity(st.code, st.verifier);
     if ("error" in who) return who;
     const user = await this.upsertUser(who);
+    if (await this.workspaces.removedEverywhere(user.id)) return { error: REMOVED };
     await this.createSession(c, user.id);
     return { user, next: st.next };
   }

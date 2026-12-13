@@ -26,7 +26,7 @@ import { ago, day, type When } from "@/lib/format";
 import type { Shell } from "@/types";
 import { createKey, revokeKey } from "@/server/data";
 
-export type KeyRow = { id: number; label: string; prefix: string; created_at: When; last_used_at: When | null; revoked_at: When | null; created_by: string | null; signed_in_from: string | null };
+export type KeyRow = { id: number; label: string; prefix: string; created_at: When; last_used_at: When | null; revoked_at: When | null; created_by: string | null; signed_in_from: string | null; can_revoke: boolean };
 
 type Setup = { id: string; name: string; intro: string; code: string; more?: { title: string; text: string; code: string; open?: boolean }[] };
 
@@ -196,7 +196,7 @@ export default function Keys({ shell, keys }: KeysProps) {
                     <TableCell className="pr-5 text-right">
                       {k.revoked_at ? (
                         <Badge variant="secondary">Revoked {day(k.revoked_at)}</Badge>
-                      ) : (
+                      ) : !k.can_revoke ? null : (
                         <AlertDialog>
                           <AlertDialogTrigger render={<Button variant="destructive" size="sm" />}>Revoke</AlertDialogTrigger>
                           <AlertDialogContent>
@@ -214,7 +214,8 @@ export default function Keys({ shell, keys }: KeysProps) {
                                 variant="destructive"
                                 className="bg-destructive text-white hover:bg-destructive/90 dark:bg-destructive"
                                 onClick={async () => {
-                                  await revoke({ data: { id: k.id } });
+                                  const r = await revoke({ data: { id: k.id } });
+                                  if ("error" in r) setResult({ error: r.error });
                                   await router.invalidate();
                                 }}
                               >

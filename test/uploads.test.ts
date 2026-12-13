@@ -86,7 +86,7 @@ test("a refused upload keeps the link usable; bad ids, expiry and revoked keys a
 
   const revoked = await client.callTool({ name: "start_upload", arguments: { title: "Revoked" } });
   const [k] = await db`select id from api_keys where label = 'claude-yuki'`;
-  await auth.revokeKey(W1, Number(k.id));
+  await auth.revokeKey(W1, Number(k.id), { userId: 0, role: "admin" });
   expect((await req(uploadPath(revoked.structuredContent), form({ "index.html": "<h1>x</h1>" }))).status).toBe(404);
 });
 

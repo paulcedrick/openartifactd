@@ -12,9 +12,9 @@
 import { timingSafeEqual } from "node:crypto";
 import type { Config } from "./config.ts";
 import type { Db } from "./db.ts";
-import type { Auth, User, UserRow } from "./auth.ts";
+import { REMOVED, type Auth, type User, type UserRow } from "./auth.ts";
 import { randomString, sha256 } from "./crypto.ts";
-import { asWorkspace, FIRST_WORKSPACE, type WorkspaceId } from "./workspaces.ts";
+import { asWorkspace, canManage, effectiveRole, FIRST_WORKSPACE, type WorkspaceId, type WorkspaceRole } from "./workspaces.ts";
 
 export type Role = "admin" | "member";
 export type LinkKind = "invite" | "reset";
@@ -28,10 +28,22 @@ export type Person = {
   name: string | null;
   email: string | null;
   provider: string;
-  admin: boolean;
+  /** Their role in the workspace. Server admins are at least admins of the first workspace. */
+  role: WorkspaceRole;
+  /** Set when the server's settings make them an admin here, so the people screen can't demote or remove them. */
+  adminBy: "list" | "first" | null;
   created_at: Date;
   last_login_at: Date;
 };
+
+export type RemovedPerson = { id: number; login: string; name: string | null; email: string | null; removed_at: Date };
+
+/** Who is changing a workspace's people: the signed-in person and their role there. */
+export type Actor = { user: User; role: WorkspaceRole };
+
+const ROLES: WorkspaceRole[] = ["owner", "admin", "member"];
+const RANK: Record<WorkspaceRole, number> = { owner: 0, admin: 1, member: 2 };
+const SETTINGS_ADMIN = { list: "the server's ADMIN_USERS setting", first: "being the first person who signed in" } as const;
 
 export type PendingInvite = { id: number; email: string; role: Role; created_by: string | null; created_at: Date; expires_at: Date };
 
@@ -47,7 +59,15 @@ let dummyHash: Promise<string> | null = null;
 // No 0/O, 1/I/L: the code is read from a terminal and typed by hand.
 const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 
-export class AccountError extends Error {}
+export class AccountError extends Error {
+  override name = "AccountError";
+}
+
+/**
+ * Whether `e` is an AccountError. By name, not instanceof: the screens' build has its own copy of this class, and the
+ * services it calls are the server's.
+ */
+export const isAccountError = (e: unknown): e is AccountError => e instanceof Error && e.name === "AccountError";
 
 export const normalEmail = (s: string) => s.trim().toLowerCase();
 const isEmail = (s: string) => s.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
@@ -182,6 +202,7 @@ export class Accounts {
       throw new AccountError("That email and password don't match an account here.");
     }
     this.failures.delete(email);
+    if (await this.auth.workspaces.removedEverywhere(Number(row.id))) throw new AccountError(REMOVED);
     await this.db`update users set last_login_at = now() where id = ${row.id}`;
     const { password_hash: _, ...user } = row;
     return this.auth.withAdmin(user as UserRow);
@@ -204,7 +225,10 @@ export class Accounts {
     if (!isEmail(email)) throw new AccountError("Enter an email address, like sam@example.com.");
     if (role !== "admin" && role !== "member") throw new AccountError("The role must be admin or member.");
     // any-workspace: accounts are global, and an email has at most one.
-    const [taken] = await this.db`select 1 from users where provider = 'local' and subject = ${email}`;
+    const [taken] = await this.db`
+      select m.removed_at from users u left join memberships m on m.user_id = u.id and m.workspace_id = ${ws}
+      where u.provider = 'local' and u.subject = ${email}`;
+    if (taken?.removed_at) throw new AccountError(`${email} was removed from this workspace. Add them back from the list of removed people.`);
     if (taken) throw new AccountError(`${email} already has an account. Make a reset link if they forgot the password.`);
     // A new invite for the same email replaces the old one, so only one link works.
     await this.db`update account_links set used_at = now() where workspace_id = ${ws} and kind = 'invite' and email = ${email} and used_at is null`;
@@ -271,7 +295,7 @@ export class Accounts {
       if (!used.length) return null;
       const [u] = await tx`
         insert into users (provider, subject, login, name, email, password_hash, role)
-        values ('local', ${l.email}, ${l.email}, ${name}, ${l.email}, ${hash}, ${l.role})
+        values ('local', ${l.email}, ${l.email}, ${name}, ${l.email}, ${hash}, ${l.ws === FIRST_WORKSPACE ? l.role : "member"})
         on conflict (provider, subject) do nothing
         returning id, login, name, avatar_url, provider, email, role`;
       if (!u) throw new AccountError(`${l.email} already has an account. Sign in instead.`);
@@ -322,19 +346,104 @@ export class Accounts {
     return r.n;
   }
 
-  /** The workspace's people, admins first. */
+  /** The workspace's people, owners first, then admins. */
   async people(ws: WorkspaceId): Promise<Person[]> {
     const rows = (await this.db`
-      select u.id::int as id, u.login, u.name, u.avatar_url, u.provider, u.email, u.role, u.created_at, u.last_login_at
-      from users u join memberships m on m.user_id = u.id and m.workspace_id = ${ws} order by u.id`) as unknown as (UserRow & {
+      select u.id::int as id, u.login, u.name, u.avatar_url, u.provider, u.email, u.role, m.role as member_role, u.created_at, u.last_login_at
+      from users u join memberships m on m.user_id = u.id and m.workspace_id = ${ws} and m.removed_at is null order by u.id`) as unknown as (UserRow & {
+      member_role: WorkspaceRole;
       created_at: Date;
       last_login_at: Date;
     })[];
     const out: Person[] = [];
     for (const r of rows) {
-      const u = await this.auth.withAdmin(r);
-      out.push({ id: r.id, login: r.login, name: r.name, email: r.email, provider: r.provider, admin: u.admin, created_at: r.created_at, last_login_at: r.last_login_at });
+      const by = await this.auth.adminBy(r);
+      const role = effectiveRole(ws, r.member_role, by !== null);
+      const adminBy = ws === FIRST_WORKSPACE && (by === "list" || by === "first") ? by : null;
+      out.push({ id: r.id, login: r.login, name: r.name, email: r.email, provider: r.provider, role, adminBy, created_at: r.created_at, last_login_at: r.last_login_at });
     }
-    return out.sort((a, b) => Number(b.admin) - Number(a.admin));
+    return out.sort((a, b) => RANK[a.role] - RANK[b.role]);
+  }
+
+  /** People removed from the workspace, who an admin can add back. */
+  async removedPeople(ws: WorkspaceId): Promise<RemovedPerson[]> {
+    const rows = await this.db`
+      select u.id::int as id, u.login, u.name, u.email, m.removed_at
+      from users u join memberships m on m.user_id = u.id and m.workspace_id = ${ws} and m.removed_at is not null order by m.removed_at desc`;
+    return rows as unknown as RemovedPerson[];
+  }
+
+  // ---------- changing people's roles, removing them ----------
+
+  /**
+   * Changes someone's role. Admins change admins and members; only an owner makes or changes an owner. The last
+   * owner, and the last person who can manage people, keep their role. In the first workspace the role also sets
+   * whether they are a server admin, except for admins the server's settings name, who stay admins.
+   */
+  async setRole(ws: WorkspaceId, actor: Actor, userId: number, roleIn: string): Promise<void> {
+    const role = ROLES.find((r) => r === roleIn);
+    if (!role) throw new AccountError("The role must be owner, admin or member.");
+    await this.changePerson(ws, actor, userId, role);
+  }
+
+  /**
+   * Removes someone from the workspace. Their sessions there end, so they lose access at their next request, and
+   * every agent they connected to it (keys they made, agents they signed in) is revoked. Their pages stay.
+   */
+  async removePerson(ws: WorkspaceId, actor: Actor, userId: number): Promise<{ revoked: number }> {
+    if (userId === actor.user.id) throw new AccountError("You can't remove yourself. Ask another admin.");
+    return this.changePerson(ws, actor, userId, null);
+  }
+
+  private async changePerson(ws: WorkspaceId, actor: Actor, userId: number, role: WorkspaceRole | null): Promise<{ revoked: number }> {
+    if (!canManage(actor.role)) throw new AccountError("Only admins can change people's roles or remove them.");
+    return this.db.begin(async (tx) => {
+      // One change to a workspace's people at a time, so two admins can't each remove the other.
+      await tx`select id from workspaces where id = ${ws} for update`;
+      const people = await this.people(ws);
+      const p = people.find((x) => x.id === userId);
+      if (!p) throw new AccountError("That person isn't in this workspace.");
+      const who = p.name ?? p.login;
+      if ((p.role === "owner" || role === "owner") && actor.role !== "owner") throw new AccountError("Only an owner can make, change or remove an owner.");
+      if (p.adminBy && role !== "owner" && role !== "admin") {
+        throw new AccountError(`${who} is an admin through ${SETTINGS_ADMIN[p.adminBy]}. Change that setting to change their role.`);
+      }
+      const others = people.filter((x) => x.id !== userId);
+      if (p.role === "owner" && role !== "owner" && people.some((x) => x.role === "owner") && !others.some((x) => x.role === "owner")) {
+        throw new AccountError(`${who} is the workspace's last owner. Make someone else an owner first.`);
+      }
+      if (canManage(p.role) && !(role && canManage(role)) && !others.some((x) => canManage(x.role))) {
+        throw new AccountError(`${who} is the workspace's last admin. Make someone else an admin first.`);
+      }
+      // In the first workspace, the user row's role is the server-level admin and follows the workspace role.
+      const serverRole = role && canManage(role) ? "admin" : "member";
+      if (role) {
+        await tx`update memberships set role = ${role} where workspace_id = ${ws} and user_id = ${userId}`;
+        // any-workspace: the server-level role, which follows the first workspace's.
+        if (ws === FIRST_WORKSPACE) await tx`update users set role = ${serverRole} where id = ${userId}`;
+        return { revoked: 0 };
+      }
+      await tx`update memberships set removed_at = now() where workspace_id = ${ws} and user_id = ${userId}`;
+      // any-workspace: the server-level role, which follows the first workspace's.
+      if (ws === FIRST_WORKSPACE) await tx`update users set role = 'member' where id = ${userId}`;
+      const keys = await tx`
+        update api_keys set revoked_at = now() where workspace_id = ${ws} and created_by = ${userId} and revoked_at is null returning id`;
+      const ids = keys.map((k: { id: number }) => k.id);
+      // any-workspace: these keys were found in this workspace just above.
+      if (ids.length) await tx`delete from oauth_tokens where key_id in ${tx(ids)}`;
+      const [still] = await tx`select 1 from memberships where user_id = ${userId} and removed_at is null limit 1`;
+      // any-workspace: a session belongs to the person; with no workspace left they are signed out everywhere.
+      if (!still) await tx`delete from sessions where user_id = ${userId}`;
+      else await tx`update sessions set active_workspace_id = null where user_id = ${userId} and active_workspace_id = ${ws}`;
+      return { revoked: ids.length };
+    });
+  }
+
+  /** Adds a removed person back, as a member. */
+  async addBack(ws: WorkspaceId, actor: Actor, userId: number): Promise<void> {
+    if (!canManage(actor.role)) throw new AccountError("Only admins can add people back.");
+    const back = await this.db`
+      update memberships set removed_at = null, role = 'member' where workspace_id = ${ws} and user_id = ${userId} and removed_at is not null returning user_id`;
+    if (!back.length) throw new AccountError("That person wasn't removed from this workspace.");
   }
 }
