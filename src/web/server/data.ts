@@ -33,7 +33,7 @@ const updateFor = (c: UiContext): Shell["update"] => {
   return s.state === "available" ? { version: s.latest, url: s.releases[0]?.url ?? s.releasesUrl } : null;
 };
 
-const shellOf = (c: UiContext): Shell => ({
+const shellOf = async (c: UiContext): Promise<Shell> => ({
   site: { name: c.svc.cfg.siteName, appUrl: c.svc.cfg.appUrl, version: c.svc.cfg.version, terms: c.svc.seam.terms, privacy: c.svc.seam.privacy },
   billing: c.ws !== null && c.role && canManage(c.role) ? c.svc.seam.billing(c.ws) : null,
   user: c.user ? { login: c.user.login, name: c.user.name, avatar_url: c.user.avatar_url, admin: c.user.admin, manage: !!c.role && canManage(c.role) } : null,
@@ -42,6 +42,8 @@ const shellOf = (c: UiContext): Shell => ({
     c.user && c.workspaces
       ? { current: c.workspaces.find((w) => w.id === c.ws)?.name ?? null, list: c.workspaces.map((w) => ({ id: Number(w.id), name: w.name })) }
       : null,
+  // The sidebar's projects: the workspace's own, most recently active first (cached with the Projects screen's).
+  projects: c.user && c.ws !== null ? (await c.svc.artifacts.projectSummaries(c.ws)).map((p) => ({ name: p.name, pages: p.pages })) : [],
   update: updateFor(c),
   now: Date.now(),
 });
@@ -90,7 +92,7 @@ const layoutFrom = (screen: string, fallback: Layout): Layout => {
   return v === "grid" || v === "list" ? v : fallback;
 };
 
-export const shellData = createServerFn({ method: "GET" }).handler(({ context }) => shellOf(context));
+export const shellData = createServerFn({ method: "GET" }).handler(async ({ context }) => shellOf(context));
 
 export const homeData = createServerFn({ method: "GET" })
   .middleware([signedIn])
@@ -104,7 +106,7 @@ export const homeData = createServerFn({ method: "GET" })
       db.in(ws)`select count(*)::int as pages, count(distinct coalesce(created_by_key::text, 'u' || created_by_user::text))::int as agents from artifacts where workspace_id = ${ws}`,
     ]);
     return {
-      shell: shellOf(context),
+      shell: await shellOf(context),
       projects,
       recent: recent.items,
       totals: totals as { pages: number; agents: number },
@@ -131,7 +133,7 @@ export const projectData = createServerFn({ method: "GET" })
     ]);
     if (!info && name !== null) throw notFound();
     return {
-      shell: shellOf(context),
+      shell: await shellOf(context),
       project: { name, pages: info?.pages ?? 0, versions: info?.versions ?? 0, updated_at: info?.updated_at ?? null, by: changes[0]?.by ?? null, agents: info?.agents ?? [] },
       items: list.items,
       // Without a search or filter, every page of the project matches, and its summary has the exact number.
@@ -162,7 +164,7 @@ export const everythingData = createServerFn({ method: "GET" })
     ]);
     // Unfiltered, everything matches: the facet total is exact and already loaded.
     const total = narrowed ? list.total! : facets.total;
-    return { shell: shellOf(context), items: list.items, total, capped: narrowed && list.capped, more: list.more, offset, pageSize: PAGE_SIZE, facets, filter: f, layout: layoutFrom("everything", "list") };
+    return { shell: await shellOf(context), items: list.items, total, capped: narrowed && list.capped, more: list.more, offset, pageSize: PAGE_SIZE, facets, filter: f, layout: layoutFrom("everything", "list") };
   });
 
 export const tagsData = createServerFn({ method: "GET" })
@@ -177,7 +179,7 @@ export const tagsData = createServerFn({ method: "GET" })
         : f.sort === "recent"
           ? [...shown].sort((a, b) => +new Date(b.updated_at) - +new Date(a.updated_at) || a.tag.localeCompare(b.tag))
           : shown;
-    return { shell: shellOf(context), tags: sorted, total: all.length, filter: f, layout: layoutFrom("tags", "list") };
+    return { shell: await shellOf(context), tags: sorted, total: all.length, filter: f, layout: layoutFrom("tags", "list") };
   });
 
 export const tagData = createServerFn({ method: "GET" })
@@ -199,7 +201,7 @@ export const tagData = createServerFn({ method: "GET" })
     if (!info) throw notFound();
     const counts = new Map(all.map((t) => [t.tag, t.artifacts]));
     return {
-      shell: shellOf(context),
+      shell: await shellOf(context),
       tag: { name: tag, ...info, by: changes[0]?.by ?? null },
       similar: similarTags(tag, [...counts.keys()]).map((t) => [t, counts.get(t)!] as [string, number]),
       manage: canManage(roleOf(context)),
@@ -239,7 +241,7 @@ export const renameTag = createServerFn({ method: "POST" })
 
 export const agentsData = createServerFn({ method: "GET" })
   .middleware([signedIn])
-  .handler(async ({ context }) => ({ shell: shellOf(context), agents: await context.svc.artifacts.agents(wsOf(context)) }));
+  .handler(async ({ context }) => ({ shell: await shellOf(context), agents: await context.svc.artifacts.agents(wsOf(context)) }));
 
 export const viewerData = createServerFn({ method: "GET" })
   .middleware([signedIn])
@@ -268,7 +270,7 @@ export const viewerData = createServerFn({ method: "GET" })
       doc = { live, blocks: live ? null : await read(v.version), prev: live || v.version === 1 ? null : await read(v.version - 1) };
     }
     return {
-      shell: shellOf(context),
+      shell: await shellOf(context),
       artifact: a,
       version: v.version,
       doc,
@@ -313,7 +315,7 @@ export const usageData = createServerFn({ method: "GET" })
     const [usage, w, limits] = await Promise.all([context.svc.artifacts.usage(ws), context.svc.workspaces.get(ws), seam.describe(ws)]);
     const manage = canManage(roleOf(context));
     return {
-      shell: shellOf(context),
+      shell: await shellOf(context),
       usage,
       workspace: context.svc.cfg.workspaces === "many" ? (w?.name ?? null) : null,
       // From the server's extension, when it has any: the workspace's limits, and where to raise them.
@@ -370,7 +372,7 @@ export const keysData = createServerFn({ method: "GET" })
     const rows = (await context.svc.auth.listKeys(wsOf(context))) as unknown as (KeyRow & { created_by_id: number | null })[];
     // Admins may revoke any agent; others only the ones they connected.
     const keys: KeyRow[] = rows.map(({ created_by_id, ...k }) => ({ ...k, can_revoke: manage || created_by_id === context.user!.id }));
-    return { shell: shellOf(context), keys };
+    return { shell: await shellOf(context), keys };
   });
 
 /** Creates a key and returns it once; the page shows it and never again. */
@@ -403,7 +405,7 @@ const adminOnly = createMiddleware({ type: "function" }).server(({ next, context
 export const updatesData = createServerFn({ method: "GET" })
   .middleware([signedIn])
   .handler(async ({ context }) => {
-    const shell = shellOf(context);
+    const shell = await shellOf(context);
     if (!context.user!.admin) return { shell, admin: false as const };
     const { updates, installer, cfg } = context.svc;
     return { shell, admin: true as const, channel: cfg.updates.channel, check: updates.current(), progress: await installer.progress() };
@@ -428,8 +430,8 @@ export const goBackUpdate = createServerFn({ method: "POST" })
   .handler(({ context }) => context.svc.installer.goBack(context.user!.login));
 
 /** The MCP sign-in consent page. Only reachable through /oauth/authorize, which fills context.oauth. */
-export const consentData = createServerFn({ method: "GET" }).handler(({ context }) => ({
-  shell: shellOf(context),
+export const consentData = createServerFn({ method: "GET" }).handler(async ({ context }) => ({
+  shell: await shellOf(context),
   ...(context.oauth ?? { error: "Start the sign-in again from your app.", client: null, redirectHost: null, agent: "", fields: {} }),
 }));
 
@@ -438,7 +440,7 @@ export const loginData = createServerFn({ method: "GET" })
   .handler(async ({ context, data }) => {
     const { cfg, auth } = context.svc;
     return {
-      shell: shellOf(context),
+      shell: await shellOf(context),
       next: safeNext(data.next),
       providers: auth.providers(),
       // The email and password form shows once someone has such an account, or when there is nothing else.
@@ -454,8 +456,8 @@ export const loginData = createServerFn({ method: "GET" })
   });
 
 /** First-run setup, an invite or a password reset. Only reachable through the Hono routes, which fill context.account. */
-export const accountData = createServerFn({ method: "GET" }).handler(({ context }) => ({
-  shell: shellOf(context),
+export const accountData = createServerFn({ method: "GET" }).handler(async ({ context }) => ({
+  shell: await shellOf(context),
   account: context.account ?? null,
   providers: context.svc.auth.providers(),
   devLogin: context.svc.cfg.devLogin,
@@ -471,7 +473,7 @@ const peopleScreen = createMiddleware({ type: "function" }).server(({ next, cont
 export const peopleData = createServerFn({ method: "GET" })
   .middleware([signedIn])
   .handler(async ({ context }) => {
-    const shell = shellOf(context);
+    const shell = await shellOf(context);
     if (!canManage(roleOf(context))) return { shell, admin: false as const };
     const { accounts, cfg } = context.svc;
     const ws = wsOf(context);
@@ -547,7 +549,7 @@ export const makeResetLink = createServerFn({ method: "POST" })
 export const setupCheckData = createServerFn({ method: "GET" })
   .middleware([signedIn])
   .handler(async ({ context }) => {
-    const shell = shellOf(context);
+    const shell = await shellOf(context);
     if (!context.user!.admin) return { shell, admin: false as const };
     return { shell, admin: true as const, report: await runChecks(context.svc) };
   });
@@ -566,7 +568,7 @@ const workspaceCall = async <T,>(run: () => Promise<T>): Promise<{ ok: true; val
 
 export const newWorkspaceData = createServerFn({ method: "GET" })
   .middleware([manyWorkspaces])
-  .handler(({ context }) => ({ shell: shellOf(context), first: context.ws === null }));
+  .handler(async ({ context }) => ({ shell: await shellOf(context), first: context.ws === null }));
 
 /** Makes a workspace with the person as its owner, and works in it from now on. */
 export const createWorkspace = createServerFn({ method: "POST" })
@@ -595,7 +597,7 @@ export const workspaceData = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const w = (await context.svc.workspaces.get(wsOf(context)))!;
     return {
-      shell: shellOf(context),
+      shell: await shellOf(context),
       workspace: { name: w.name, slug: w.slug },
       canEdit: canManage(roleOf(context)),
       canDelete: roleOf(context) === "owner" && wsOf(context) !== FIRST_WORKSPACE,

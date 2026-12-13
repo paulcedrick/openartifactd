@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
-import { BotIcon, FolderIcon, HashIcon, KeyRoundIcon, LayersIcon, MoonIcon, SearchIcon, SunIcon } from "lucide-react";
+import { BotIcon, FileIcon, FolderIcon, HashIcon, KeyRoundIcon, LayersIcon, MoonIcon, SearchIcon, SunIcon } from "lucide-react";
 import { CommandDialog, Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command";
-import { pageVars, projectVars } from "@/lib/colors";
+import { ProjectSwatch } from "./bits";
 import { applyTheme } from "@/lib/theme";
 import { pageHref, projectHref, query } from "@/lib/urls";
 import { plural } from "@/lib/format";
@@ -69,8 +69,8 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
             <CommandGroup heading="Pages">
               {hits.map((h) => (
                 <CommandItem key={h.id} value={`page-${h.id}`} onSelect={() => go(pageHref(h.id))} className="gap-3">
-                  <span style={pageVars(h.id)} className="h-7 w-9 shrink-0 rounded-[5px] bg-(--tint) p-1 dark:bg-(--tint-d)" aria-hidden="true">
-                    <span className="block h-1 w-3/5 rounded-full bg-(--ac)" />
+                  <span className="grid size-7 shrink-0 place-items-center rounded-[5px] border bg-card text-muted-foreground" aria-hidden="true">
+                    <FileIcon className="size-3.5" />
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate font-medium">{h.title}</span>
@@ -85,8 +85,8 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
             <CommandGroup heading="Projects">
               {projectHits.map((p) => (
                 <CommandItem key={p.name ?? "~none"} value={`project-${p.name ?? "~none"}`} onSelect={() => go(projectHref(p.name))} className="gap-3">
-                  <span style={projectVars(p.name)} className="grid h-7 w-9 shrink-0 place-items-center rounded-[5px] bg-(--field) dark:bg-(--field-d)" aria-hidden="true">
-                    <FolderIcon className="size-3.5 text-(--ink) dark:text-(--ink-d)" />
+                  <span className="grid size-7 shrink-0 place-items-center rounded-[5px] border bg-card" aria-hidden="true">
+                    <ProjectSwatch name={p.name} />
                   </span>
                   <span className="flex-1 truncate font-medium">{p.name ?? "No project"}</span>
                   <CommandShortcut>{plural(p.pages, "page")}</CommandShortcut>

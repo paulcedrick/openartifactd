@@ -107,13 +107,13 @@ export default function Keys({ shell, keys }: KeysProps) {
     <AppShell shell={shell} active="keys">
       <main className="mx-auto flex max-w-[960px] flex-col gap-7 px-4 pt-7 pb-14 sm:px-8">
         <div>
-          <h1 className="text-[34px] leading-[1.05] font-semibold tracking-[-0.02em] sm:text-[40px]">API keys</h1>
+          <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.01em]">API keys</h1>
           <p className="mt-2 max-w-2xl text-base text-muted-foreground">
             Agents connect by signing in from their app (no key needed), or with a key you create here. Every page shows which agent published it, and you can revoke one without touching the others.
           </p>
         </div>
 
-        <section className="flex flex-col gap-4 rounded-2xl bg-card p-5">
+        <section className="flex flex-col gap-4 rounded-lg border bg-card p-5">
           <form
             className="flex flex-wrap items-end gap-3"
             onSubmit={async (e) => {
@@ -165,7 +165,7 @@ export default function Keys({ shell, keys }: KeysProps) {
         </section>
 
         {keys.length > 0 && (
-          <section className="overflow-hidden rounded-2xl bg-card">
+          <section className="overflow-hidden rounded-lg border bg-card">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -233,7 +233,7 @@ export default function Keys({ shell, keys }: KeysProps) {
           </section>
         )}
 
-        <section className="flex flex-col gap-3 rounded-2xl bg-card p-5">
+        <section className="flex flex-col gap-3 rounded-lg border bg-card p-5">
           <h2 className="text-lg font-semibold">Connect your agent</h2>
           <p className="text-muted-foreground">
             Any MCP client with remote (Streamable HTTP) servers can connect to <code className="font-mono text-[13px] text-foreground">{app}/mcp</code>. Your agent gets{" "}
@@ -242,7 +242,7 @@ export default function Keys({ shell, keys }: KeysProps) {
             <code className="font-mono text-[13px] text-foreground">get_artifact</code> and <code className="font-mono text-[13px] text-foreground">delete_artifact</code>, plus tools for docs.
           </p>
           <Tabs defaultValue="claude">
-            <TabsList aria-label="Client">
+            <TabsList aria-label="Client" className="max-w-full justify-start overflow-x-auto">
               {setups.map((s) => (
                 <TabsTrigger key={s.id} value={s.id}>
                   {s.name}
@@ -254,7 +254,7 @@ export default function Keys({ shell, keys }: KeysProps) {
                 <p className="text-[13px] text-muted-foreground">{s.intro}</p>
                 <Code code={s.code} label={`Copy ${s.name} setup`} />
                 {s.more?.map((m) => (
-                  <details key={m.title} open={m.open} className="group mt-2 rounded-xl ring-1 ring-border">
+                  <details key={m.title} open={m.open} className="group mt-2 rounded-md border">
                     <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 font-medium select-none [&::-webkit-details-marker]:hidden">
                       <ChevronRightIcon className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />
                       {m.title}
@@ -277,7 +277,7 @@ export default function Keys({ shell, keys }: KeysProps) {
 function Code({ code, label }: { code: string; label: string }) {
   return (
     <div className="relative">
-      <pre className="overflow-x-auto rounded-xl bg-stone-900 p-4 pr-14 font-mono text-[13px] leading-relaxed text-stone-100 dark:bg-black/40">{code}</pre>
+      <pre className="overflow-x-auto rounded-md bg-sidebar p-4 pr-14 font-mono text-[13px] leading-relaxed text-[#e2ece9]">{code}</pre>
       <CopyButton text={code} message="Copied" label={label} iconOnly variant="secondary" className="absolute top-2.5 right-2.5" />
     </div>
   );

@@ -7,15 +7,14 @@ import { Button } from "@/components/ui/button";
 import { createDoc } from "@/server/data";
 
 /** Makes an empty doc (in a project, when given) and opens it, ready to type in. */
-export function NewDocButton({ project, className, variant = "outline" }: { project?: string | null; className?: string; variant?: "outline" | "default" }) {
+export function NewDocButton({ project, className, variant = "default" }: { project?: string | null; className?: string; variant?: "outline" | "default" }) {
   const make = useServerFn(createDoc);
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   return (
     <Button
       variant={variant}
-      size="lg"
-      className={className ?? "h-10 px-4"}
+      className={className}
       disabled={busy}
       onClick={async () => {
         setBusy(true);

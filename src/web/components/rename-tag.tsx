@@ -18,7 +18,7 @@ export function RenameTag({ tag, className }: { tag: string; className?: string 
   const [busy, setBusy] = useState(false);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="outline" className={className ?? "h-10"} />}>
+      <DialogTrigger render={<Button variant="outline" className={className} />}>
         <PencilIcon />
         Rename
       </DialogTrigger>

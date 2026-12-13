@@ -13,7 +13,7 @@ export default function Account({ shell, account, providers, devLogin }: Account
   if (!account) {
     return (
       <AuthFrame shell={shell}>
-        <h1 className="text-2xl font-semibold tracking-[-0.01em]">Nothing to set up here</h1>
+        <h1 className="text-xl font-semibold tracking-[-0.01em]">Nothing to set up here</h1>
         <Link to="/login" className={cn(buttonVariants({ size: "lg" }), "h-11")}>
           Go to sign-in
         </Link>
@@ -32,7 +32,7 @@ function Sent({ shell, title, email, children }: { shell: Shell; title: string; 
   return (
     <AuthFrame shell={shell}>
       <div>
-        <h1 className="text-2xl font-semibold tracking-[-0.01em]">{title}</h1>
+        <h1 className="text-xl font-semibold tracking-[-0.01em]">{title}</h1>
         <p className="mt-1.5 text-muted-foreground">
           {email ? <>We sent a link to <span className="font-medium text-foreground">{email}</span>. </> : null}
           {children}
@@ -56,7 +56,7 @@ function Forgot({ shell, account }: { shell: Shell; account: Extract<AccountPage
   return (
     <AuthFrame shell={shell}>
       <div>
-        <h1 className="text-2xl font-semibold tracking-[-0.01em]">Forgot your password?</h1>
+        <h1 className="text-xl font-semibold tracking-[-0.01em]">Forgot your password?</h1>
         <p className="mt-1.5 text-muted-foreground">Enter your email and we'll send a link to set a new one.</p>
       </div>
       <FormError error={account.error} />
@@ -81,7 +81,7 @@ function SignUp({ shell, account, providers }: { shell: Shell; account: Extract<
   return (
     <AuthFrame shell={shell}>
       <div>
-        <h1 className="text-2xl font-semibold tracking-[-0.01em]">Sign up for {shell.site.name}</h1>
+        <h1 className="text-xl font-semibold tracking-[-0.01em]">Sign up for {shell.site.name}</h1>
         <p className="mt-1.5 text-muted-foreground">We'll email you a link to choose a password.</p>
       </div>
       <FormError error={account.error} />
@@ -114,7 +114,7 @@ function FinishSignUp({ shell, account }: { shell: Shell; account: Extract<Accou
     return (
       <AuthFrame shell={shell}>
         <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.01em]">This sign-up link doesn't work</h1>
+          <h1 className="text-xl font-semibold tracking-[-0.01em]">This sign-up link doesn't work</h1>
           <p className="mt-1.5 text-muted-foreground">{account.error ?? "It was already used, it expired, or a newer one replaced it."} Sign up again for a new link.</p>
         </div>
         <a href="/signup" className={cn(buttonVariants({ size: "lg" }), "h-11")}>
@@ -126,7 +126,7 @@ function FinishSignUp({ shell, account }: { shell: Shell; account: Extract<Accou
   return (
     <AuthFrame shell={shell}>
       <div>
-        <h1 className="text-2xl font-semibold tracking-[-0.01em]">Finish signing up</h1>
+        <h1 className="text-xl font-semibold tracking-[-0.01em]">Finish signing up</h1>
         <p className="mt-1.5 text-muted-foreground">Choose a password for {shell.site.name}.</p>
       </div>
       <FormError error={account.error} />
@@ -146,7 +146,7 @@ function Setup({ shell, account, providers }: { shell: Shell; account: Extract<A
   return (
     <AuthFrame shell={shell}>
       <div>
-        <h1 className="text-2xl font-semibold tracking-[-0.01em]">Set up {shell.site.name}</h1>
+        <h1 className="text-xl font-semibold tracking-[-0.01em]">Set up {shell.site.name}</h1>
         <p className="mt-1.5 text-muted-foreground">Nobody has an account yet. Create the first one: it's the admin, who can invite everyone else.</p>
       </div>
       <FormError error={account.error} />
@@ -198,7 +198,7 @@ function FromLink({ shell, account }: { shell: Shell; account: Extract<AccountPa
     return (
       <AuthFrame shell={shell}>
         <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.01em]">{invite ? "This invite doesn't work" : "This reset link doesn't work"}</h1>
+          <h1 className="text-xl font-semibold tracking-[-0.01em]">{invite ? "This invite doesn't work" : "This reset link doesn't work"}</h1>
           <p className="mt-1.5 text-muted-foreground">
             {account.error ?? "It was already used, it expired, or it was replaced by a newer one."} Ask an admin of {shell.site.name} for a new link.
           </p>
@@ -215,7 +215,7 @@ function FromLink({ shell, account }: { shell: Shell; account: Extract<AccountPa
     return (
       <AuthFrame shell={shell}>
         <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.01em]">{`Join ${link.workspace}`}</h1>
+          <h1 className="text-xl font-semibold tracking-[-0.01em]">{`Join ${link.workspace}`}</h1>
           <p className="mt-1.5 text-muted-foreground">{`You're invited as ${role}, with your account ${link.email}.`}</p>
         </div>
         <FormError error={account.error} />
@@ -236,7 +236,7 @@ function FromLink({ shell, account }: { shell: Shell; account: Extract<AccountPa
   return (
     <AuthFrame shell={shell}>
       <div>
-        <h1 className="text-2xl font-semibold tracking-[-0.01em]">{invite ? `Join ${shell.site.name}` : "Set a new password"}</h1>
+        <h1 className="text-xl font-semibold tracking-[-0.01em]">{invite ? `Join ${shell.site.name}` : "Set a new password"}</h1>
         <p className="mt-1.5 text-muted-foreground">
           {invite
             ? `You're invited as ${link.role === "admin" ? "an admin" : "a member"}. Choose a password to finish.`

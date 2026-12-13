@@ -17,7 +17,7 @@ export default function SetupCheck(props: SetupCheckProps) {
     <AppShell shell={shell} active="setup">
       <main className="mx-auto flex max-w-[960px] flex-col gap-7 px-4 pt-7 pb-14 sm:px-8">
         <div>
-          <h1 className="text-[34px] leading-[1.05] font-semibold tracking-[-0.02em] sm:text-[40px]">Setup check</h1>
+          <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.01em]">Setup check</h1>
           <p className="mt-2 max-w-2xl text-base text-muted-foreground">Each part of this server, tested now, with what to change when something is wrong.</p>
         </div>
         {props.admin ? (
@@ -133,7 +133,7 @@ function Report({ report, welcome }: { report: SetupReport; welcome?: boolean })
           </AlertDescription>
         </Alert>
       )}
-      <section className="flex flex-wrap items-center gap-4 rounded-2xl bg-card p-5" aria-live="polite">
+      <section className="flex flex-wrap items-center gap-4 rounded-lg border bg-card p-5" aria-live="polite">
         <span className={cn("grid size-11 place-items-center rounded-full", failing ? "bg-destructive/10 text-destructive" : warning ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-primary/10 text-primary")}>
           {checking ? <LoaderCircleIcon className="size-5 animate-spin" /> : failing ? <CircleXIcon className="size-5" /> : warning ? <TriangleAlertIcon className="size-5" /> : <CircleCheckIcon className="size-5" />}
         </span>
@@ -163,7 +163,7 @@ function Report({ report, welcome }: { report: SetupReport; welcome?: boolean })
       {groups.map((g) => (
         <section key={g.title} className="flex flex-col gap-2" aria-label={g.title}>
           <h2 className="px-1 text-sm font-semibold text-muted-foreground">{g.title}</h2>
-          <ul className="flex flex-col overflow-hidden rounded-2xl bg-card">
+          <ul className="flex flex-col overflow-hidden rounded-lg border bg-card">
             {g.checks.map((c) => (
               <CheckRow key={c.id} check={c} />
             ))}

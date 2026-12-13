@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { ArrowUpCircleIcon, CheckIcon, ChevronsUpDownIcon, CreditCardIcon, DownloadIcon, GaugeIcon, KeyRoundIcon, ListChecksIcon, LogOutIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, Settings2Icon, SunIcon, UsersIcon } from "lucide-react";
+import { ArrowUpCircleIcon, BotIcon, CheckIcon, ChevronsUpDownIcon, CreditCardIcon, DownloadIcon, FolderIcon, GaugeIcon, KeyRoundIcon, LayersIcon, ListChecksIcon, LogOutIcon, MenuIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, Settings2Icon, SunIcon, TagIcon, UsersIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { buttonVariants } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Kbd } from "@/components/ui/kbd";
 import {
   DropdownMenu,
@@ -20,6 +20,8 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { applyTheme, getChoice, type ThemeChoice } from "@/lib/theme";
 import { initials } from "@/lib/format";
+import { ProjectSwatch } from "./bits";
+import { ProjectLink } from "./links";
 import type { Shell } from "@/types";
 import { CommandMenu } from "./command-menu";
 import { switchWorkspace } from "@/server/data";
@@ -28,7 +30,7 @@ export type Section = "projects" | "tags" | "everything" | "agents" | "keys" | "
 
 export function Logo({ className }: { className?: string }) {
   return (
-    <span className={cn("grid size-7 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground", className)} aria-hidden="true">
+    <span className={cn("grid size-7 shrink-0 place-items-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground", className)} aria-hidden="true">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
         <path d="M6 20V4h8a5 5 0 010 10H6" />
       </svg>
@@ -36,45 +38,26 @@ export function Logo({ className }: { className?: string }) {
   );
 }
 
-const NAV: { id: Section; href: "/" | "/tags" | "/everything" | "/agents"; label: string }[] = [
-  { id: "projects", href: "/", label: "Projects" },
-  { id: "tags", href: "/tags", label: "Tags" },
-  { id: "everything", href: "/everything", label: "Everything" },
-  { id: "agents", href: "/agents", label: "Agents" },
+const NAV: { id: Section; href: "/" | "/tags" | "/everything" | "/agents"; label: string; icon: typeof FolderIcon }[] = [
+  { id: "projects", href: "/", label: "Projects", icon: FolderIcon },
+  { id: "everything", href: "/everything", label: "Everything", icon: LayersIcon },
+  { id: "tags", href: "/tags", label: "Tags", icon: TagIcon },
+  { id: "agents", href: "/agents", label: "Agents", icon: BotIcon },
 ];
-
-function MainNav({ active, className }: { active: Section; className?: string }) {
-  return (
-    <nav aria-label="Main" className={cn("flex gap-0.5 rounded-[10px] bg-secondary p-[3px]", className)}>
-      {NAV.map((n) => (
-        <Link
-          key={n.href}
-          to={n.href}
-          aria-current={active === n.id ? "page" : undefined}
-          className={cn(
-            "flex-1 rounded-lg px-3.5 py-1.5 text-center text-sm text-muted-foreground transition-colors hover:text-foreground sm:flex-none",
-            active === n.id && "bg-card font-medium text-foreground shadow-xs",
-          )}
-        >
-          {n.label}
-        </Link>
-      ))}
-    </nav>
-  );
-}
 
 function AccountMenu({ user, version, billing }: { user: NonNullable<Shell["user"]>; version: string; billing?: string | null }) {
   const [theme, setTheme] = useState<ThemeChoice>("system");
   useEffect(() => setTheme(getChoice()), []);
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger
-        aria-label={`Account menu: ${user.login}`}
-        className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-primary text-xs font-semibold text-primary-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-      >
-        {user.avatar_url ? <img src={user.avatar_url} alt="" className="size-full object-cover" /> : initials(user.name ?? user.login)}
+      <DropdownMenuTrigger aria-label={`Account menu: ${user.login}`} className={cn(navItem, "h-9 w-full text-left")}>
+        <span className="grid size-6 shrink-0 place-items-center overflow-hidden rounded-full bg-sidebar-accent text-[10px] font-semibold text-sidebar-accent-foreground">
+          {user.avatar_url ? <img src={user.avatar_url} alt="" className="size-full object-cover" /> : initials(user.name ?? user.login)}
+        </span>
+        <span className="min-w-0 flex-1 truncate">{user.name ?? user.login}</span>
+        <ChevronsUpDownIcon />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent side="top" align="start" className="w-56">
         <DropdownMenuGroup>
           <DropdownMenuLabel>
             <span className="block font-medium text-foreground">{user.name ?? user.login}</span>
@@ -160,10 +143,10 @@ function WorkspaceMenu({ workspace }: { workspace: NonNullable<Shell["workspace"
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label="Switch workspace"
-        className="flex h-8 max-w-[220px] items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-sm font-semibold text-sidebar-accent-foreground outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring"
       >
-        <span className="truncate">{workspace.current ?? "No workspace"}</span>
-        <ChevronsUpDownIcon className="size-3.5 shrink-0" />
+        <span className="flex-1 truncate text-left">{workspace.current ?? "No workspace"}</span>
+        <ChevronsUpDownIcon className="size-3.5 shrink-0 text-sidebar-muted" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-60">
         <DropdownMenuGroup>
@@ -215,68 +198,133 @@ export function useCommandMenu(): [boolean, (o: boolean) => void] {
   return [open, setOpen];
 }
 
-export function TopBar({ shell, active }: { shell: Shell; active: Section }) {
-  const [open, setOpen] = useCommandMenu();
-  // Someone in no workspace yet has nowhere to go but making one: no sections, search or keys.
+
+const navItem =
+  "flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] font-medium text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-sidebar-muted aria-[current=page]:[&_svg]:text-sidebar-primary";
+
+/** Everything the sidebar holds: workspace, search, sections, the workspace's projects, keys and account. */
+function SidebarBody({ shell, active, project, onSearch }: { shell: Shell; active: Section; project?: string | null; onSearch: () => void }) {
+  // Someone in no workspace yet has nowhere to go but making one: no sections, search, projects or keys.
   const away = shell.workspace?.current === null;
+  const named = shell.projects.filter((p) => p.name !== null).slice(0, 12);
+  const loose = shell.projects.find((p) => p.name === null);
   return (
-    <header className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3.5 sm:px-8">
-      <Link to="/" className="flex items-center gap-2.5 text-[15px] font-semibold">
-        <Logo />
-        {shell.site.name}
-      </Link>
-      {shell.workspace && <WorkspaceMenu workspace={shell.workspace} />}
-      {!away && <MainNav active={active} className="order-last w-full sm:order-none sm:w-auto" />}
-      <div className="ml-auto flex items-center gap-2.5">
-        {!away && (
-          <>
-            <button
-              type="button"
-              onClick={() => setOpen(true)}
-              aria-label="Search pages"
-              className="flex h-9 items-center gap-2 rounded-lg border border-input bg-card px-2.5 text-muted-foreground transition-colors hover:text-foreground max-md:w-9 max-md:justify-center md:w-60"
-            >
-              <SearchIcon className="size-4 shrink-0" />
-              <span className="flex-1 text-left max-md:hidden">Search pages…</span>
-              <Kbd className="max-md:hidden">⌘K</Kbd>
-            </button>
-            <Link
-              to="/settings/keys"
-              aria-current={active === "keys" ? "page" : undefined}
-              className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-9 bg-card px-3 max-sm:hidden", active === "keys" && "border-primary text-primary")}
-            >
-              API keys
-            </Link>
-          </>
-        )}
+    <div className="flex h-full flex-col gap-0.5 p-2.5">
+      <div className="mb-2 flex h-9 items-center gap-2 px-1">
+        <Link to="/" className="flex min-w-0 items-center gap-2 rounded-md text-sm font-semibold text-sidebar-accent-foreground outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring">
+          <Logo className="size-6 rounded-md" />
+          {!shell.workspace && <span className="truncate">{shell.site.name}</span>}
+        </Link>
+        {shell.workspace && <WorkspaceMenu workspace={shell.workspace} />}
+      </div>
+      {!away && (
+        <>
+          <button
+            type="button"
+            onClick={onSearch}
+            aria-label="Search pages"
+            className="mb-3 flex h-8 items-center gap-2 rounded-md border border-sidebar-border bg-sidebar-field px-2 text-[13px] text-sidebar-muted outline-none transition-colors hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+          >
+            <SearchIcon className="size-3.5 shrink-0" />
+            <span className="flex-1 text-left">Search</span>
+            <Kbd className="border border-sidebar-border bg-transparent text-sidebar-muted">⌘K</Kbd>
+          </button>
+          <nav aria-label="Main" className="flex flex-col gap-0.5">
+            {NAV.map((n) => (
+              <Link key={n.href} to={n.href} aria-current={active === n.id && project === undefined ? "page" : undefined} className={navItem}>
+                <n.icon />
+                {n.label}
+              </Link>
+            ))}
+          </nav>
+          {(named.length > 0 || loose) && (
+            <nav aria-label="Projects" className="mt-5 flex min-h-0 flex-col gap-0.5">
+              <h2 className="px-2 pb-1 text-xs font-medium text-sidebar-muted">Projects</h2>
+              <div className="flex min-h-0 flex-col gap-0.5 overflow-y-auto">
+                {[...named, ...(loose ? [loose] : [])].map((p) => (
+                  <ProjectLink key={p.name ?? "~none"} name={p.name} aria-current={project !== undefined && project === p.name ? "page" : undefined} className={navItem}>
+                    <ProjectSwatch name={p.name} />
+                    <span className="min-w-0 flex-1 truncate font-normal">{p.name ?? "No project"}</span>
+                    <span className="text-xs font-normal tabular-nums text-sidebar-muted">{p.pages}</span>
+                  </ProjectLink>
+                ))}
+              </div>
+            </nav>
+          )}
+        </>
+      )}
+      <div className="mt-auto flex flex-col gap-0.5 border-t border-sidebar-border pt-2">
         {shell.update && (
           // Admins only: opens the update screen, with the notes and the Update button.
           <Link
             to="/settings/updates"
             aria-current={active === "updates" ? "page" : undefined}
             title={`openartifactd ${shell.update.version} is out. You run ${shell.site.version}.`}
-            className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-9 gap-1.5 border-primary/40 bg-card px-3 text-primary")}
+            className={cn(navItem, "text-sidebar-primary [&_svg]:text-sidebar-primary")}
           >
-            <ArrowUpCircleIcon className="size-4" />
-            <span className="max-sm:hidden">{`${shell.update.version} available`}</span>
+            <ArrowUpCircleIcon />
+            {`${shell.update.version} available`}
+          </Link>
+        )}
+        {!away && (
+          <Link to="/settings/keys" aria-current={active === "keys" ? "page" : undefined} className={navItem}>
+            <KeyRoundIcon />
+            API keys
           </Link>
         )}
         {shell.user && <AccountMenu user={shell.user} version={shell.site.version} billing={shell.billing} />}
       </div>
-      <CommandMenu open={open} onOpenChange={setOpen} />
-      <form method="post" action="/logout" id="oa-logout" hidden />
-    </header>
+    </div>
   );
 }
 
-/** Top bar, the screen, and the toast area. */
-export function AppShell({ shell, active, children, bare }: { shell: Shell; active: Section; children: ReactNode; bare?: boolean }) {
+/**
+ * The app frame: a pine sidebar beside the screen on wide screens; on phones, a slim bar whose menu button opens
+ * the same sidebar as a drawer. `project` marks the open project in the sidebar (undefined: none).
+ */
+export function AppShell({ shell, active, project, children, bare }: { shell: Shell; active: Section; project?: string | null; children: ReactNode; bare?: boolean }) {
+  const [open, setOpen] = useCommandMenu();
+  const [drawer, setDrawer] = useState(false);
+  const search = () => {
+    setDrawer(false);
+    setOpen(true);
+  };
   return (
     <TooltipProvider>
-      <div className="min-h-svh">
-        {!bare && <TopBar shell={shell} active={active} />}
-        {children}
-      </div>
+      {bare ? (
+        <div className="min-h-svh">{children}</div>
+      ) : (
+        <div className="flex min-h-svh">
+          <aside aria-label="Sidebar" className="sticky top-0 hidden h-svh w-60 shrink-0 bg-sidebar text-sidebar-foreground md:block">
+            <SidebarBody shell={shell} active={active} project={project} onSearch={search} />
+          </aside>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="sticky top-0 z-30 flex h-12 items-center gap-2 bg-sidebar px-2 text-sidebar-foreground md:hidden">
+              <Sheet open={drawer} onOpenChange={setDrawer}>
+                <SheetTrigger aria-label="Open menu" className="grid size-10 place-items-center rounded-md outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring">
+                  <MenuIcon className="size-5" />
+                </SheetTrigger>
+                <SheetContent side="left" showCloseButton={false} className="w-72 border-sidebar-border bg-sidebar p-0 text-sidebar-foreground">
+                  <SheetTitle className="sr-only">Menu</SheetTitle>
+                  <SidebarBody shell={shell} active={active} project={project} onSearch={search} />
+                </SheetContent>
+              </Sheet>
+              <Link to="/" className="flex items-center gap-2 text-sm font-semibold text-sidebar-accent-foreground">
+                <Logo className="size-6 rounded-md" />
+                {shell.workspace?.current ?? shell.site.name}
+              </Link>
+              {shell.workspace?.current !== null && (
+                <button type="button" onClick={search} aria-label="Search pages" className="ml-auto grid size-10 place-items-center rounded-md outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring">
+                  <SearchIcon className="size-5" />
+                </button>
+              )}
+            </div>
+            <div className="min-w-0 flex-1">{children}</div>
+          </div>
+        </div>
+      )}
+      {!bare && shell.workspace?.current !== null && <CommandMenu open={open} onOpenChange={setOpen} />}
+      <form method="post" action="/logout" id="oa-logout" hidden />
       <Toaster position="bottom-center" />
     </TooltipProvider>
   );

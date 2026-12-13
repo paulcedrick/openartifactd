@@ -45,3 +45,8 @@ export function bars(id: string): number[] {
   const h = hash(id + "bars");
   return [40 + (h % 45), 55 + ((h >>> 8) % 40), 35 + ((h >>> 16) % 55)];
 }
+
+/** A small solid colour for a project's marker square in lists and the sidebar (grey for no project). */
+export function swatchColor(name: string | null): string {
+  return name === null ? "#8a9a93" : hueFor(name).ac;
+}

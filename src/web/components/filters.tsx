@@ -47,7 +47,7 @@ export function SearchBox({ value, label, placeholder, base }: { value?: string;
         go(v, false);
       }}
     >
-      <InputGroup className="h-10 bg-card">
+      <InputGroup className="h-9 bg-card">
         <InputGroupAddon>
           <SearchIcon />
         </InputGroupAddon>
@@ -88,14 +88,14 @@ export function CheckList({
   const navigate = useNavigate();
   if (!items.length) return null;
   return (
-    <fieldset className="flex flex-col gap-0.5">
-      <legend className="mb-1 font-semibold">{title}</legend>
+    <fieldset className="flex flex-col">
+      <legend className="mb-1.5 text-xs font-semibold text-muted-foreground">{title}</legend>
       {items.map((it) => (
-        <label key={it.value} className="flex cursor-pointer items-center gap-2.5 rounded-md py-1.5 hover:text-primary">
+        <label key={it.value} className="flex h-8 cursor-pointer items-center gap-2.5 rounded-md text-[13px] hover:text-foreground/70">
           <Checkbox checked={checked.includes(it.value)} onCheckedChange={() => void navigate({ to: ".", search: searchFor(it.value) as never })} aria-label={it.label} />
-          {avatars && <AgentAvatar name={it.value} size={20} ring="" />}
+          {avatars && <AgentAvatar name={it.value} size={18} ring="" />}
           <span className="min-w-0 flex-1 truncate">{it.label}</span>
-          <span className="text-muted-foreground/70 tabular-nums">{it.count}</span>
+          <span className="font-mono text-xs text-muted-foreground tabular-nums">{it.count}</span>
         </label>
       ))}
     </fieldset>
@@ -119,25 +119,25 @@ export function TagChips({
   allTags?: boolean;
 }) {
   if (!tags.length) return null;
-  const chip = "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[13px] transition-colors hover:border-primary";
+  const chip = "inline-flex h-6 items-center gap-1 rounded-[5px] border bg-card px-2 text-xs transition-colors hover:border-foreground/40";
   return (
     <div className="flex flex-col gap-2">
       <span className="flex items-baseline justify-between gap-2">
-        <span className="font-semibold">{title}</span>
+        <span className="text-xs font-semibold text-muted-foreground">{title}</span>
         {allTags && (
-          <Link to="/tags" className="text-[13px] text-primary hover:underline">
+          <Link to="/tags" className="text-xs text-primary hover:underline">
             All tags
           </Link>
         )}
       </span>
       <div className="flex flex-wrap gap-1.5">
-        <SearchLink search={allSearch} aria-current={!selected.length ? "true" : undefined} className={cn(chip, !selected.length && "border-foreground bg-foreground text-background")}>
+        <SearchLink search={allSearch} aria-current={!selected.length ? "true" : undefined} className={cn(chip, !selected.length && "border-primary bg-primary text-primary-foreground")}>
           All
         </SearchLink>
         {tags.map(([t, n]) => {
           const on = selected.includes(t);
           return (
-            <SearchLink key={t} search={searchFor(t)} aria-current={on ? "true" : undefined} className={cn(chip, on && "border-foreground bg-foreground text-background")}>
+            <SearchLink key={t} search={searchFor(t)} aria-current={on ? "true" : undefined} className={cn(chip, on && "border-primary bg-primary text-primary-foreground")}>
               #{t} <span className={on ? "opacity-70" : "text-muted-foreground/70"}>{n}</span>
             </SearchLink>
           );
@@ -149,9 +149,9 @@ export function TagChips({
 
 export function ActiveFilter({ label, clear }: { label: string; clear: Search }) {
   return (
-    <span className="inline-flex h-8 items-center gap-1 rounded-full bg-secondary pr-1 pl-3 text-[13px]">
+    <span className="inline-flex h-7 items-center gap-1 rounded-md border bg-card pr-1 pl-2.5 text-[13px]">
       {label}
-      <SearchLink search={clear} aria-label={`Clear: ${label}`} className="grid size-6 place-items-center rounded-full hover:bg-background">
+      <SearchLink search={clear} aria-label={`Clear: ${label}`} className="grid size-5 place-items-center rounded-[4px] text-muted-foreground hover:bg-secondary hover:text-foreground">
         <XIcon className="size-3.5" />
       </SearchLink>
     </span>
