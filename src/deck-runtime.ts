@@ -87,7 +87,7 @@ html.deck-run section[data-id] { position: absolute !important; left: 0 !importa
   html.deck-all #deck-stage { position: static; width: auto; height: auto; transform: none; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
   html.deck-all .deck-wrap { position: relative; overflow: hidden; border-radius: 6px; cursor: pointer; }
   html.deck-all .deck-wrap section[data-id] { transform-origin: 0 0; }
-  html.deck-all .deck-pn { position: absolute; right: 6px; bottom: 4px; font: 11px/1 var(--d-font); color: var(--d-muted); }
+  html.deck-all .deck-pn { position: absolute; right: 6px; bottom: 4px; padding: 2px 5px; border-radius: 4px; background: var(--d-surface); font: 11px/1 var(--d-font); color: var(--d-muted); }
   html.deck-all .deck-note { font: 14px/1.45 var(--d-font); color: var(--d-ink); background: var(--d-surface); border: 1px solid var(--d-line); border-radius: 6px; padding: 8px 10px; margin: -2px 0 6px; white-space: pre-wrap; }
 }
 @media print {
@@ -180,8 +180,11 @@ export const DECK_JS = `
     slides.forEach(function (s, i) {
       var wrap = document.createElement("div"); wrap.className = "deck-wrap";
       wrap.appendChild(s);
-      var pn = document.createElement("span"); pn.className = "deck-pn"; pn.textContent = (i + 1) + " / " + count;
-      wrap.appendChild(pn);
+      // Slides without a footer (title, section, or footers off) get their number here; the rest already show it.
+      if (!s.querySelector(".deck-foot")) {
+        var pn = document.createElement("span"); pn.className = "deck-pn"; pn.textContent = (i + 1) + " / " + count;
+        wrap.appendChild(pn);
+      }
       stage.appendChild(wrap);
       if (meta[i].notes && qs.has("notes")) {
         var nt = document.createElement("div"); nt.className = "deck-note"; nt.textContent = meta[i].notes;

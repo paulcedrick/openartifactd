@@ -39,9 +39,9 @@ export default function Presenter(props: ViewerProps) {
         go(e.data.n, "channel");
       }
     };
-    // Whoever is presenting already says where they are; a fresh viewer follows us instead.
+    // The audience window says where it is, and we follow. We don't announce our own slide on opening: after a
+    // reload, ours is the one in the address, from when the window first opened, and would pull the audience back.
     ch.postMessage({ type: "hello" });
-    ch.postMessage({ type: "at", n: nRef.current });
     return () => ch.close();
   }, [a.id, go]);
 

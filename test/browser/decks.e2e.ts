@@ -98,6 +98,12 @@ test("the presenter window shows the notes and moves with the audience window, b
   await p.keyboard.press("End");
   expect(await until(() => notes.textContent(), "Ask for the go-ahead.")).toBe("Ask for the go-ahead.");
   expect(await until(() => presenter.getByText("End of the deck").isVisible(), true)).toBe(true);
+
+  // Reloading the presenter (its address still says slide 1) picks up where the audience is, and leaves it there.
+  await presenter.reload();
+  expect(await until(() => notes.textContent(), "Ask for the go-ahead.")).toBe("Ask for the go-ahead.");
+  await p.waitForTimeout(500);
+  expect(await counter(p).textContent()).toBe("4 / 4");
   await p.close();
   await presenter.close();
 }, 30_000);
