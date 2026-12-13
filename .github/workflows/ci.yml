@@ -32,6 +32,31 @@ jobs:
       - name: Trial and install script
         run: ./install-check
 
+  # Decks in a real browser (test/browser): ?slide= links and keys in the viewer, the presenter window kept in
+  # step, and the PDF. The runner's own Chrome drives them; the rest of the suite runs in ./check above.
+  browser:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: check
+          POSTGRES_DB: artifacts_test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - name: Decks in Chrome
+        env:
+          TEST_DATABASE_URL: postgres://postgres:check@localhost:5432/artifacts_test
+          CHROMIUM_PATH: /usr/bin/google-chrome
+        run: bun test ./test/browser/decks.e2e.ts
+
   # Merging a version change releases it (docs/releasing.md): the version must be new and come with its notes.
   release:
     if: github.event_name == 'pull_request'

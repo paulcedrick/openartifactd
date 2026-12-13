@@ -59,6 +59,8 @@ async function world() {
   const image = new FormData();
   image.set("file", new File([`not really a png, ${MARK}`], "pic.png", { type: "image/png" }));
   const { url: imageUrl } = (await (await req(`/api/docs/${doc.id}/files`, { method: "POST", body: image, headers: { cookie: yukiCookie, origin: APP } })).json()) as { url: string };
+  const deck = (await (await req("/api/decks", json({ html: `<section><h1>${MARK} deck</h1><aside class="notes">kiwi ${MARK} notes</aside></section>`, project: `${MARK}-proj` }, yukiKey))).json()) as { id: string };
+  const slide = ((await (await req(`/api/decks/${deck.id}`, { headers: { authorization: `Bearer ${yukiKey}` } })).json()) as { slides: { id: string; hash: string }[] }).slides[0]!;
   const [{ id: keyId }] = await db`select id::int as id from api_keys where label = ${`${MARK}-agent`}`;
   const [{ id: inviteId }] = await db`select id::int as id from account_links where kind = 'invite'`;
 
@@ -74,7 +76,7 @@ async function world() {
     w2: w2.id,
     yuki: { cookie: yukiCookie, key: yukiKey } as Who,
     mallory: { cookie: malloryCookie, key: malloryKey } as Who,
-    ids: { page: page.id, doc: doc.id, block: block.id, hash: block.hash, thread: thread.thread, key: keyId, invite: inviteId, member: Number(member.id), removed: Number(removed.id) },
+    ids: { page: page.id, doc: doc.id, deck: deck.id, slide: slide.id, slideHash: slide.hash, block: block.id, hash: block.hash, thread: thread.thread, key: keyId, invite: inviteId, member: Number(member.id), removed: Number(removed.id) },
     imagePath: new URL(imageUrl).pathname,
     inviteToken: invite.link.split("/").pop()!,
   };
@@ -96,7 +98,7 @@ async function snapshot(ctx: Ctx) {
     members: await db`select user_id, role, removed_at from memberships where workspace_id = ${W1} order by user_id`,
     workspace: await db`select name, slug from workspaces where id = ${W1}`,
     image: (await ctx.req(ctx.imagePath, { headers: { cookie: ctx.yuki.cookie } })).status,
-    files: [...(await makeStorage(ctx.cfg.storage).list(`a/${ids.page}/`)), ...(await makeStorage(ctx.cfg.storage).list(`a/${ids.doc}/`))],
+    files: [...(await makeStorage(ctx.cfg.storage).list(`a/${ids.page}/`)), ...(await makeStorage(ctx.cfg.storage).list(`a/${ids.doc}/`)), ...(await makeStorage(ctx.cfg.storage).list(`a/${ids.deck}/`))],
   };
 }
 
@@ -121,6 +123,8 @@ const ROUTES: Record<string, Row> = {
     { call: page(() => "/everything?q=kiwi"), reads: true },
     { call: page((c) => `/a/${c.ids.page}`), reads: true },
     { call: page((c) => `/a/${c.ids.doc}`), reads: true },
+    { call: page((c) => `/a/${c.ids.deck}?slide=1`), reads: true },
+    { call: page((c) => `/a/${c.ids.deck}/present`), reads: true },
     { call: page(() => "/agents"), reads: true },
     { call: page(() => "/settings/keys"), reads: true },
     { call: page(() => "/settings/people"), reads: true },
@@ -178,6 +182,9 @@ const ROUTES: Record<string, Row> = {
       },
     },
   ],
+  "GET /api/decks/:id": [{ call: get((c) => `/api/decks/${c.ids.deck}`), reads: true }],
+  "POST /api/decks": [{ call: post(() => "/api/decks", () => ({ html: "<section><h1>Mallory's deck</h1></section>" })) }],
+  "POST /api/decks/:id/edits": [{ call: post((c) => `/api/decks/${c.ids.deck}/edits`, (c) => ({ ops: [{ op: "delete", id: c.ids.slide, if_hash: c.ids.slideHash }] })) }],
   "GET /docs/:id/files/:name": [{ call: (who, c) => c.req(c.imagePath, { headers: { cookie: who.cookie } }), reads: true }],
   "GET /collab/:id": [{ call: (who, c) => c.req(`/collab/${c.ids.doc}`, { headers: { cookie: who.cookie, origin: APP } }) }],
   "OPTIONS /.well-known/oauth-protected-resource": { reason: "MCP sign-in metadata: the same for everyone." },
@@ -217,6 +224,9 @@ const TOOLS: Record<string, Row> = {
   add_comment: [{ call: tool("add_comment", (c) => ({ id: c.ids.doc, block: c.ids.block, markdown: "mine" })) }],
   reply_comment: [{ call: tool("reply_comment", (c) => ({ id: c.ids.doc, thread: c.ids.thread, markdown: "mine" })) }],
   resolve_comment: [{ call: tool("resolve_comment", (c) => ({ id: c.ids.doc, thread: c.ids.thread })) }],
+  create_deck: [{ call: tool("create_deck", () => ({ html: "<section><h1>Mallory's deck</h1></section>" })) }],
+  read_deck: [{ call: tool("read_deck", (c) => ({ id: c.ids.deck })), reads: true }],
+  edit_deck: [{ call: tool("edit_deck", (c) => ({ id: c.ids.deck, ops: [{ op: "notes", id: c.ids.slide, if_hash: c.ids.slideHash, notes: "mine" }] })) }],
 };
 
 /** Every screen function in src/web/server/data.ts. */

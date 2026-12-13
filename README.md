@@ -50,7 +50,8 @@ no wildcard: [self-hosting](#self-hosting) has the details.
 
 - **Publish from anything.** An MCP server with tools for pages (`publish_artifact`,
   `start_upload`, `read_artifact`, `list_artifacts`, `get_artifact`, `delete_artifact`, `list_tags`, `update_artifact`) and docs (`create_doc`,
-  `read_doc`, `edit_doc`, and `list_comments`, `add_comment`, `reply_comment`, `resolve_comment`), plus a small HTTP API for scripts and CI.
+  `read_doc`, `edit_doc`, and `list_comments`, `add_comment`, `reply_comment`, `resolve_comment`), slide decks
+  (`create_deck`, `read_deck`, `edit_deck`), plus a small HTTP API for scripts and CI.
 - **Better pages from every agent.** The MCP server's `guide` tool gives agents design rules before they
   publish: pick the visual by what's being explained, TL;DR first, diagrams over paragraphs, check the page in
   a browser first. It is brand-neutral; set `HOUSE_STYLE` to add your own colours and rules.
@@ -60,6 +61,12 @@ no wildcard: [self-hosting](#self-hosting) has the details.
   versions too: each agent edit, each "Save version", and after 10 quiet minutes. People and
   agents comment on words in a doc and reply in threads; an old version shows what changed since
   the one before and can be restored; docs export to Markdown and print or save as PDF.
+- **Slide decks in HTML.** A deck is a page whose slides are `<section>`s, with speaker notes in
+  `<aside class="notes">` and ten layouts the `guide` tool's `slides` topic describes. The viewer shows one
+  slide at a time with arrow keys and a link to each slide, presents full screen, opens a presenter window
+  (notes, next slide, timer) that stays in step with the audience, shows every slide in a grid, stacks them
+  with notes on a phone, and prints one slide per PDF page. Agents change one slide at a time with `edit_deck`;
+  each slide keeps its id through edits.
 - **Pages don't go through the model twice.** `start_upload` hands the agent a one-time
   upload link, so it sends files from disk with curl, and its shell never sees the API key.
 - **Versions.** Each publish to an existing id is a new version; the viewer keeps the history.
@@ -239,6 +246,16 @@ curl -X POST https://artifacts.example.com/api/docs/<id>/comments -H "Authorizat
 curl -X POST https://artifacts.example.com/api/docs/<id>/restore -H "Authorization: Bearer $OA_KEY" \
   -H "content-type: application/json" -d '{"version":2}'
 curl -OJ "https://artifacts.example.com/api/docs/<id>/export.md?v=2" -H "Authorization: Bearer $OA_KEY"
+```
+
+Decks are pages with slides. `POST /api/decks {html, title?, theme?, project?, tags?}` makes one (or publish with
+`kind=deck`), `GET /api/decks/<id>` returns its slides with ids and hashes, and edits are ops on slides, as
+`edit_deck` describes:
+
+```bash
+curl -X POST https://artifacts.example.com/api/decks/<id>/edits -H "Authorization: Bearer $OA_KEY" \
+  -H "content-type: application/json" \
+  -d '{"note":"Owners","ops":[{"op":"insert","html":"<section data-layout=\"bullets\"><h2>Owners</h2></section>"}]}'
 ```
 
 Replies go to `POST /api/docs/<id>/comments/<thread>/replies {markdown}` and

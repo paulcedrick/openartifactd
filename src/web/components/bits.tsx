@@ -8,7 +8,7 @@ import { avatarColor, bars, pageVars, projectVars } from "@/lib/colors";
 import { ago, atLeast, initials } from "@/lib/format";
 import { readLayout, saveLayout, type Layout } from "@/lib/urls";
 import { PageLink, SearchLink } from "./links";
-import type { Page, Sort } from "@/types";
+import type { Kind, Page, Sort } from "@/types";
 
 export function AgentAvatar({ name, size = 22, ring, className }: { name: string; size?: number; ring?: string; className?: string }) {
   return (
@@ -34,9 +34,10 @@ export function AvatarStack({ names, size = 22, ring }: { names: string[]; size?
 }
 
 /** The abstract page preview used on cards and rows, tinted per page. */
-export function PageThumb({ id, version, className, compact, kind }: { id: string; version?: number; className?: string; compact?: boolean; kind?: "page" | "doc" }) {
+export function PageThumb({ id, version, className, compact, kind }: { id: string; version?: number; className?: string; compact?: boolean; kind?: Kind }) {
   const [a, b, c] = bars(id);
   if (kind === "doc") return <DocThumb id={id} version={version} className={className} compact={compact} />;
+  if (kind === "deck") return <DeckThumb id={id} version={version} className={className} compact={compact} />;
   return (
     <span style={pageVars(id)} className={cn("relative flex flex-col gap-2 bg-(--tint) dark:bg-(--tint-d)", compact ? "gap-1 p-2" : "p-4", className)} aria-hidden="true">
       <span className={cn("block w-1/2 rounded-[3px] bg-(--ink) dark:bg-(--ink-d)", compact ? "h-1.5" : "h-2.5")} />
@@ -67,6 +68,30 @@ function DocThumb({ id, version, className, compact }: { id: string; version?: n
           <span key={i} className={cn("block rounded-[2px] bg-stone-200 dark:bg-white/20", compact ? "h-[3px]" : "h-1.5")} style={{ width: `${w}%` }} />
         ))}
         {!compact && <span className="block h-1.5 w-[70%] rounded-[2px] bg-stone-200 dark:bg-white/20" />}
+      </span>
+      {version !== undefined && (
+        <span className="absolute top-2.5 right-2.5 rounded-md bg-white px-1.5 py-0.5 font-mono text-xs font-medium text-stone-900 dark:bg-stone-900 dark:text-stone-100">v{version}</span>
+      )}
+    </span>
+  );
+}
+
+/** A deck's preview: a 16:9 slide with a heading and a bar or two, over the next slide's edge, tinted per deck. */
+function DeckThumb({ id, version, className, compact }: { id: string; version?: number; className?: string; compact?: boolean }) {
+  const [a, b] = bars(id + "deck");
+  return (
+    <span style={pageVars(id)} className={cn("relative grid place-items-center bg-(--tint) dark:bg-(--tint-d)", compact ? "p-1.5" : "p-4", className)} aria-hidden="true">
+      <span className="relative aspect-video max-h-full w-[86%]">
+        <span className={cn("absolute inset-0 translate-x-[5%] translate-y-[7%] bg-white/60 dark:bg-white/10", compact ? "rounded-[3px]" : "rounded-md")} />
+        <span className={cn("absolute inset-0 flex flex-col justify-center bg-white shadow-[0_1px_3px_rgba(0,0,0,.08)] dark:bg-stone-800", compact ? "gap-[3px] rounded-[3px] px-1.5" : "gap-2 rounded-md px-[9%]")}>
+          <span className={cn("block w-3/5 rounded-[2px] bg-(--ink) dark:bg-(--ink-d)", compact ? "h-1" : "h-2.5")} />
+          <span className={cn("block rounded-[2px] bg-stone-200 dark:bg-white/20", compact ? "h-[3px]" : "h-1.5")} style={{ width: `${40 + (a! % 35)}%` }} />
+          <span className={cn("flex items-end gap-[6%]", compact ? "mt-0.5 h-2" : "mt-1 h-[28%]")}>
+            <span className="block w-[14%] rounded-[2px] bg-(--ac)" style={{ height: `${a}%` }} />
+            <span className="block w-[14%] rounded-[2px] bg-stone-200 dark:bg-white/20" style={{ height: `${b}%` }} />
+            <span className="block w-[14%] rounded-[2px] bg-stone-200 dark:bg-white/20" style={{ height: `${Math.max(20, (a! + b!) / 2)}%` }} />
+          </span>
+        </span>
       </span>
       {version !== undefined && (
         <span className="absolute top-2.5 right-2.5 rounded-md bg-white px-1.5 py-0.5 font-mono text-xs font-medium text-stone-900 dark:bg-stone-900 dark:text-stone-100">v{version}</span>

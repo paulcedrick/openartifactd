@@ -7,6 +7,7 @@ import { isLimitError } from "./extension.ts";
 import { fromJson } from "./publish-input.ts";
 import { fileKey, type Storage } from "./storage.ts";
 import { DocEditError, type Docs, type Op } from "./docs.ts";
+import { DeckEditError, THEMES, type DeckOp, type Decks, type SlideView } from "./decks.ts";
 import type { ThreadView } from "./doc-comments.ts";
 import { UPLOAD_TTL_MINUTES, type UploadMeta, type Uploads } from "./uploads.ts";
 import { GUIDE_TOPICS, guideText, type GuideTopic } from "./guide.ts";
@@ -31,6 +32,18 @@ const fileSchema = {
   required: ["path", "content"],
 };
 
+const KIND_PARAM = {
+  type: "string",
+  enum: ["page", "deck"],
+  description: 'deck: the HTML is a slide show, one <section> per slide (read guide topic "slides"). Default page. Only for a new artifact.',
+};
+
+const TAGS_PARAM = {
+  type: "array",
+  items: { type: "string" },
+  description: "A few lowercase tags, like managed-cloud. Reuse tags that exist (list_tags): usually one for the feature or ticket and one for the kind of page (plan, design-options, walkthrough, research, deck).",
+};
+
 /** Tool definitions. `site` is the instance name, so agents know where their pages go. */
 export const tools = (site: string) => [
   {
@@ -45,7 +58,7 @@ export const tools = (site: string) => [
         topic: {
           type: "string",
           enum: [...GUIDE_TOPICS],
-          description: "pages: when and how to make one; design: visual by content type, first screen, layout, type, colours, what to avoid, house style; ui: tools, dashboards and interactive pages; diagrams: drawing them in SVG; check: looking at the page before publishing. Default: all of it.",
+          description: "pages: when and how to make one; design: visual by content type, first screen, layout, type, colours, what to avoid, house style; ui: tools, dashboards and interactive pages; diagrams: drawing them in SVG; check: looking at the page before publishing; slides: decks (create_deck), their layouts and sizes. Default: all of it except slides.",
         },
       },
     },
@@ -64,6 +77,7 @@ export const tools = (site: string) => [
         html: { type: "string", description: "Full HTML of a single-page artifact." },
         files: { type: "array", items: fileSchema, description: "Several files instead of `html`." },
         id: { type: "string", description: "Existing artifact id, to publish a new version of it." },
+        kind: KIND_PARAM,
         project: { type: "string", description: "Project it belongs to, usually the repo or product name." },
         tags: {
           type: "array",
@@ -87,6 +101,7 @@ export const tools = (site: string) => [
       properties: {
         title: { type: "string", description: "Short name shown in the index. Defaults to the page's <title>." },
         id: { type: "string", description: "Existing artifact id, to publish a new version of it." },
+        kind: KIND_PARAM,
         project: { type: "string", description: "Project it belongs to, usually the repo or product name." },
         tags: {
           type: "array",
@@ -130,7 +145,7 @@ export const tools = (site: string) => [
         project: { type: "string" },
         tag: { type: "string" },
         tags: { type: "array", items: { type: "string" }, description: "Only artifacts that have every one of these tags." },
-        kind: { type: "string", enum: ["page", "doc"], description: "Only pages (HTML) or only docs (live documents)." },
+        kind: { type: "string", enum: ["page", "doc", "deck"], description: "Only pages (HTML), only docs (live documents) or only decks (slides)." },
         limit: { type: "number", description: "Default 20, at most 100." },
       },
     },
@@ -278,7 +293,78 @@ export const tools = (site: string) => [
     description: "Resolve a comment thread on a doc once it is dealt with (or reopen it with resolved: false).",
     inputSchema: { type: "object", properties: { id: { type: "string" }, thread: { type: "string" }, resolved: { type: "boolean", description: "Default true." } }, required: ["id", "thread"] },
   },
+  {
+    name: "create_deck",
+    description:
+      `Create a deck on ${site}: slides people present full screen, with speaker notes, a presenter window, a slide grid, phone reading and PDF. ` +
+      'Read guide topic "slides" first. Write each slide as a <section>, pick a built-in layout with data-layout, and put speaker notes in <aside class="notes"> inside it. ' +
+      "Slides are 1920x1080; the theme and the runtime are added when the deck is shown, so write only the slides (and any CSS of your own). " +
+      "Returns the deck's link and id. Change it later with read_deck and edit_deck.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        html: { type: "string", description: 'The slides: <section data-layout="title"><h1>…</h1><aside class="notes">…</aside></section><section>…</section>. A whole HTML document works too.' },
+        title: { type: "string", description: "The deck's title, shown in footers and the index. Defaults to the <title>, else the first slide's heading." },
+        theme: { type: "string", enum: [...THEMES], description: "paper (light, the default) or ink (dark)." },
+        css: { type: "string", description: "CSS of your own, applied over the theme: --d-accent, --d-font and the other --d- colours, or rules for a slide." },
+        project: { type: "string", description: "Project it belongs to, usually the repo or product name." },
+        tags: TAGS_PARAM,
+        note: { type: "string", description: "Note for the first version." },
+      },
+      required: ["html"],
+    },
+  },
+  {
+    name: "read_deck",
+    description:
+      "Read a deck: every slide with its id, hash, layout, title, HTML and speaker notes (apart from the HTML), plus the deck's theme and CSS. " +
+      "Use the ids and hashes with edit_deck.",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, version: { type: "number", description: "Defaults to the latest version." } }, required: ["id"] },
+    _meta: { "anthropic/maxResultSizeChars": 500_000 },
+  },
+  {
+    name: "edit_deck",
+    description:
+      "Change slides without rewriting the deck. Read it first with read_deck. Ops run in order, all or none, and save one new version: " +
+      "insert {html, notes?, after?|before?} adds slides after or before a slide id, or at the end; " +
+      "replace {id, html, notes?, if_hash} rewrites a slide and keeps its id (notes left out stay as they were); " +
+      "delete {id, if_hash}; move {id, after?|before?}; notes {id, notes, if_hash} changes only the speaker notes; " +
+      "css {css} replaces the deck's CSS; set {title?, theme?}. " +
+      "Pass each slide's hash from read_deck as if_hash: if the slide changed since you read it, nothing is changed and the reply shows the slide as it is now.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        ops: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              op: { type: "string", enum: ["insert", "replace", "delete", "move", "notes", "css", "set"] },
+              id: { type: "string", description: "The slide to replace, delete, move or annotate." },
+              html: { type: "string", description: "One or more <section> slides, for insert and replace." },
+              notes: { type: "string", description: "Speaker notes as plain text; empty removes them." },
+              after: { type: "string", description: "Slide id to insert or move after." },
+              before: { type: "string", description: "Slide id to insert or move before." },
+              if_hash: { type: "string", description: "The slide's hash from read_deck." },
+              css: { type: "string", description: "The deck's whole CSS, for css." },
+              title: { type: "string", description: "New deck title, for set." },
+              theme: { type: "string", enum: [...THEMES], description: "For set." },
+            },
+            required: ["op"],
+          },
+        },
+        note: { type: "string", description: "What changed, shown in the deck's history." },
+      },
+      required: ["id", "ops"],
+    },
+  },
 ];
+
+/** One slide for agents: where it is, then its HTML and notes. */
+function slideText(s: SlideView, i?: number): string[] {
+  return [`[${s.id} · ${s.hash} · ${s.layout}]${i === undefined ? "" : ` slide ${i + 1}:`} ${s.title}`, s.html, ...(s.notes ? [`Notes: ${s.notes.replace(/\n/g, "\n  ")}`] : [])];
+}
 
 /** Threads as text for agents: where each is, and what was said. */
 function threadsText(threads: ThreadView[]): string[] {
@@ -295,6 +381,7 @@ const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 export type McpDeps = {
   artifacts: Artifacts;
   docs: Docs;
+  decks: Decks;
   uploads: Uploads;
   storage: Storage;
   appUrl: string;
@@ -342,6 +429,7 @@ export class McpServer {
             "Before your first page in a session, call guide and follow it: it says which visual fits the content, how to lay out the page, " +
             "the colours to use, and how to check the page before publishing. " +
             "For writing people will keep editing (plans, specs, notes), make a doc with create_doc and change it with read_doc and edit_doc. " +
+            'For slides to present, make a deck with create_deck (read guide topic "slides" first) and change it with read_deck and edit_deck. ' +
             "Reuse an artifact's id to publish a new version instead of creating duplicates. " +
             "Tag what you publish with tags that already exist (list_tags), and fix an artifact's tags with update_artifact. " +
             "When the page is already saved as files, use start_upload and curl instead of publish_artifact. " +
@@ -377,8 +465,8 @@ export class McpServer {
         const r = await this.artifacts.publish(ws, fromJson(args), actor);
         const url = `${this.appUrl}/a/${r.id}`;
         return text(
-          `${r.created ? "Published" : `Published version ${r.version} of`} ${url}`,
-          { id: r.id, version: r.version, url },
+          `${r.created ? "Published" : `Published version ${r.version} of`} ${url}${r.notice ? `\n${r.notice}` : ""}`,
+          { id: r.id, version: r.version, url, ...(r.notice ? { notice: r.notice } : {}) },
         );
       }
       if (name === "start_upload") return text(...(await this.startUpload(args, ws, actor)));
@@ -390,7 +478,7 @@ export class McpServer {
           project: typeof args.project === "string" ? args.project : undefined,
           tag: typeof args.tag === "string" ? args.tag : undefined,
           tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
-          kind: args.kind === "doc" || args.kind === "page" ? args.kind : undefined,
+          kind: args.kind === "doc" || args.kind === "page" || args.kind === "deck" ? args.kind : undefined,
           limit: Math.min(Number(args.limit ?? 20) || 20, 100),
         });
         const items = rows.map((a) => ({
@@ -403,7 +491,7 @@ export class McpServer {
           updated_at: a.updated_at,
           url: `${this.appUrl}/a/${a.id}`,
         }));
-        const lines = items.map((a) => `- ${a.title} (${a.kind === "doc" ? "doc, " : ""}id ${a.id}, v${a.version}${a.project ? `, ${a.project}` : ""}): ${a.url}`);
+        const lines = items.map((a) => `- ${a.title} (${a.kind === "page" ? "" : `${a.kind}, `}id ${a.id}, v${a.version}${a.project ? `, ${a.project}` : ""}): ${a.url}`);
         return text(lines.length ? lines.join("\n") : "No artifacts match.", { artifacts: items });
       }
       if (name === "list_tags") {
@@ -463,10 +551,57 @@ export class McpServer {
         const url = `${this.appUrl}/a/${r.id}`;
         return text(`Created ${url} (id ${r.id}). Read it with read_doc before editing it with edit_doc.`, { id: r.id, version: r.version, url });
       }
+      if (name === "create_deck") {
+        const r = await this.deps.decks.create(
+          ws,
+          {
+            html: typeof args.html === "string" ? args.html : "",
+            title: str(args.title),
+            theme: str(args.theme),
+            css: typeof args.css === "string" ? args.css : undefined,
+            project: args.project === undefined ? undefined : (str(args.project) ?? null),
+            tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
+            note: str(args.note) ?? null,
+          },
+          actor,
+        );
+        const url = `${this.appUrl}/a/${r.id}`;
+        const d = (await this.deps.decks.read(ws, r.id))!;
+        return text(
+          [`Created ${url} (deck ${r.id}, ${d.slides.length} slides). Present it from that link; read_deck gives the slide ids for edit_deck.`, ...(r.notice ? [r.notice] : []), "", ...d.slides.map((s, i) => `${i + 1}. [${s.id} · ${s.hash} · ${s.layout}] ${s.title}`)].join("\n"),
+          { id: r.id, version: r.version, url, slides: d.slides.map((s) => ({ id: s.id, hash: s.hash, layout: s.layout, title: s.title })) },
+        );
+      }
+      if (name === "read_deck" || name === "edit_deck") {
+        const a = await this.artifacts.get(ws, String(args.id ?? ""));
+        if (!a) return text(`No artifact with id ${args.id}.`, undefined, true);
+        if (a.kind !== "deck") return text(`${a.id} is a ${a.kind}, not a deck. ${a.kind === "doc" ? "Use read_doc and edit_doc." : "Use read_artifact, and publish a new version with start_upload."}`, undefined, true);
+        const url = `${this.appUrl}/a/${a.id}`;
+        if (name === "read_deck") {
+          const d = (await this.deps.decks.read(ws, a.id, args.version === undefined ? undefined : Number(args.version)))!;
+          const out = [
+            `${a.title} (deck ${a.id}), ${url}, version ${d.version} of ${a.latest_version}, theme ${d.theme}, ${d.slides.length} slides`,
+            "",
+            "Slides (id · hash · layout, then the slide's HTML and its speaker notes):",
+            ...d.slides.flatMap((s, i) => ["", ...slideText(s, i)]),
+            "",
+            d.css ? `===== Deck CSS (edit_deck css) =====\n${d.css}` : "Deck CSS: none (edit_deck css adds some).",
+            ...(d.head ? ["", `===== Also in <head> =====\n${d.head}`] : []),
+          ];
+          return text(out.join("\n"), { id: d.id, title: d.title, version: d.version, theme: d.theme, css: d.css, slides: d.slides });
+        }
+        const r = await this.deps.decks.edit(ws, a.id, (Array.isArray(args.ops) ? args.ops : []) as DeckOp[], actor, str(args.note) ?? null);
+        return text(`Saved version ${r.version} of ${url}: ${r.slides} slides${r.changed.length ? `, changed ${r.changed.join(", ")}` : ""}. Read it again with read_deck before the next edit.`, {
+          id: a.id,
+          version: r.version,
+          changed: r.changed,
+          url,
+        });
+      }
       if (name === "read_doc" || name === "edit_doc" || name.endsWith("_comment") || name === "list_comments") {
         const a = await this.artifacts.get(ws, String(args.id ?? ""));
         if (!a) return text(`No artifact with id ${args.id}.`, undefined, true);
-        if (a.kind !== "doc") return text(`${a.id} is a page, not a doc. Use read_artifact, and publish a new version with start_upload.`, undefined, true);
+        if (a.kind !== "doc") return text(`${a.id} is a ${a.kind}, not a doc. ${a.kind === "deck" ? "Use read_deck and edit_deck." : "Use read_artifact, and publish a new version with start_upload."}`, undefined, true);
         const url = `${this.appUrl}/a/${a.id}`;
         if (name === "read_doc") {
           const d = await this.deps.docs.read(ws, a.id);
@@ -504,6 +639,7 @@ export class McpServer {
       }
       return text(`Unknown tool: ${name}`, undefined, true);
     } catch (e) {
+      if (e instanceof DeckEditError) return text(e.slide ? [e.message, "", ...slideText(e.slide)].join("\n") : e.message, e.slide ? { slide: e.slide } : undefined, true);
       if (e instanceof DocEditError) {
         return text(e.block ? `${e.message}\n\n[${e.block.id} · ${e.block.hash}] ${e.block.markdown}` : e.message, e.block ? { block: e.block } : undefined, true);
       }
@@ -517,8 +653,11 @@ export class McpServer {
   private async startUpload(args: Record<string, unknown>, ws: WorkspaceId, actor: Actor): Promise<[string, unknown]> {
     const id = str(args.id)?.toLowerCase();
     if (id && !(await this.artifacts.get(ws, id))) throw new PublishError(`No artifact with id ${id}. Leave out id to publish a new one.`);
+    const kind = args.kind === undefined ? undefined : args.kind === "deck" || args.kind === "page" ? args.kind : null;
+    if (kind === null) throw new PublishError("kind is page or deck.");
     const meta: UploadMeta = {
       id,
+      kind,
       title: str(args.title),
       project: args.project === undefined ? undefined : (str(args.project) ?? null),
       tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,

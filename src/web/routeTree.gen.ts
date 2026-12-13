@@ -32,6 +32,7 @@ import { Route as SettingsWorkspaceRouteImport } from './routes/settings.workspa
 import { Route as SignupTokenRouteImport } from './routes/signup_.$token'
 import { Route as TTagRouteImport } from './routes/t.$tag'
 import { Route as WorkspacesNewRouteImport } from './routes/workspaces.new'
+import { Route as AIdPresentRouteImport } from './routes/a.$id_.present'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -148,6 +149,11 @@ const WorkspacesNewRoute = WorkspacesNewRouteImport.update({
   path: '/workspaces/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AIdPresentRoute = AIdPresentRouteImport.update({
+  id: '/a/$id_/present',
+  path: '/a/$id/present',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -173,6 +179,7 @@ export interface FileRoutesByFullPath {
   '/signup/$token': typeof SignupTokenRoute
   '/t/$tag': typeof TTagRoute
   '/workspaces/new': typeof WorkspacesNewRoute
+  '/a/$id/present': typeof AIdPresentRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -198,6 +205,7 @@ export interface FileRoutesByTo {
   '/signup/$token': typeof SignupTokenRoute
   '/t/$tag': typeof TTagRoute
   '/workspaces/new': typeof WorkspacesNewRoute
+  '/a/$id/present': typeof AIdPresentRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -224,6 +232,7 @@ export interface FileRoutesById {
   '/signup_/$token': typeof SignupTokenRoute
   '/t/$tag': typeof TTagRoute
   '/workspaces/new': typeof WorkspacesNewRoute
+  '/a/$id_/present': typeof AIdPresentRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -251,6 +260,7 @@ export interface FileRouteTypes {
     | '/signup/$token'
     | '/t/$tag'
     | '/workspaces/new'
+    | '/a/$id/present'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -276,6 +286,7 @@ export interface FileRouteTypes {
     | '/signup/$token'
     | '/t/$tag'
     | '/workspaces/new'
+    | '/a/$id/present'
   id:
     | '__root__'
     | '/'
@@ -301,6 +312,7 @@ export interface FileRouteTypes {
     | '/signup_/$token'
     | '/t/$tag'
     | '/workspaces/new'
+    | '/a/$id_/present'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -327,6 +339,7 @@ export interface RootRouteChildren {
   SignupTokenRoute: typeof SignupTokenRoute
   TTagRoute: typeof TTagRoute
   WorkspacesNewRoute: typeof WorkspacesNewRoute
+  AIdPresentRoute: typeof AIdPresentRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -492,6 +505,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspacesNewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/a/$id_/present': {
+      id: '/a/$id_/present'
+      path: '/a/$id/present'
+      fullPath: '/a/$id/present'
+      preLoaderRoute: typeof AIdPresentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -519,6 +539,7 @@ const rootRouteChildren: RootRouteChildren = {
   SignupTokenRoute: SignupTokenRoute,
   TTagRoute: TTagRoute,
   WorkspacesNewRoute: WorkspacesNewRoute,
+  AIdPresentRoute: AIdPresentRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -22,10 +22,13 @@ export type Shell = {
   now: number;
 };
 
+/** page: HTML files; doc: a live block document; deck: slides. */
+export type Kind = "page" | "doc" | "deck";
+
 /** Dates become strings in JSON; page props use these shapes. */
 export type Page = {
   id: string;
-  kind: "page" | "doc";
+  kind: Kind;
   title: string;
   summary: string;
   project: string | null;
@@ -50,6 +53,6 @@ export type ProjectInfo = {
 
 export type Change = { id: string; title: string; project: string | null; version: number; note: string | null; by: string | null; created_at: When };
 
-export type Facets = { total: number; noProject: number; projects: [string, number][]; agents: [string, number][]; tags: [string, number][]; kinds: ["page" | "doc", number][] };
+export type Facets = { total: number; noProject: number; projects: [string, number][]; agents: [string, number][]; tags: [string, number][]; kinds: [Kind, number][] };
 
 export type Sort = "updated" | "created" | "oldest" | "title" | "relevance";

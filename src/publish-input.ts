@@ -12,6 +12,13 @@ function tagsFrom(v: unknown): string[] | undefined {
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
+/** `kind`: page or deck; anything else is refused rather than quietly published as a page. */
+function kindOf(v: unknown): PublishInput["kind"] {
+  if (v === undefined || v === null || v === "") return undefined;
+  if (v === "page" || v === "deck") return v;
+  throw new PublishError("kind is page or deck. Make a doc with create_doc.");
+}
+
 /** Shared by the JSON API and the MCP tool: `html` for a single page, or `files` for several. */
 export function fromJson(body: Record<string, unknown>): PublishInput {
   const files: UploadFile[] = [];
@@ -28,6 +35,7 @@ export function fromJson(body: Record<string, unknown>): PublishInput {
   }
   return {
     id: str(body.id),
+    kind: kindOf(body.kind),
     title: str(body.title),
     project: body.project === undefined ? undefined : (str(body.project) ?? null),
     tags: tagsFrom(body.tags),
@@ -52,6 +60,7 @@ export async function fromForm(form: FormData): Promise<PublishInput> {
     return typeof v === "string" ? v : undefined;
   };
   return {
+    kind: kindOf(field("kind")),
     title: field("title"),
     project: form.has("project") ? (field("project") ?? null) : undefined,
     tags: tagsFrom(field("tags")),

@@ -1,4 +1,4 @@
-import type { Sort } from "@/types";
+import type { Kind, Sort } from "@/types";
 
 /**
  * Typed search params for each route. The router hands these the plain query (see router.tsx), and
@@ -39,10 +39,10 @@ export const projectSearch = (r: Raw): ProjectSearch => ({
   offset: count(r.offset),
 });
 
-export type EverythingSearch = { q?: string; kind?: ("page" | "doc")[]; project?: string[]; none?: boolean; agent?: string[]; tag?: string[]; sort?: Sort; offset?: number };
+export type EverythingSearch = { q?: string; kind?: Kind[]; project?: string[]; none?: boolean; agent?: string[]; tag?: string[]; sort?: Sort; offset?: number };
 export const everythingSearch = (r: Raw): EverythingSearch => ({
   q: text(r.q),
-  kind: many(r.kind)?.filter((k): k is "page" | "doc" => k === "page" || k === "doc"),
+  kind: many(r.kind)?.filter((k): k is Kind => k === "page" || k === "doc" || k === "deck"),
   project: many(r.project),
   none: one(r.none) === "1" || one(r.none) === true || undefined,
   agent: many(r.agent),
@@ -70,8 +70,9 @@ export const tagsSearch = (r: Raw): TagsSearch => {
   return { q: text(r.q)?.toLowerCase(), sort: s === "recent" || s === "name" ? s : undefined };
 };
 
-export type ViewerSearch = { v?: number };
-export const viewerSearch = (r: Raw): ViewerSearch => ({ v: count(r.v) });
+/** v: an old version. slide: a deck's slide, counted from 1. */
+export type ViewerSearch = { v?: number; slide?: number };
+export const viewerSearch = (r: Raw): ViewerSearch => ({ v: count(r.v), slide: count(r.slide) });
 
 export type LoginSearch = { next?: string };
 export const loginSearch = (r: Raw): LoginSearch => ({ next: text(r.next) });

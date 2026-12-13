@@ -167,7 +167,7 @@ describe("viewing", () => {
     expect(framed.headers.get("content-security-policy")).toBe(
       "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads; frame-ancestors http://localhost:8787",
     );
-    expect(framed.headers.get("vary")).toBe("sec-fetch-dest");
+    expect(framed.headers.get("vary")).toBe("sec-fetch-dest, accept");
     const body = await framed.text();
     expect(body).toContain("storage for sealed pages");
     expect(body.replace(/<script>\/\* openartifactd[^]*?<\/script>/, "")).toBe(PAGE);

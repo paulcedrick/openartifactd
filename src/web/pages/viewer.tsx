@@ -22,13 +22,14 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { projectVars } from "@/lib/colors";
 import { ago, bytes, day, type When } from "@/lib/format";
-import type { Shell } from "@/types";
+import type { Kind, Shell } from "@/types";
+import { DeckBody, DeckControls, SANDBOX, SANDBOX_OWN_ORIGIN, useDeck } from "@/components/deck-view";
 
 type Version = { version: number; entry: string; files: { path: string; size: number }[]; total_bytes: number; note: string | null; agent: string | null; user_login: string | null; created_at: When };
 
 export type ViewerProps = {
   shell: Shell;
-  artifact: { id: string; kind: "page" | "doc"; title: string; project: string | null; tags: string[]; latest_version: number; agent: string | null; created_at: When; updated_at: When; versions: Version[]; hidden?: number };
+  artifact: { id: string; kind: Kind; title: string; project: string | null; tags: string[]; latest_version: number; agent: string | null; created_at: When; updated_at: When; versions: Version[]; hidden?: number };
   version: number;
   /** For a doc: whether this is the live doc, or the saved blocks of an older version. */
   doc: { live: boolean; blocks: string | null; prev: string | null } | null;
@@ -36,7 +37,9 @@ export type ViewerProps = {
   /** Single-host mode: pages run in an opaque origin (the content host also says so in its CSP). */
   sealed?: boolean;
   link: string;
-  more: { id: string; kind: "page" | "doc"; title: string; updated_at: When }[];
+  more: { id: string; kind: Kind; title: string; updated_at: When }[];
+  /** A deck's slide to open on, from ?slide=. */
+  slide?: number;
   /** An admin or owner of the workspace, or whoever published it. */
   canDelete?: boolean;
   /** Where to raise the history limit, when older versions are hidden (`artifact.hidden`) and the server's extension says. */
@@ -51,9 +54,6 @@ const WIDTH_ICONS = { full: MonitorIcon, tablet: TabletIcon, phone: SmartphoneIc
 const LiveDoc = lazy(() => import("@/components/doc-editor").then((m) => ({ default: m.LiveDoc })));
 const SavedDoc = lazy(() => import("@/components/doc-editor").then((m) => ({ default: m.SavedDoc })));
 
-// With wildcard pages each page has its own origin, so it may keep it (and its storage). Sealed pages may not.
-const SANDBOX_OWN_ORIGIN = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads";
-const SANDBOX = SANDBOX_OWN_ORIGIN.replace(" allow-same-origin", "");
 
 export default function Viewer(props: ViewerProps) {
   const { shell, artifact: a, frameUrl, link, more, doc } = props;
@@ -83,6 +83,10 @@ export default function Viewer(props: ViewerProps) {
   const commentsShown = comments === "open" || (comments === "auto" && wide);
   const toggleComments = () => setComments(commentsShown ? "closed" : "open");
   const WidthIcon = WIDTH_ICONS[width];
+  const isDeck = a.kind === "deck";
+  const narrow = useNarrow();
+  const deck = useDeck({ on: isDeck, id: a.id, frameUrl, start: props.slide ?? 1, link, version: v.version === a.latest_version ? null : v.version, narrow });
+  const what = doc ? "doc" : isDeck ? "deck" : "page";
 
   return (
     <AppShell shell={shell} active={null} bare>
@@ -203,8 +207,8 @@ export default function Viewer(props: ViewerProps) {
               <EditTags key={a.tags.join(",")} id={a.id} tags={a.tags} />
               {props.canDelete && (
                 <div className="flex flex-wrap gap-1.5 border-t pt-3">
-                  {v.version !== a.latest_version && <DeleteButton id={a.id} project={a.project} version={v.version} what={doc ? "doc" : "page"} />}
-                  <DeleteButton id={a.id} project={a.project} what={doc ? "doc" : "page"} />
+                  {v.version !== a.latest_version && <DeleteButton id={a.id} project={a.project} version={v.version} what={what} />}
+                  <DeleteButton id={a.id} project={a.project} what={what} />
                 </div>
               )}
             </PopoverContent>
@@ -234,7 +238,8 @@ export default function Viewer(props: ViewerProps) {
           )}
           {doc?.live && <SaveVersion id={a.id} className="h-7 max-sm:hidden" size="sm" />}
           <span aria-hidden="true" className="mx-1 hidden h-4 w-px bg-border sm:block" />
-          {!doc && (
+          {isDeck && <DeckControls deck={deck} />}
+          {!doc && !isDeck && (
             <DropdownMenu>
               <Tooltip>
                 <TooltipTrigger render={<DropdownMenuTrigger aria-label="Frame width" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "hidden h-7 gap-1 px-1.5 text-muted-foreground aria-expanded:bg-muted lg:inline-flex")} />}>
@@ -361,6 +366,8 @@ export default function Viewer(props: ViewerProps) {
                 </ClientOnly>
               </article>
             </div>
+          ) : isDeck ? (
+            <DeckBody deck={deck} frameUrl={frameUrl} sealed={props.sealed} title={a.title} start={props.slide ?? 1} />
           ) : (
             <div className={cn("flex min-w-0 flex-1 justify-center", width !== "full" && "overflow-auto bg-muted/60 p-2.5 lg:p-4")}>
               <iframe
@@ -425,7 +432,7 @@ const noteOf = (x: Version) => x.note ?? (x.version === 1 ? "First version" : "N
 
 /** Who has the doc open, and whether edits are reaching the server. */
 /** Deletes the page (or doc), or one old version of it, after asking. */
-function DeleteButton({ id, project, version, what }: { id: string; project: string | null; version?: number; what: "page" | "doc" }) {
+function DeleteButton({ id, project, version, what }: { id: string; project: string | null; version?: number; what: "page" | "doc" | "deck" }) {
   const router = useRouter();
   const remove = useServerFn(deletePage);
   const [error, setError] = useState<string | null>(null);
@@ -512,6 +519,19 @@ function LiveState({ status, people }: { status: Status; people: Presence }) {
       </Tooltip>
     </div>
   );
+}
+
+/** Whether the screen is a phone's (under Tailwind's sm). Not until the browser says so. */
+function useNarrow() {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const q = window.matchMedia("(max-width: 639px)");
+    const on = () => setNarrow(q.matches);
+    on();
+    q.addEventListener("change", on);
+    return () => q.removeEventListener("change", on);
+  }, []);
+  return narrow;
 }
 
 /** Whether the screen is wide enough for panels beside the page (Tailwind's lg). Wide until the browser says otherwise. */

@@ -3,7 +3,9 @@
 // Written for openartifactd; some rules draw on ideas from Impeccable (https://github.com/pbakaus/impeccable,
 // Apache-2.0), rewritten here rather than copied. See NOTICE.
 
-export const GUIDE_TOPICS = ["pages", "design", "ui", "diagrams", "check"] as const;
+export const GUIDE_TOPICS = ["pages", "design", "ui", "diagrams", "check", "slides"] as const;
+/** Topics in the guide read whole (no topic). Slides are only for decks, so an agent asks for them by name. */
+const WHOLE: readonly GuideTopic[] = ["pages", "design", "ui", "diagrams", "check"];
 export type GuideTopic = (typeof GUIDE_TOPICS)[number];
 
 /** Longest house style the guide carries, in characters. Longer text is cut, so one setting can't flood every agent. */
@@ -14,7 +16,8 @@ const PAGES = `## Pages: when and how
 Make a page when an answer would take more than about eight lines of prose, or has steps, parts that interact,
 options to compare, a timeline, a before and after, or numbers. Plans, reviews, root causes, architecture,
 trade-offs and change walkthroughs all qualify. Skip it for one-line answers, yes or no, and status pings.
-For writing people will keep editing (specs, notes), make a doc with create_doc instead.
+For writing people will keep editing (specs, notes), make a doc with create_doc instead; for slides to present,
+a deck with create_deck (guide topic slides).
 
 1. **Pick the visual first** (see the design topic). Decide what the reader should see in the first screen.
    For a tool, dashboard or anything people click, read the ui topic too.
@@ -188,7 +191,67 @@ browser can't pass, so check the local file. Look once, fix everything that look
 If no browser is available where you run, say so in your reply ("not checked in a browser") rather than
 implying the page was checked.`;
 
-const SECTIONS: Record<GuideTopic, string> = { pages: PAGES, design: DESIGN, ui: UI, diagrams: DIAGRAMS, check: CHECK };
+const SLIDES = `## Slides: decks people present
+
+Make a deck when the person will stand up and present, or asks for slides; use a page for something read alone,
+and a doc for writing people keep editing. A deck gets Present (full screen, arrow keys, clickers, swipe), a
+presenter window with speaker notes, the next slide and a timer, a slide grid, phone reading and a PDF, without
+you asking. ${"`"}create_deck${"`"} makes one; ${"`"}read_deck${"`"} and ${"`"}edit_deck${"`"} change it slide by slide.
+
+**Write only the slides.** Each slide is one ${"`"}<section>${"`"}, 1920 by 1080 px. The theme, footers (deck title and
+slide number), the scaling to any screen, bar charts, the overflow check and the print CSS are added when the deck
+is shown, so the file stays small:
+
+${"```"}html
+<section data-layout="statement">
+  <div class="big">28</div>
+  <p>pull requests merged in the week of Dec 7 to 13.</p>
+  <p class="src">Source: git log of main</p>
+  <aside class="notes">What to say on this slide, for the presenter window.</aside>
+</section>
+${"```"}
+
+**Pick a layout per slide** with data-layout. Built-in layouts keep slides consistent, and they keep the deck
+ready for PowerPoint export later (laid out text, lists, tables and charts become editable there; free designs
+become pictures):
+
+| data-layout | For | What goes inside |
+| --- | --- | --- |
+| title | Opening slide | h1, p.sub, p.by |
+| section | Break between parts | h2, p |
+| statement | One number or one sentence | div.big, p, p.src |
+| bullets | A short list | h2, ul (3 to 5 items) |
+| two-col | Compare two things | h2, div.cols with two divs (each h3 and ul or p) |
+| chart | Bars from data | h2, figure data-chart="bar" holding table.data (rows of th label, td value), figcaption |
+| figure | A diagram or picture | h2, div.art with an inline SVG or img |
+| table | Rows of facts | h2, table.grid with thead and tbody |
+| timeline | Steps or phases | h2, ol.steps of li each starting with a b title (3 to 5 steps) |
+| closing | The ask or next step | h2, p, span.pill |
+
+A slide with no layout is free: design it as you like inside the 1920 by 1080 section. Use that only when no
+layout fits.
+
+**Sizes.** Text is set for a room: titles 124px, headings 76px, body 40px, nothing under 26px. One idea per slide,
+a heading that states it, at most about 40 words of body text. Long content goes in the notes or in more slides,
+not in smaller text. The grid marks a slide whose content runs past the bottom: fix it by cutting text.
+
+**Speaker notes** go in ${"`"}<aside class="notes">${"`"}, as plain text: what to say, the source of a number, the
+detail that didn't fit. They show in the presenter window and under each slide on a phone, never on the slide.
+
+**Look.** Two themes: paper (light, the default) and ink (dark), chosen with theme. Change colours and fonts
+in the deck's css with the theme's variables, not by restyling every slide: --d-accent, --d-accent-ink,
+--d-soft, --d-bg, --d-ink, --d-muted, --d-line, --d-surface, --d-font. If the house style below names
+colours or a font, set them there. Keep images and fonts inside the deck: no remote URLs.
+
+**Check before you share.** read_deck lists every slide's title: read them in order, they should tell the story
+on their own. Count the words on each slide. If you can open the link in a browser, look at the slide grid for
+overflow marks and at a phone width.
+
+**Edit, don't republish.** To change a deck, read_deck, then edit_deck with the slide ids and each slide's hash
+as if_hash. Ids stay with their slides across versions, so links to a slide (?slide=3 counts from 1) and later
+comments stay put. If a slide changed since you read it, nothing is changed and you get the slide as it is now.`;
+
+const SECTIONS: Record<GuideTopic, string> = { pages: PAGES, design: DESIGN, ui: UI, diagrams: DIAGRAMS, check: CHECK, slides: SLIDES };
 
 function houseStyleSection(site: string, houseStyle: string | null): string {
   if (!houseStyle) {
@@ -207,13 +270,14 @@ export function guideText(site: string, houseStyle: string | null, topic?: Guide
   const intro =
     `# How to make a good page on ${site}\n\n` +
     "Read this before your first publish in a session, then follow it. " +
-    `Topics: ${GUIDE_TOPICS.join(", ")}; call guide with a topic to read only that part.`;
+    `Topics: ${GUIDE_TOPICS.join(", ")}; call guide with a topic to read only that part. ` +
+    'For a deck (slides to present), read topic "slides": it is not part of this whole guide.';
   if (topic) {
     const parts = [SECTIONS[topic]];
-    if (topic === "design") parts.push(houseStyleSection(site, houseStyle));
+    if (topic === "design" || topic === "slides") parts.push(houseStyleSection(site, houseStyle));
     return parts.join("\n\n");
   }
-  return [intro, ...GUIDE_TOPICS.map((t) => SECTIONS[t]), houseStyleSection(site, houseStyle)].join("\n\n");
+  return [intro, ...WHOLE.map((t) => SECTIONS[t]), houseStyleSection(site, houseStyle)].join("\n\n");
 }
 
 /** HOUSE_STYLE (text), else HOUSE_STYLE_FILE (a Markdown file). Empty or unset: null. */

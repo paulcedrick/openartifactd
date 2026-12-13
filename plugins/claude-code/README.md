@@ -1,9 +1,10 @@
 # openartifactd plugin for Claude Code
 
 Lets Claude Code publish pages to your openartifactd server, read them back, and publish
-edits as new versions, and write docs that people edit with it in the browser. It adds three
-skills, `/openartifactd:publish`, `/openartifactd:edit` and `/openartifactd:doc`, which Claude
-also picks up on its own when you ask it to publish or change an artifact or write a doc.
+edits as new versions, write docs that people edit with it in the browser, and make slide decks.
+It adds four skills, `/openartifactd:publish`, `/openartifactd:edit`, `/openartifactd:doc` and
+`/openartifactd:slides`, which Claude also picks up on its own when you ask it to publish or
+change an artifact, write a doc or make slides.
 
 The plugin holds no secrets and no server address. The MCP server it relies on is connected
 separately.

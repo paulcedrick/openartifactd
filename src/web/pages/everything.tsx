@@ -7,7 +7,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { atLeast, list } from "@/lib/format";
 import type { Layout } from "@/lib/urls";
 import type { EverythingSearch } from "@/lib/search";
-import type { Facets, Page, Shell, Sort } from "@/types";
+import type { Facets, Kind, Page, Shell, Sort } from "@/types";
 
 export type EverythingFilter = EverythingSearch;
 
@@ -27,7 +27,7 @@ export type EverythingProps = {
 };
 
 const NONE = "\u0000none";
-const KIND_LABEL = { page: "Pages", doc: "Docs" } as const;
+const KIND_LABEL = { page: "Pages", doc: "Docs", deck: "Decks" } as const;
 
 export default function Everything(props: EverythingProps) {
   const { shell, items, total, capped, more, offset, pageSize, facets, filter: f } = props;
@@ -48,12 +48,12 @@ export default function Everything(props: EverythingProps) {
     <AppShell shell={shell} active="everything">
       <div className="mx-auto flex max-w-[1280px] flex-wrap items-start gap-7 px-4 pt-6 pb-14 sm:px-8">
         <aside aria-label="Filters" className="flex w-full flex-col gap-5 rounded-2xl bg-card p-4 max-lg:order-last lg:w-64 lg:shrink-0">
-          {facets.kinds.some(([k]) => k === "doc") && (
+          {facets.kinds.some(([k]) => k !== "page") && (
             <CheckList
               title="Type"
               items={facets.kinds.map(([k, n]) => ({ value: k, label: KIND_LABEL[k], count: n }))}
               checked={kinds}
-              searchFor={(k) => search({ kind: toggle(kinds, k) as ("page" | "doc")[] })}
+              searchFor={(k) => search({ kind: toggle(kinds, k) as Kind[] })}
             />
           )}
           <CheckList
