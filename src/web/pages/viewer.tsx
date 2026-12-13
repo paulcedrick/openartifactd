@@ -224,7 +224,7 @@ export default function Viewer(props: ViewerProps) {
                   {(Object.keys(WIDTHS) as Width[]).map((id) => {
                     const Icon = WIDTH_ICONS[id];
                     return (
-                      <DropdownMenuRadioItem key={id} value={id}>
+                      <DropdownMenuRadioItem key={id} value={id} closeOnClick>
                         <Icon />
                         {WIDTH_NAMES[id]}
                       </DropdownMenuRadioItem>
