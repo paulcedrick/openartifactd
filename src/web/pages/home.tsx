@@ -1,6 +1,6 @@
 import { PageLink, ProjectLink } from "@/components/links";
 import { AppShell } from "@/components/shell";
-import { AvatarStack, Chevron, LayoutToggle, PageThumb, ProjectArt, SortMenu, useLayout } from "@/components/bits";
+import { AvatarStack, Chevron, LayoutToggle, PageHead, PageThumb, ProjectSwatch, SortMenu, Ver, useLayout } from "@/components/bits";
 import { FirstRun } from "@/components/first-run";
 import { ago, list, plural } from "@/lib/format";
 import type { Layout } from "@/lib/urls";
@@ -26,6 +26,7 @@ export default function Home(props: HomeProps) {
   const sorted = [...named].sort((a, b) =>
     sort === "name" ? a.name!.localeCompare(b.name!) : sort === "pages" ? b.pages - a.pages : +new Date(b.updated_at) - +new Date(a.updated_at),
   );
+  const all = [...sorted, ...(loose ? [loose] : [])];
   const now = shell.now;
 
   if (totals.pages === 0)
@@ -37,138 +38,127 @@ export default function Home(props: HomeProps) {
 
   return (
     <AppShell shell={shell} active="projects">
-      <main className="mx-auto flex max-w-[1280px] flex-col gap-8 px-4 pt-7 pb-14 sm:px-8">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-[34px] leading-[1.05] font-semibold tracking-[-0.02em] sm:text-[40px]">Projects</h1>
-            <p className="mt-2 text-base text-muted-foreground">
-              {plural(named.length, "project")} · {plural(totals.pages, "page")} from {plural(totals.agents, "agent")}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <LayoutToggle value={layout} onChange={setLayout} />
-            <SortMenu value={sort} options={SORTS} searchFor={(s) => ({ sort: s === "activity" ? undefined : s })} />
-          </div>
-        </div>
+      <main className="mx-auto flex max-w-[1200px] flex-col gap-7 px-4 pt-6 pb-14 sm:px-8">
+        <PageHead title="Projects" sub={`${plural(named.length, "project")} · ${plural(totals.pages, "page")} · ${plural(totals.agents, "agent")}`}>
+          <LayoutToggle value={layout} onChange={setLayout} />
+          <SortMenu value={sort} options={SORTS} searchFor={(s) => ({ sort: s === "activity" ? undefined : s })} />
+        </PageHead>
 
-        <section aria-labelledby="recent-h" className="flex flex-col gap-3">
-          <h2 id="recent-h" className="text-[15px] font-semibold text-foreground/80">
+        <section aria-labelledby="recent-h" className="flex flex-col gap-2.5">
+          <h2 id="recent-h" className="text-[13px] font-semibold">
             Recently updated
           </h2>
-          <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))] gap-4">
+          <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,240px),1fr))] gap-3">
             {recent.map((r) => (
               <li key={r.id}>
-                <PageLink id={r.id} className="flex items-center gap-3 rounded-xl border bg-card p-2.5 transition-colors hover:border-primary">
-                  <PageThumb id={r.id} kind={r.kind} compact className="h-[50px] w-[72px] shrink-0 rounded-[7px]" />
-                  <span className="flex min-w-0 flex-col gap-0.5">
+                <PageLink id={r.id} className="flex items-center gap-2.5 rounded-lg border bg-card p-2 transition-colors hover:border-foreground/30">
+                  <PageThumb id={r.id} kind={r.kind} compact className="h-9 w-14 shrink-0 overflow-hidden rounded-[4px] border" />
+                  <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate font-semibold">{r.title}</span>
-                    <span className="truncate text-[13px] text-muted-foreground">
-                      {r.project ?? "No project"} · v{r.latest_version} · {ago(r.updated_at, now)}
+                    <span className="truncate text-xs text-muted-foreground">
+                      {r.project ?? "No project"} · {ago(r.updated_at, now)}
                     </span>
                   </span>
+                  <Ver v={r.latest_version} />
                 </PageLink>
               </li>
             ))}
           </ul>
         </section>
 
-        {layout === "grid" ? (
-          <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,380px),1fr))] gap-6" aria-label="Projects">
-            {sorted.map((p) => (
-              <li key={p.name}>
-                <ProjectLink name={p.name} className="flex h-full flex-col overflow-hidden rounded-[18px] bg-card ring-primary transition-shadow hover:ring-2">
-                  <ProjectArt name={p.name} className="h-[190px]" />
-                  <span className="flex flex-1 flex-col gap-3 px-5 pt-[18px] pb-5">
-                    <span className="flex items-baseline justify-between gap-3">
-                      <h2 className="text-[22px] font-semibold tracking-[-0.01em]">{p.name}</h2>
-                      <span className="whitespace-nowrap text-muted-foreground">
-                        {plural(p.pages, "page")} · {ago(p.updated_at, now)}
-                      </span>
+        <section aria-labelledby="all-h" className="flex flex-col gap-2.5">
+          <h2 id="all-h" className="text-[13px] font-semibold">
+            All projects
+          </h2>
+          {layout === "grid" ? (
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-4" aria-label="Projects">
+              {all.map((p) => (
+                <li key={p.name ?? "~none"}>
+                  <ProjectLink name={p.name} className="flex h-full flex-col overflow-hidden rounded-lg border bg-card shadow-xs transition-colors hover:border-foreground/30">
+                    <span className="grid grid-cols-3 gap-2 border-b bg-well p-3">
+                      {[0, 1, 2].map((i) => {
+                        const r = p.recent[i];
+                        return r ? (
+                          <PageThumb key={r.id} id={r.id} kind={r.kind} title={r.title} className="aspect-[16/10] overflow-hidden rounded-[4px] border px-2! pt-2! [&>span]:gap-1.5! [&>span]:px-2.5! [&>span]:pt-2!" />
+                        ) : (
+                          <span key={i} className="aspect-[16/10] rounded-[4px] border border-dashed" />
+                        );
+                      })}
                     </span>
-                    <span className="flex flex-col border-t border-border/60">
-                      {p.recent.map((r) => (
-                        <span key={r.id} className="flex justify-between gap-3 border-b border-border/60 py-2">
-                          <span className="truncate font-medium">{r.title}</span>
-                          <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">v{r.latest_version}</span>
+                    <span className="flex flex-1 flex-col gap-2.5 px-3.5 pt-3 pb-3">
+                      <span className="flex items-center gap-2">
+                        <ProjectSwatch name={p.name} />
+                        <h3 className="min-w-0 truncate text-[14px] font-semibold">{p.name ?? "No project"}</h3>
+                        <span className="ml-auto text-xs whitespace-nowrap text-muted-foreground">
+                          {plural(p.pages, "page")} · {ago(p.updated_at, now)}
                         </span>
-                      ))}
-                    </span>
-                    <span className="mt-auto flex items-center gap-2 text-[13px] text-muted-foreground">
-                      <AvatarStack names={p.agents} />
-                      <span className="ml-1 truncate">{list(p.agents)}</span>
-                    </span>
-                  </span>
-                </ProjectLink>
-              </li>
-            ))}
-            {loose && (
-              <li>
-                <ProjectLink name={null} className="flex h-full min-h-[220px] flex-col justify-between gap-4 rounded-[18px] border-2 border-dashed border-input p-6 ring-primary transition-shadow hover:ring-2">
-                  <span className="flex flex-col gap-1.5">
-                    <h2 className="text-[22px] font-semibold tracking-[-0.01em]">No project</h2>
-                    <span className="text-muted-foreground">Pages published without a project land here. {plural(loose.pages, "page")}.</span>
-                  </span>
-                  {loose.recent[0] && (
-                    <span className="flex items-center gap-3 rounded-xl bg-card p-3">
-                      <PageThumb id={loose.recent[0].id} compact className="h-10 w-14 shrink-0 rounded-md" />
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <b className="truncate font-semibold">{loose.recent[0].title}</b>
-                        <span className="text-[13px] text-muted-foreground">{[loose.recent[0].by, ago(loose.recent[0].updated_at, now)].filter(Boolean).join(" · ")}</span>
                       </span>
-                      <span className="font-mono text-xs text-muted-foreground">v{loose.recent[0].latest_version}</span>
+                      <span className="flex flex-col">
+                        {p.recent.map((r) => (
+                          <span key={r.id} className="flex h-[30px] items-center justify-between gap-3 border-t text-foreground/85">
+                            <span className="truncate">{r.title}</span>
+                            <Ver v={r.latest_version} />
+                          </span>
+                        ))}
+                      </span>
+                      <span className="mt-auto flex items-center gap-2 text-xs text-muted-foreground">
+                        <AvatarStack names={p.agents} size={20} />
+                        <span className="truncate">{list(p.agents)}</span>
+                      </span>
                     </span>
-                  )}
-                </ProjectLink>
-              </li>
-            )}
-          </ul>
-        ) : (
-          <div className="overflow-hidden rounded-[18px] bg-card" role="table" aria-label="Projects">
-            <div role="row" className="hidden grid-cols-[120px_minmax(0,1.2fr)_minmax(0,1.6fr)_minmax(0,1fr)_110px_16px] items-center gap-5 border-b border-border/60 px-5 py-3 text-[13px] text-muted-foreground md:grid">
-              <span role="columnheader" aria-label="Preview" />
-              <span role="columnheader">Project</span>
-              <span role="columnheader">Latest page</span>
-              <span role="columnheader">Agents</span>
-              <span role="columnheader">Updated</span>
-              <span />
-            </div>
-            {[...sorted, ...(loose ? [loose] : [])].map((p) => (
-              <ProjectLink
+                  </ProjectLink>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="overflow-hidden rounded-lg border bg-card" role="table" aria-label="Projects">
+              <div
                 role="row"
-                key={p.name ?? "~none"}
-                name={p.name}
-                className="grid grid-cols-[88px_minmax(0,1fr)_16px] items-center gap-4 border-b border-border/60 px-4 py-3.5 transition-colors last:border-0 hover:bg-accent md:grid-cols-[120px_minmax(0,1.2fr)_minmax(0,1.6fr)_minmax(0,1fr)_110px_16px] md:gap-5 md:px-5"
+                className="hidden h-8 grid-cols-[minmax(0,1.3fr)_64px_minmax(0,1fr)_minmax(0,1.6fr)_100px_16px] items-center gap-4 border-b bg-well px-4 text-xs font-medium text-muted-foreground md:grid"
               >
-                {p.name === null ? (
-                  <span role="cell" className="h-[72px] rounded-[10px] border-2 border-dashed border-input" />
-                ) : (
-                  <span role="cell">
-                    <ProjectArt name={p.name} small className="h-[72px] rounded-[10px]" />
+                <span role="columnheader">Project</span>
+                <span role="columnheader" className="text-right">
+                  Pages
+                </span>
+                <span role="columnheader">Agents</span>
+                <span role="columnheader">Latest page</span>
+                <span role="columnheader" className="text-right">
+                  Updated
+                </span>
+                <span />
+              </div>
+              {all.map((p) => (
+                <ProjectLink
+                  role="row"
+                  key={p.name ?? "~none"}
+                  name={p.name}
+                  className="grid min-h-11 grid-cols-[minmax(0,1fr)_auto_16px] items-center gap-4 border-b px-4 py-2 transition-colors last:border-0 hover:bg-accent md:grid-cols-[minmax(0,1.3fr)_64px_minmax(0,1fr)_minmax(0,1.6fr)_100px_16px]"
+                >
+                  <span role="cell" className="flex min-w-0 items-center gap-2">
+                    <ProjectSwatch name={p.name} />
+                    <span className="truncate font-semibold">{p.name ?? "No project"}</span>
                   </span>
-                )}
-                <span role="cell" className="flex min-w-0 flex-col gap-0.5">
-                  <span className="truncate text-lg font-semibold">{p.name ?? "No project"}</span>
-                  <span className="text-muted-foreground">
-                    {plural(p.pages, "page")}
-                    <span className="md:hidden"> · {ago(p.updated_at, now)}</span>
+                  <span role="cell" className="text-right font-mono text-[13px] text-muted-foreground tabular-nums md:text-foreground">
+                    <span className="md:hidden">{plural(p.pages, "page")}</span>
+                    <span className="hidden md:inline">{p.pages}</span>
                   </span>
-                </span>
-                <span role="cell" className="hidden min-w-0 flex-col gap-0.5 md:flex">
-                  <span className="truncate font-medium">{p.recent[0]?.title}</span>
-                  <span className="font-mono text-xs text-muted-foreground">v{p.recent[0]?.latest_version}</span>
-                </span>
-                <span role="cell" className="hidden min-w-0 items-center gap-2 md:flex">
-                  <AvatarStack names={p.agents} size={24} />
-                  <span className="ml-1 truncate text-foreground/75">{p.agents.join(", ")}</span>
-                </span>
-                <span role="cell" className="hidden whitespace-nowrap text-foreground/75 md:block">
-                  {ago(p.updated_at, now)}
-                </span>
-                <Chevron />
-              </ProjectLink>
-            ))}
-          </div>
-        )}
+                  <span role="cell" className="hidden min-w-0 items-center gap-2 md:flex">
+                    <AvatarStack names={p.agents} size={20} />
+                    <span className="truncate text-muted-foreground">{p.agents.join(", ")}</span>
+                  </span>
+                  <span role="cell" className="hidden min-w-0 items-center gap-2 md:flex">
+                    <span className="truncate">{p.recent[0]?.title}</span>
+                    {p.recent[0] && <Ver v={p.recent[0].latest_version} />}
+                  </span>
+                  <span role="cell" className="hidden text-right whitespace-nowrap text-muted-foreground md:block">
+                    {ago(p.updated_at, now)}
+                  </span>
+                  <Chevron />
+                </ProjectLink>
+              ))}
+            </div>
+          )}
+        </section>
       </main>
     </AppShell>
   );

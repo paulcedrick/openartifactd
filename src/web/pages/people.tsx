@@ -57,7 +57,7 @@ export default function People(props: PeopleProps) {
     <AppShell shell={shell} active="people">
       <main className="mx-auto flex max-w-[960px] flex-col gap-7 px-4 pt-7 pb-14 sm:px-8">
         <div>
-          <h1 className="text-[34px] leading-[1.05] font-semibold tracking-[-0.02em] sm:text-[40px]">People</h1>
+          <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.01em]">People</h1>
           <p className="mt-2 max-w-2xl text-base text-muted-foreground">Who can sign in to {shell.site.name}. {mailer ? "Invite people by email." : "Invite people with a link you send them yourself; nothing is emailed."}</p>
         </div>
         {props.admin ? (
@@ -125,7 +125,7 @@ function Admin({ shell, me, localAccounts, mailer, people, removed, invites }: E
   return (
     <>
       {localAccounts ? (
-        <section className="flex flex-col gap-4 rounded-2xl bg-card p-5" aria-label="Invite">
+        <section className="flex flex-col gap-4 rounded-lg border bg-card p-5" aria-label="Invite">
           <form
             className="flex flex-wrap items-end gap-3"
             onSubmit={async (e) => {
@@ -202,7 +202,7 @@ function Admin({ shell, me, localAccounts, mailer, people, removed, invites }: E
       )}
 
       {invites.length > 0 && (
-        <section className="overflow-hidden rounded-2xl bg-card" aria-label="Open invites">
+        <section className="overflow-hidden rounded-lg border bg-card" aria-label="Open invites">
           <h2 className="px-5 pt-4 pb-1 text-sm font-semibold">Open invites</h2>
           <Table>
             <TableHeader>
@@ -243,7 +243,7 @@ function Admin({ shell, me, localAccounts, mailer, people, removed, invites }: E
         </section>
       )}
 
-      <section className="overflow-hidden rounded-2xl bg-card" aria-label="People">
+      <section className="overflow-hidden rounded-lg border bg-card" aria-label="People">
         <Table>
           <TableHeader>
             <TableRow>
@@ -335,7 +335,7 @@ function Admin({ shell, me, localAccounts, mailer, people, removed, invites }: E
       </section>
 
       {removed.length > 0 && (
-        <section className="overflow-hidden rounded-2xl bg-card" aria-label="Removed people">
+        <section className="overflow-hidden rounded-lg border bg-card" aria-label="Removed people">
           <h2 className="px-5 pt-4 pb-1 text-sm font-semibold">Removed</h2>
           <Table>
             <TableBody>

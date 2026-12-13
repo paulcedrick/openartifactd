@@ -35,11 +35,11 @@ export default function Usage({ shell, usage: u, workspace, limits, upgrade, bil
     <AppShell shell={shell} active="usage">
       <main className="mx-auto flex max-w-[880px] flex-col gap-7 px-4 pt-7 pb-14 sm:px-8">
         <div>
-          <h1 className="text-[34px] leading-[1.05] font-semibold tracking-[-0.02em] sm:text-[40px]">Usage</h1>
+          <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.01em]">Usage</h1>
           <p className="mt-2 text-base text-muted-foreground">{workspace ? `What ${workspace} holds right now.` : "What this server holds right now."}</p>
         </div>
         {(limits || upgrade || billing) && (
-          <section aria-labelledby="limits" className="flex flex-col gap-3 rounded-2xl bg-card p-5">
+          <section aria-labelledby="limits" className="flex flex-col gap-3 rounded-lg border bg-card p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 id="limits" className="text-lg font-semibold">
                 {limits?.title ? `Limits: ${limits.title}` : "Limits"}
@@ -81,9 +81,9 @@ export default function Usage({ shell, usage: u, workspace, limits, upgrade, bil
         )}
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {tiles.map(([label, value, note]) => (
-            <div key={label} className="flex flex-col gap-1 rounded-2xl bg-card p-4">
+            <div key={label} className="flex flex-col gap-1 rounded-lg border bg-card p-4">
               <dt className="text-sm text-muted-foreground">{label}</dt>
-              <dd className="text-[28px] leading-none font-semibold tabular-nums">{value}</dd>
+              <dd className="font-mono text-2xl leading-none font-medium tabular-nums">{value}</dd>
               {note && <dd className="text-xs text-muted-foreground">{note}</dd>}
             </div>
           ))}
@@ -96,7 +96,7 @@ export default function Usage({ shell, usage: u, workspace, limits, upgrade, bil
               </h2>
               <p className="text-sm text-muted-foreground">All versions and images together. Open one to delete it, or its old versions.</p>
             </div>
-            <div className="overflow-hidden rounded-2xl bg-card">
+            <div className="overflow-hidden rounded-lg border bg-card">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -110,7 +110,7 @@ export default function Usage({ shell, usage: u, workspace, limits, upgrade, bil
                     <TableRow key={p.id}>
                       <TableCell className="pl-5">
                         <PageLink id={p.id} className="flex items-center gap-2.5 font-medium hover:underline">
-                          <PageThumb id={p.id} kind={p.kind} compact className="h-7 w-10 shrink-0 rounded-[5px] p-1!" />
+                          <PageThumb id={p.id} kind={p.kind} compact className="h-7 w-10 shrink-0 overflow-hidden rounded-[4px] border px-1! pt-1! [&>span]:p-1!" />
                           <span className="truncate">{p.title}</span>
                         </PageLink>
                       </TableCell>

@@ -1,12 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import { SearchLink } from "@/components/links";
 import { AppShell } from "@/components/shell";
-import { AvatarStack, LayoutToggle, PageGrid, PageRows, Pager, Panel, SortMenu, sortIn, sortParam, sortsFor, useLayout } from "@/components/bits";
+import { AvatarStack, LayoutToggle, PageGrid, PageHead, PageRows, Pager, Panel, SortMenu, sortIn, sortParam, sortsFor, useLayout } from "@/components/bits";
 import { RecentChanges } from "@/components/changes";
 import { CheckList, SearchBox, TagChips, toggle } from "@/components/filters";
 import { MergeTag, RenameTag } from "@/components/rename-tag";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { projectVars } from "@/lib/colors";
 import { ago, atLeast, list, plural } from "@/lib/format";
 import type { Layout } from "@/lib/urls";
 import type { TagSearch } from "@/lib/search";
@@ -56,36 +55,31 @@ export default function TagPage(props: TagProps) {
 
   return (
     <AppShell shell={shell} active="tags">
-      <section style={projectVars(`#${t.name}`)} className="bg-(--field) px-4 pt-4 pb-8 text-(--ink) sm:px-8 dark:bg-(--field-d) dark:text-(--ink-d)">
-        <div className="mx-auto flex max-w-[1216px] flex-wrap items-end justify-between gap-6">
-          <div className="flex min-w-0 flex-col gap-2.5">
-            <nav aria-label="Breadcrumb" className="opacity-80">
-              <Link to="/tags" className="hover:underline">
-                Tags
-              </Link>{" "}
-              <span className="opacity-50">/</span> #{t.name}
-            </nav>
-            <h1 className="text-[40px] leading-[1.05] font-semibold tracking-[-0.02em] break-words sm:text-[52px]">#{t.name}</h1>
-            <p className="text-base opacity-85">
-              {plural(t.artifacts, "page")} · {named.length ? plural(named.length, "project") : "no project"}
-              {` · last update ${ago(t.updated_at, now)}${t.by ? ` by ${t.by}` : ""}`}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+      <div className="mx-auto flex max-w-[1200px] flex-col gap-5 px-4 pt-5 pb-14 sm:px-8">
+        <div className="flex flex-col gap-2">
+          <nav aria-label="Breadcrumb" className="text-[13px] text-muted-foreground">
+            <Link to="/tags" className="hover:text-foreground">
+              Tags
+            </Link>{" "}
+            <span className="text-input">/</span> <span className="text-foreground">#{t.name}</span>
+          </nav>
+          <PageHead
+            title={`#${t.name}`}
+            sub={`${plural(t.artifacts, "page")} · ${named.length ? plural(named.length, "project") : "no project"} · last update ${ago(t.updated_at, now)}${t.by ? ` by ${t.by}` : ""}`}
+          >
             {t.agents.length > 0 && (
-              <div className="flex items-center gap-2.5">
-                <AvatarStack names={t.agents} size={32} ring="border-2 border-(--field) dark:border-(--field-d)" />
-                <span>{t.agents.join(", ")}</span>
-              </div>
+              <span className="mr-2 flex items-center gap-2 text-[13px] text-muted-foreground">
+                <AvatarStack names={t.agents} size={20} />
+                <span className="max-w-60 truncate">{t.agents.join(", ")}</span>
+              </span>
             )}
-            {manage && <RenameTag tag={t.name} className="h-10 border-transparent bg-card/90 px-4 text-foreground hover:bg-card" />}
-          </div>
+            {manage && <RenameTag tag={t.name} />}
+          </PageHead>
         </div>
-      </section>
 
-      <div className="mx-auto flex max-w-[1280px] flex-wrap items-start gap-7 px-4 pt-6 pb-14 sm:px-8">
-        <aside aria-label="Filters and recent changes" className="flex w-full flex-col gap-4 max-lg:order-last lg:w-80 lg:shrink-0">
-          <Panel>
+        <div className="flex flex-wrap items-start gap-6">
+        <aside aria-label="Filters and recent changes" className="flex w-full flex-col gap-5 max-lg:order-last lg:w-72 lg:shrink-0">
+          <div className="flex flex-col gap-5 max-lg:rounded-lg max-lg:border max-lg:bg-card max-lg:p-4">
             <div className="max-lg:hidden">
               <SearchBox value={f.q} label={`Search in #${t.name}`} placeholder={`Search in #${t.name}`} base={search({ q: undefined })} />
             </div>
@@ -98,11 +92,11 @@ export default function TagPage(props: TagProps) {
                 searchFor={(p) => search({ project: toggle(projects, p) })}
               />
             )}
-          </Panel>
+          </div>
 
           {similar.length > 0 && (
             <Panel aria-label="Similar tags" className="gap-2">
-              <h2 className="text-base font-semibold">Similar tags</h2>
+              <h2 className="text-[13px] font-semibold">Similar tags</h2>
               <p className="text-[13px] text-muted-foreground">These look like another spelling of #{t.name}.</p>
               <ul className="flex flex-col gap-1.5">
                 {similar.map(([s, n]) => (
@@ -125,12 +119,12 @@ export default function TagPage(props: TagProps) {
           />
         </aside>
 
-        <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-4">
+        <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-3">
           <div className="lg:hidden">
             <SearchBox value={f.q} label={`Search in #${t.name}`} placeholder={`Search in #${t.name}`} base={search({ q: undefined })} />
           </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-3">
-            <span className="text-lg font-semibold">{capped ? `${atLeast(total, true)} pages` : plural(total, "page")}</span>
+            <span className="font-semibold">{capped ? `${atLeast(total, true)} pages` : plural(total, "page")}</span>
             <span className="text-muted-foreground">· {f.q ? `matching “${f.q}”, ` : ""}{scope}</span>
             <div className="ml-auto flex items-center gap-2">
               <SortMenu value={sort} options={sortsFor(!!f.q)} searchFor={(s) => search({ sort: sortParam(s, !!f.q) })} />
@@ -138,7 +132,7 @@ export default function TagPage(props: TagProps) {
             </div>
           </div>
           {items.length === 0 ? (
-            <Empty className="rounded-2xl bg-card">
+            <Empty className="rounded-lg border bg-card">
               <EmptyHeader>
                 <EmptyTitle>Nothing matches</EmptyTitle>
                 <EmptyDescription>
@@ -166,6 +160,7 @@ export default function TagPage(props: TagProps) {
             next={more ? search({ offset: offset + pageSize }) : undefined}
           />
         </main>
+        </div>
       </div>
     </AppShell>
   );

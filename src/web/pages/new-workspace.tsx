@@ -22,7 +22,7 @@ export default function NewWorkspace({ shell, first }: NewWorkspaceProps) {
     <AppShell shell={shell} active={null}>
       <main className="mx-auto flex max-w-[640px] flex-col gap-7 px-4 pt-7 pb-14 sm:px-8">
         <div>
-          <h1 className="text-[34px] leading-[1.05] font-semibold tracking-[-0.02em] sm:text-[40px]">{first ? "Make your workspace" : "New workspace"}</h1>
+          <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.01em]">{first ? "Make your workspace" : "New workspace"}</h1>
           <p className="mt-2 text-base text-muted-foreground">
             {first
               ? "You aren't in a workspace yet. Make one for your team, or ask someone to invite you to theirs."
@@ -30,7 +30,7 @@ export default function NewWorkspace({ shell, first }: NewWorkspaceProps) {
           </p>
         </div>
         <form
-          className="flex flex-col gap-4 rounded-2xl bg-card p-5"
+          className="flex flex-col gap-4 rounded-lg border bg-card p-5"
           onSubmit={async (e) => {
             e.preventDefault();
             setBusy(true);

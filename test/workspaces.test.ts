@@ -263,7 +263,6 @@ const SCREENS: Record<string, Row> = {
   deckCompare: [{ call: screen("deckCompare", (c) => ({ id: c.ids.deck, from: 1, to: 1 })), reads: true }],
   saveDocVersion: [{ call: screen("saveDocVersion", (c) => ({ id: c.ids.doc, note: "mine" })) }],
   restoreDocVersion: [{ call: screen("restoreDocVersion", (c) => ({ id: c.ids.doc, version: 1 })) }],
-  createDoc: [{ call: screen("createDoc", () => ({ project: `${MARK}-proj` })) }],
   deletePage: [{ call: screen("deletePage", (c) => ({ id: c.ids.page, version: 1 })) }, { call: screen("deletePage", (c) => ({ id: c.ids.doc })) }],
   usageData: [{ call: screen("usageData"), reads: true }],
   keysData: [{ call: screen("keysData"), reads: true }],
@@ -292,6 +291,9 @@ const SCREENS: Record<string, Row> = {
   createWorkspace: [{ call: screen("createWorkspace", () => ({ name: "Mallory's second" })) }],
   // And then deletes it: only that one goes.
   deleteWorkspace: [{ call: screen("deleteWorkspace", () => ({ name: "Mallory's second" })) }],
+  // After every screen that reads: it files a doc under workspace 1's project name, in Mallory's own workspace, and
+  // the sidebar on any later screen would rightly list that project as Mallory's own.
+  createDoc: [{ call: screen("createDoc", () => ({ project: `${MARK}-proj` })) }],
   setupCheckData: { reason: "The server's own setup (domains, sign-in settings): no workspace data." },
 };
 

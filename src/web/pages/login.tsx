@@ -1,6 +1,5 @@
 import { TriangleAlertIcon } from "lucide-react";
 import { AppShell, Logo } from "@/components/shell";
-import { PageThumb } from "@/components/bits";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,20 +37,13 @@ const KEY = (
   </svg>
 );
 
-const WALL = ["w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12"];
-
 /** The card on the wall of page thumbnails: sign-in, first-run setup, invites and resets. */
 export function AuthFrame({ shell, children }: { shell: Shell; children: React.ReactNode }) {
   return (
     <AppShell shell={shell} active={null} bare>
-      <div className="relative grid min-h-svh place-items-center overflow-hidden px-4 py-10">
-        <div className="pointer-events-none absolute inset-0 grid grid-cols-3 gap-5 p-6 opacity-50 sm:grid-cols-4 dark:opacity-25" aria-hidden="true">
-          {WALL.map((w, i) => (
-            <PageThumb key={w} id={w} className={cn("h-44 rounded-2xl", i % 2 ? "rotate-2" : "-rotate-2")} />
-          ))}
-        </div>
-        <main className="relative flex w-full max-w-[420px] flex-col gap-5 rounded-[20px] bg-card p-8 shadow-xl ring-1 ring-foreground/5">
-          <Logo className="size-10 rounded-xl" />
+      <div className="grid min-h-svh place-items-center bg-well px-4 py-10">
+        <main className="flex w-full max-w-[400px] flex-col gap-5 rounded-lg border bg-card p-7 shadow-sm">
+          <Logo className="size-8 rounded-md bg-primary text-primary-foreground" />
           {children}
           {(shell.site.terms || shell.site.privacy) && (
             <p className="flex gap-4 text-xs text-muted-foreground">
@@ -106,7 +98,7 @@ export const Or = () => (
 
 export function ProviderButtons({ providers, q }: { providers: LoginProps["providers"]; q: string }) {
   return providers.map((p) => (
-    <a key={p.id} href={`/auth/${p.id}${q}`} className={cn(buttonVariants({ variant: p.id === "github" ? "default" : "outline", size: "lg" }), "h-11 text-[15px]", p.id === "github" && "bg-stone-900 text-white hover:bg-stone-800 dark:bg-white dark:text-stone-900 dark:hover:bg-stone-200")}>
+    <a key={p.id} href={`/auth/${p.id}${q}`} className={cn(buttonVariants({ variant: p.id === "github" ? "default" : "outline", size: "lg" }), "h-10", p.id === "github" && "bg-foreground text-background hover:bg-foreground/85")}>
       {p.id === "github" ? GITHUB : KEY}
       {p.label}
     </a>
@@ -118,7 +110,7 @@ export default function Login({ shell, error, next, providers, access, devLogin,
   return (
     <AuthFrame shell={shell}>
       <div>
-        <h1 className="text-2xl font-semibold tracking-[-0.01em]">Sign in to {shell.site.name}</h1>
+        <h1 className="text-xl font-semibold tracking-[-0.01em]">Sign in to {shell.site.name}</h1>
         <p className="mt-1.5 text-muted-foreground">{access ? `Pages your agents publish. ${access}` : "Pages your agents publish, in one place."}</p>
       </div>
       <FormError error={error} />

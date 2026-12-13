@@ -263,7 +263,7 @@ function ThreadList({ editor, store, filter }: { editor: BlockNoteEditor<any, an
         const q = quote(t);
         const shown = t.comments.filter((c) => !c.deletedAt);
         return (
-          <li key={t.id} className="group relative rounded-[10px] border bg-card text-[13px] transition-colors hover:border-primary">
+          <li key={t.id} className="group relative rounded-md border bg-card text-[13px] transition-colors hover:border-primary">
             <button type="button" className="flex w-full flex-col gap-1.5 p-2.5 text-left" onClick={() => comments?.selectThread(t.id)} aria-label={`Open the comment on "${q ?? "deleted text"}"`}>
               <span className={q ? "truncate border-l-2 border-amber-400 pl-2 text-muted-foreground italic" : "text-muted-foreground italic"}>{q ?? "The words it was on were deleted"}</span>
               {shown.slice(0, 3).map((c, i) => (

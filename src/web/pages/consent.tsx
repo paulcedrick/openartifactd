@@ -24,12 +24,12 @@ export default function Consent({ shell, error, client, redirectHost, agent, wor
   const local = !!redirectHost && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(redirectHost);
   return (
     <AppShell shell={shell} active={null} bare>
-      <div className="grid min-h-svh place-items-center px-4 py-10">
-        <main className="flex w-full max-w-[440px] flex-col gap-5 rounded-[20px] bg-card p-8 shadow-xl ring-1 ring-foreground/5">
-          <Logo className="size-10 rounded-xl" />
+      <div className="grid min-h-svh place-items-center bg-well px-4 py-10">
+        <main className="flex w-full max-w-[420px] flex-col gap-5 rounded-lg border bg-card p-7 shadow-sm">
+          <Logo className="size-8 rounded-md bg-primary text-primary-foreground" />
           {!client ? (
             <>
-              <h1 className="text-2xl font-semibold tracking-[-0.01em]">Couldn't connect the app</h1>
+              <h1 className="text-xl font-semibold tracking-[-0.01em]">Couldn't connect the app</h1>
               <Alert variant="destructive" role="alert">
                 <TriangleAlertIcon />
                 <AlertTitle className="line-clamp-none">{error ?? "Start the sign-in again from your app."}</AlertTitle>
@@ -38,7 +38,7 @@ export default function Consent({ shell, error, client, redirectHost, agent, wor
           ) : (
             <>
               <div>
-                <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+                <h1 className="text-xl font-semibold tracking-[-0.01em]">
                   Allow {client} to use {shell.site.name}?
                 </h1>
                 <p className="mt-1.5 text-muted-foreground">

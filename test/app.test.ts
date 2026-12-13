@@ -241,6 +241,36 @@ describe("viewing", () => {
     expect(projects.projects.map((p) => p.name).sort()).toEqual(["infra", "metrics", null].sort());
   });
 
+  test("the sidebar lists the workspace's projects, newest activity first, and marks the one open", async () => {
+    const { req, session, key, id } = await published();
+    await req(`/api/artifacts/${id}/versions`, json({ html: PAGE, project: "infra" }, key));
+    await req("/api/artifacts", json({ title: "Weekly metrics report", html: "<p>Report</p>", project: "metrics" }, key));
+    await req("/api/artifacts", json({ title: "Loose notes", html: "<p>Notes</p>" }, key));
+    const cookie = await session();
+    /** The sidebar's project links, in order: [href, aria-current, text]. */
+    const sidebar = async (path: string) => {
+      const html = await (await req(path, { headers: { cookie } })).text();
+      const nav = html.match(/<nav aria-label="Projects"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
+      return [...nav.matchAll(/<a([^>]*)>([\s\S]*?)<\/a>/g)].map(([, attrs, body]) => [
+        attrs!.match(/href="([^"]*)"/)?.[1],
+        attrs!.match(/aria-current="([^"]*)"/)?.[1] ?? null,
+        body!.replace(/<[^>]+>/g, "").trim(),
+      ]);
+    };
+    // On a screen with no project list of its own: the named projects, latest first, then the pages with none.
+    expect(await sidebar("/agents")).toEqual([
+      ["/p/metrics", null, "metrics1"],
+      ["/p/infra", null, "infra1"],
+      ["/no-project", null, "No project1"],
+    ]);
+    expect((await sidebar("/p/infra")).map(([href, current]) => [href, current])).toEqual([
+      ["/p/metrics", null],
+      ["/p/infra", "page"],
+      ["/no-project", null],
+    ]);
+    expect((await sidebar("/no-project")).find(([href]) => href === "/no-project")?.[1]).toBe("page");
+  });
+
   test("the title menu offers the six newest other pages of the page's project", async () => {
     const { req, session, key, id } = await published();
     await req(`/api/artifacts/${id}/versions`, json({ html: PAGE, project: "infra" }, key));

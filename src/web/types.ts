@@ -17,6 +17,8 @@ export type Shell = {
   } | null;
   /** With many workspaces: the one the person works in and the others they belong to. Null on a one-workspace server. */
   workspace: { current: string | null; list: { id: number; name: string }[] } | null;
+  /** The workspace's projects for the sidebar, most recently active first; name null is the pages with no project. */
+  projects: { name: string | null; pages: number }[];
   /** A newer release on the server's channel. Only admins get it. */
   update: { version: string; url: string } | null;
   now: number;
@@ -48,7 +50,7 @@ export type ProjectInfo = {
   versions: number;
   updated_at: When;
   agents: string[];
-  recent: { id: string; title: string; latest_version: number; updated_at: When; by: string | null }[];
+  recent: { id: string; kind: Kind; title: string; latest_version: number; updated_at: When; by: string | null }[];
 };
 
 export type Change = { id: string; title: string; project: string | null; version: number; note: string | null; by: string | null; created_at: When };
