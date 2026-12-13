@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { ArrowUpCircleIcon, CheckIcon, ChevronsUpDownIcon, DownloadIcon, GaugeIcon, KeyRoundIcon, ListChecksIcon, LogOutIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, Settings2Icon, SunIcon, UsersIcon } from "lucide-react";
+import { ArrowUpCircleIcon, CheckIcon, ChevronsUpDownIcon, CreditCardIcon, DownloadIcon, GaugeIcon, KeyRoundIcon, ListChecksIcon, LogOutIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, Settings2Icon, SunIcon, UsersIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -62,7 +62,7 @@ function MainNav({ active, className }: { active: Section; className?: string })
   );
 }
 
-function AccountMenu({ user, version }: { user: NonNullable<Shell["user"]>; version: string }) {
+function AccountMenu({ user, version, billing }: { user: NonNullable<Shell["user"]>; version: string; billing?: string | null }) {
   const [theme, setTheme] = useState<ThemeChoice>("system");
   useEffect(() => setTheme(getChoice()), []);
   return (
@@ -89,6 +89,12 @@ function AccountMenu({ user, version }: { user: NonNullable<Shell["user"]>; vers
           <GaugeIcon />
           Usage
         </DropdownMenuItem>
+        {billing && (
+          <DropdownMenuItem render={<a href={billing} />}>
+            <CreditCardIcon />
+            Billing
+          </DropdownMenuItem>
+        )}
         {user.manage && (
           <DropdownMenuItem render={<Link to="/settings/people" />}>
             <UsersIcon />
@@ -254,7 +260,7 @@ export function TopBar({ shell, active }: { shell: Shell; active: Section }) {
             <span className="max-sm:hidden">{`${shell.update.version} available`}</span>
           </Link>
         )}
-        {shell.user && <AccountMenu user={shell.user} version={shell.site.version} />}
+        {shell.user && <AccountMenu user={shell.user} version={shell.site.version} billing={shell.billing} />}
       </div>
       <CommandMenu open={open} onOpenChange={setOpen} />
       <form method="post" action="/logout" id="oa-logout" hidden />

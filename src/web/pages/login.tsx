@@ -19,6 +19,10 @@ export type LoginProps = {
   password: boolean;
   /** Nobody has an account yet: offer the first-run setup too. */
   setup: boolean;
+  /** With a mailer: "Forgot your password?" leads to a form that emails a reset link. */
+  forgot?: boolean;
+  /** Sign-up is open (the server's extension): a link to it. */
+  signUp?: boolean;
 };
 
 const GITHUB = (
@@ -49,6 +53,20 @@ export function AuthFrame({ shell, children }: { shell: Shell; children: React.R
         <main className="relative flex w-full max-w-[420px] flex-col gap-5 rounded-[20px] bg-card p-8 shadow-xl ring-1 ring-foreground/5">
           <Logo className="size-10 rounded-xl" />
           {children}
+          {(shell.site.terms || shell.site.privacy) && (
+            <p className="flex gap-4 text-xs text-muted-foreground">
+              {shell.site.terms && (
+                <a href={shell.site.terms} className="underline-offset-4 hover:underline">
+                  Terms
+                </a>
+              )}
+              {shell.site.privacy && (
+                <a href={shell.site.privacy} className="underline-offset-4 hover:underline">
+                  Privacy
+                </a>
+              )}
+            </p>
+          )}
         </main>
       </div>
     </AppShell>
@@ -95,7 +113,7 @@ export function ProviderButtons({ providers, q }: { providers: LoginProps["provi
   ));
 }
 
-export default function Login({ shell, error, next, providers, access, devLogin, password, setup }: LoginProps) {
+export default function Login({ shell, error, next, providers, access, devLogin, password, setup, forgot, signUp }: LoginProps) {
   const q = next !== "/" ? `?next=${encodeURIComponent(next)}` : "";
   return (
     <AuthFrame shell={shell}>
@@ -116,7 +134,13 @@ export default function Login({ shell, error, next, providers, access, devLogin,
               <Button type="submit" size="lg" className="mt-1 h-11 text-[15px]">
                 Sign in
               </Button>
-              <p className="text-xs text-muted-foreground">Forgot your password? Ask an admin for a reset link.</p>
+              {forgot ? (
+                <a href="/forgot" className="text-xs font-medium text-primary underline-offset-4 hover:underline">
+                  Forgot your password?
+                </a>
+              ) : (
+                <p className="text-xs text-muted-foreground">Forgot your password? Ask an admin for a reset link.</p>
+              )}
             </form>
           </>
         )}
@@ -127,6 +151,14 @@ export default function Login({ shell, error, next, providers, access, devLogin,
               set it up with an email and password
             </a>
             .
+          </p>
+        )}
+        {signUp && (
+          <p className="text-sm text-muted-foreground">
+            New here?{" "}
+            <a href="/signup" className="font-medium text-primary underline-offset-4 hover:underline">
+              Create an account
+            </a>
           </p>
         )}
         {devLogin && (

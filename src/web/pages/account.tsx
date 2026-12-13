@@ -21,7 +21,125 @@ export default function Account({ shell, account, providers, devLogin }: Account
     );
   }
   if (account.page === "setup") return <Setup shell={shell} account={account} providers={providers} devLogin={devLogin} />;
+  if (account.page === "forgot") return <Forgot shell={shell} account={account} />;
+  if (account.page === "signup") return <SignUp shell={shell} account={account} providers={providers} />;
+  if (account.page === "finish-signup") return <FinishSignUp shell={shell} account={account} />;
   return <FromLink shell={shell} account={account} />;
+}
+
+/** "Check your email": the same answer whether or not the address has an account. */
+function Sent({ shell, title, email, children }: { shell: Shell; title: string; email?: string; children: React.ReactNode }) {
+  return (
+    <AuthFrame shell={shell}>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-[-0.01em]">{title}</h1>
+        <p className="mt-1.5 text-muted-foreground">
+          {email ? <>We sent a link to <span className="font-medium text-foreground">{email}</span>. </> : null}
+          {children}
+        </p>
+      </div>
+      <Link to="/login" className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-11")}>
+        Back to sign-in
+      </Link>
+    </AuthFrame>
+  );
+}
+
+function Forgot({ shell, account }: { shell: Shell; account: Extract<AccountPage, { page: "forgot" }> }) {
+  if (account.sent) {
+    return (
+      <Sent shell={shell} title="Check your email" email={account.email}>
+        If it belongs to an account here, the link sets a new password. It works once, for a day.
+      </Sent>
+    );
+  }
+  return (
+    <AuthFrame shell={shell}>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-[-0.01em]">Forgot your password?</h1>
+        <p className="mt-1.5 text-muted-foreground">Enter your email and we'll send a link to set a new one.</p>
+      </div>
+      <FormError error={account.error} />
+      <form method="post" action="/forgot" className="flex flex-col gap-3">
+        <Field label="Email" name="email" type="email" defaultValue={account.email} required autoComplete="username" />
+        <Button type="submit" size="lg" className="mt-1 h-11 text-[15px]">
+          Send reset link
+        </Button>
+      </form>
+    </AuthFrame>
+  );
+}
+
+function SignUp({ shell, account, providers }: { shell: Shell; account: Extract<AccountPage, { page: "signup" }>; providers: LoginProps["providers"] }) {
+  if (account.sent) {
+    return (
+      <Sent shell={shell} title="Check your email" email={account.email}>
+        Open it to choose a password and finish signing up. It works once, for a day.
+      </Sent>
+    );
+  }
+  return (
+    <AuthFrame shell={shell}>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-[-0.01em]">Sign up for {shell.site.name}</h1>
+        <p className="mt-1.5 text-muted-foreground">We'll email you a link to choose a password.</p>
+      </div>
+      <FormError error={account.error} />
+      {providers.length > 0 && (
+        <>
+          <div className="flex flex-col gap-2.5">
+            <ProviderButtons providers={providers} q="" />
+          </div>
+          <Or />
+        </>
+      )}
+      <form method="post" action="/signup" className="flex flex-col gap-3">
+        <Field label="Email" name="email" type="email" defaultValue={account.email} required autoComplete="email" />
+        <Button type="submit" size="lg" className="mt-1 h-11 text-[15px]">
+          Sign up with email
+        </Button>
+      </form>
+      <p className="text-sm text-muted-foreground">
+        Have an account?{" "}
+        <Link to="/login" className="font-medium text-primary underline-offset-4 hover:underline">
+          Sign in
+        </Link>
+      </p>
+    </AuthFrame>
+  );
+}
+
+function FinishSignUp({ shell, account }: { shell: Shell; account: Extract<AccountPage, { page: "finish-signup" }> }) {
+  if (!account.email) {
+    return (
+      <AuthFrame shell={shell}>
+        <div>
+          <h1 className="text-2xl font-semibold tracking-[-0.01em]">This sign-up link doesn't work</h1>
+          <p className="mt-1.5 text-muted-foreground">{account.error ?? "It was already used, it expired, or a newer one replaced it."} Sign up again for a new link.</p>
+        </div>
+        <a href="/signup" className={cn(buttonVariants({ size: "lg" }), "h-11")}>
+          Sign up again
+        </a>
+      </AuthFrame>
+    );
+  }
+  return (
+    <AuthFrame shell={shell}>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-[-0.01em]">Finish signing up</h1>
+        <p className="mt-1.5 text-muted-foreground">Choose a password for {shell.site.name}.</p>
+      </div>
+      <FormError error={account.error} />
+      <form method="post" action={`/signup/${account.token}`} className="flex flex-col gap-3">
+        <Field label="Email" name="email" type="email" value={account.email} readOnly autoComplete="username" className="h-10 bg-muted text-[15px]" />
+        <Field label="Your name" name="name" defaultValue={account.name} autoComplete="name" />
+        <Field label="Password" name="password" type="password" required minLength={10} autoComplete="new-password" hint="At least 10 characters." />
+        <Button type="submit" size="lg" className="mt-1 h-11 text-[15px]">
+          Create account
+        </Button>
+      </form>
+    </AuthFrame>
+  );
 }
 
 function Setup({ shell, account, providers }: { shell: Shell; account: Extract<AccountPage, { page: "setup" }>; providers: LoginProps["providers"]; devLogin: boolean }) {

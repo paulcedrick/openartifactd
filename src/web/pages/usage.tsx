@@ -2,14 +2,27 @@ import { PageLink } from "@/components/links";
 import { AppShell } from "@/components/shell";
 import { PageThumb } from "@/components/bits";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { bytes, plural } from "@/lib/format";
 import type { Shell } from "@/types";
 import type { Usage as UsageNumbers } from "../../artifacts.ts";
+import type { LimitLine, LimitSummary } from "../../extension.ts";
 
-export type UsageProps = { shell: Shell; usage: UsageNumbers; workspace: string | null };
+export type UsageProps = {
+  shell: Shell;
+  usage: UsageNumbers;
+  workspace: string | null;
+  /** From the server's extension, when it sets limits: what is used of what is allowed. */
+  limits?: LimitSummary | null;
+  upgrade?: string | null;
+  billing?: string | null;
+};
+
+const amount = (n: number, unit?: LimitLine["unit"]) => (unit === "bytes" ? bytes(n) : n.toLocaleString("en-US"));
 
 /** What the workspace holds, counted now: people, agents, pages and the storage they take. */
-export default function Usage({ shell, usage: u, workspace }: UsageProps) {
+export default function Usage({ shell, usage: u, workspace, limits, upgrade, billing }: UsageProps) {
   const tiles: [string, string, string?][] = [
     ["People", String(u.people)],
     ["Agents", String(u.agents), "connected, not revoked"],
@@ -25,6 +38,47 @@ export default function Usage({ shell, usage: u, workspace }: UsageProps) {
           <h1 className="text-[34px] leading-[1.05] font-semibold tracking-[-0.02em] sm:text-[40px]">Usage</h1>
           <p className="mt-2 text-base text-muted-foreground">{workspace ? `What ${workspace} holds right now.` : "What this server holds right now."}</p>
         </div>
+        {(limits || upgrade || billing) && (
+          <section aria-labelledby="limits" className="flex flex-col gap-3 rounded-2xl bg-card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 id="limits" className="text-lg font-semibold">
+                {limits?.title ? `Limits: ${limits.title}` : "Limits"}
+              </h2>
+              <div className="flex gap-2">
+                {billing && (
+                  <a href={billing} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
+                    Billing
+                  </a>
+                )}
+                {upgrade && (
+                  <a href={upgrade} className={cn(buttonVariants({ size: "sm" }))}>
+                    Upgrade
+                  </a>
+                )}
+              </div>
+            </div>
+            {limits && limits.lines.length > 0 && (
+              <ul className="flex flex-col gap-3">
+                {limits.lines.map((l) => {
+                  const share = l.limit ? Math.min(1, l.used / l.limit) : 0;
+                  return (
+                    <li key={l.label} className="flex flex-col gap-1.5">
+                      <div className="flex justify-between text-sm">
+                        <span>{l.label}</span>
+                        <span className="text-muted-foreground tabular-nums">{l.limit === null ? `${amount(l.used, l.unit)}, no limit` : `${amount(l.used, l.unit)} of ${amount(l.limit, l.unit)}`}</span>
+                      </div>
+                      {l.limit !== null && (
+                        <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="presentation">
+                          <div className={cn("h-full rounded-full", share >= 1 ? "bg-destructive" : "bg-primary")} style={{ width: `${share * 100}%` }} />
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        )}
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {tiles.map(([label, value, note]) => (
             <div key={label} className="flex flex-col gap-1 rounded-2xl bg-card p-4">

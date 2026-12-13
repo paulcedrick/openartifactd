@@ -307,6 +307,10 @@ runs them directly.
 A pull request that raises `version` in `package.json` releases that version when it merges;
 see [releasing](docs/releasing.md).
 
+A deployment can add rules and services without changing the app (limits per workspace, open
+sign-up, email, its own routes and migrations) by starting it with an extension; see
+[extensions](docs/extensions.md). Without one, nothing changes.
+
 ### The web UI
 
 The screens are a [TanStack Start](https://tanstack.com/start) app in `src/web`, built from

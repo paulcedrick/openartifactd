@@ -15,6 +15,7 @@ import type { ServerWebSocket } from "bun";
 import type { Actor, Artifacts } from "./artifacts.ts";
 import { normalizeTags, PublishError } from "./artifacts.ts";
 import { newArtifactId } from "./crypto.ts";
+import { isLimitError } from "./extension.ts";
 import type { Db } from "./db.ts";
 import { fileKey, type Storage } from "./storage.ts";
 import { asWorkspace, type WorkspaceId } from "./workspaces.ts";
@@ -148,7 +149,14 @@ export class Docs {
                        ${actor.keyId ?? null}, ${actor.userId ?? null}, true)`;
       await tx`insert into doc_states (workspace_id, artifact_id, state) values (${ws}, ${id}, ${state})`;
     });
-    const v = (await this.snapshot(ws, id, actor, input.note?.trim() || null))!;
+    let v: { version: number };
+    try {
+      v = (await this.snapshot(ws, id, actor, input.note?.trim() || null))!;
+    } catch (e) {
+      // Refused by a storage limit: no doc without a first version.
+      if (isLimitError(e)) await this.db`delete from artifacts where id = ${id} and workspace_id = ${ws}`;
+      throw e;
+    }
     return { id, version: v.version };
   }
 
@@ -185,6 +193,11 @@ export class Docs {
   async restore(ws: WorkspaceId, id: string, version: number, actor: Actor): Promise<{ version: number }> {
     // The doc first: a doc in another workspace doesn't exist here, whatever versions it has.
     const r = await this.open(ws, id);
+    // A version hidden by the history limit can't be restored either.
+    if (!(await this.artifacts.get(ws, r.id))?.versions.some((v) => v.version === version)) {
+      this.idle(r);
+      throw new PublishError(`No version ${version} of ${id}.`, 404);
+    }
     const raw = await this.storage.get(fileKey(r.id, version, "doc.json"));
     if (!raw) {
       this.idle(r);
@@ -292,7 +305,13 @@ export class Docs {
     const logins: string[] = users.length
       ? (await this.db`select login from users where id = any(${this.db.array(users, "int8")}::bigint[]) order by login`).map((u: { login: string }) => u.login)
       : [];
-    return !!(await this.snapshot(ws, id, { userId: users[0] }, logins.length ? `Edits by ${logins.join(", ")}` : "Edits", { unlessSame: true }));
+    try {
+      return !!(await this.snapshot(ws, id, { userId: users[0] }, logins.length ? `Edits by ${logins.join(", ")}` : "Edits", { unlessSame: true }));
+    } catch (e) {
+      // Over a storage limit: the edits stay in the live doc, unsaved as a version, and are tried again later.
+      if (isLimitError(e)) return false;
+      throw e;
+    }
   }
 
   /**
@@ -334,6 +353,7 @@ export class Docs {
     ];
     const total = files.reduce((n, f) => n + f.data.byteLength, 0);
     const infos = files.map((f) => ({ path: f.path, size: f.data.byteLength, type: f.type }));
+    await this.artifacts.seam.check(ws, { kind: "storage.add", bytes: total });
 
     const out = await this.db.begin(async (tx) => {
       const [a] = await tx`select latest_version from artifacts where id = ${id} and workspace_id = ${ws} and kind = 'doc' for update`;
@@ -353,6 +373,7 @@ export class Docs {
     });
     // Open pages learn of the new version through the server's own presence state, outside the doc's history.
     this.loaded(id)?.awareness.setLocalState({ version: out.version });
+    this.artifacts.seam.emit({ type: "usage.changed", ws });
     return out;
   }
 

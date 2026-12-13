@@ -9,6 +9,7 @@ import { openDb, type Db } from "../src/db.ts";
 import { makeStorage } from "../src/storage.ts";
 import type { Updates } from "../src/updates.ts";
 import type { Installer } from "../src/installer.ts";
+import type { Extension } from "../src/extension.ts";
 import type * as Entry from "../src/web/server-entry.ts";
 import { FIRST_WORKSPACE } from "../src/workspaces.ts";
 
@@ -25,7 +26,10 @@ const built = new URL("../dist/server/server-entry.js", import.meta.url);
 if (!(await Bun.file(built).exists())) throw new Error("No UI build in dist/. Run `bun run build` (or `bun run test`, which builds first).");
 const { ui } = (await import(built.href)) as typeof Entry;
 
-export async function setup(extraEnv: Record<string, string | undefined> = {}, deps: { updates?: Updates; installer?: Installer; log?: (line: string) => void } = {}) {
+export async function setup(
+  extraEnv: Record<string, string | undefined> = {},
+  deps: { updates?: Updates; installer?: Installer; log?: (line: string) => void; extension?: Extension } = {},
+) {
   const cfg = loadConfig({
     APP_URL: APP,
     CONTENT_HOST: "{id}-art.localhost:8787",
@@ -47,7 +51,8 @@ export async function setup(extraEnv: Record<string, string | undefined> = {}, d
   await db`insert into workspaces (id, slug, name) values (${FIRST_WORKSPACE}, 'main', 'Main')`;
   await db`select setval(pg_get_serial_sequence('workspaces', 'id'), 1)`;
   // The first-run setup code goes to the log; tests read it from app.accounts instead.
-  const app = createApp(cfg, db, makeStorage(cfg.storage), { ui }, { log: () => {}, ...deps });
+  const storage = makeStorage(cfg.storage);
+  const app = createApp(cfg, db, storage, { ui }, { log: () => {}, ...deps });
   const auth = new Auth(db, cfg);
 
   const req = async (path: string, init: RequestInit & { host?: string } = {}): Promise<Response> => {
@@ -77,7 +82,7 @@ export async function setup(extraEnv: Record<string, string | undefined> = {}, d
     return cookie;
   }
 
-  return { cfg, db, app, auth, req, apiKey, session };
+  return { cfg, db, app, auth, req, apiKey, session, storage };
 }
 
 export const json = (body: unknown, key?: string): RequestInit => ({

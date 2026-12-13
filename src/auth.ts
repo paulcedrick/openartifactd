@@ -5,6 +5,7 @@ import type { Config } from "./config.ts";
 import type { Db } from "./db.ts";
 import { newApiKey, randomString, sha256 } from "./crypto.ts";
 import { OAuth } from "./oauth.ts";
+import { isLimitError, Seam } from "./extension.ts";
 import { asWorkspace, canManage, effectiveRole, FIRST_WORKSPACE, Workspaces, type WorkspaceId, type WorkspaceRole } from "./workspaces.ts";
 
 export type User = {
@@ -45,6 +46,8 @@ export const REMOVED = "An admin removed you from this server. Ask them to add y
 const secure = (cfg: Config) => cfg.appUrl.startsWith("https://");
 
 type SignIn = { user: User; next: string } | { error: string };
+/** Who signed in at a provider, and why the server's own settings refuse them (null: they may sign in). */
+type Checked = { identity: Identity; refused: string | null; emailVerified: boolean };
 
 type OidcMeta = {
   issuer: string;
@@ -66,9 +69,11 @@ export class Auth {
   constructor(
     private db: Db,
     private cfg: Config,
+    /** The deployment's extension (src/extension.ts); without one, nothing changes. */
+    readonly seam: Seam = new Seam(),
   ) {
     this.oauth = new OAuth(db, cfg);
-    this.workspaces = new Workspaces(db);
+    this.workspaces = new Workspaces(db, seam);
   }
 
   /**
@@ -172,19 +177,47 @@ export class Auth {
     deleteCookie(c, LEGACY_SESSION_COOKIE, { path: "/" });
   }
 
+  /**
+   * Makes or updates the account for someone who signed in. On a one-workspace server they join the first workspace,
+   * if the extension's limits allow another member (a LimitError otherwise, before anything is written).
+   */
   async upsertUser(me: Identity): Promise<User> {
+    const one = this.cfg.workspaces === "one";
+    if (one) {
+      // any-workspace: whether this person already belongs to a workspace, before joining the first.
+      const [known] = await this.db`
+        select exists (select 1 from memberships m where m.user_id = u.id) as member from users u where u.provider = ${me.provider} and u.subject = ${me.subject}`;
+      if (!known?.member) await this.seam.check(FIRST_WORKSPACE, { kind: "member.add" });
+    }
     const [u] = await this.db`
       insert into users (provider, subject, login, name, email, avatar_url)
       values (${me.provider}, ${me.subject}, ${me.login}, ${me.name}, ${me.email ?? null}, ${me.avatar_url})
       on conflict (provider, subject) do update set login = excluded.login, name = excluded.name,
         email = excluded.email, avatar_url = excluded.avatar_url, last_login_at = now()
-      returning id, login, name, avatar_url, provider, email, role`;
+      returning id, login, name, avatar_url, provider, email, role, (xmax = 0) as inserted`;
+    const { inserted, ...row } = u;
+    if (inserted) this.seam.emit({ type: "account.created", userId: Number(u.id), email: me.email ?? null, provider: me.provider });
     // On a one-workspace server everyone who may sign in belongs to the first workspace; someone already in a
     // workspace stays where they are. With many, people join workspaces by invite or make their own.
-    if (this.cfg.workspaces === "one")
-      await this.db`insert into memberships (workspace_id, user_id)
-                    select ${FIRST_WORKSPACE}, ${u.id} where not exists (select 1 from memberships where user_id = ${u.id})`;
-    return this.withAdmin(u as UserRow);
+    if (one) {
+      const joined = await this.db`insert into memberships (workspace_id, user_id)
+                    select ${FIRST_WORKSPACE}, ${u.id} where not exists (select 1 from memberships where user_id = ${u.id}) returning user_id`;
+      if (joined.length) this.seam.emit({ type: "member.added", ws: FIRST_WORKSPACE, userId: Number(u.id), role: "member" });
+    }
+    return this.withAdmin(row as UserRow);
+  }
+
+  /**
+   * Someone the sign-in settings refused: with an extension's sign-up rule, an existing account comes in, and a new
+   * one if the rule allows it. Null: let them in; a string: why not.
+   */
+  private async signUpRule(who: Identity, emailVerified: boolean, refused: string): Promise<string | null> {
+    if (!this.seam.ext.signup) return refused;
+    // any-workspace: whether this sign-in already has an account on the server.
+    const [known] = await this.db`select 1 from users where provider = ${who.provider} and subject = ${who.subject}`;
+    if (known) return null;
+    const d = (await this.seam.mayCreateAccount({ provider: who.provider, login: who.login, name: who.name, email: who.email ?? null, emailVerified }))!;
+    return d.ok ? null : d.reason;
   }
 
   // ---- API keys ----
@@ -298,9 +331,19 @@ export class Auth {
   async callback(c: Context, p: ProviderId): Promise<SignIn> {
     const st = this.takeState(c, p);
     if (!st) return { error: "The sign-in link expired. Try again." };
-    const who = p === "github" ? await this.githubIdentity(st.code) : await this.oidcIdentity(st.code, st.verifier);
-    if ("error" in who) return who;
-    const user = await this.upsertUser(who);
+    const got = p === "github" ? await this.githubIdentity(st.code) : await this.oidcIdentity(st.code, st.verifier);
+    if ("error" in got) return got;
+    if (got.refused) {
+      const why = await this.signUpRule(got.identity, got.emailVerified, got.refused);
+      if (why) return { error: why };
+    }
+    let user: User;
+    try {
+      user = await this.upsertUser(got.identity);
+    } catch (e) {
+      if (isLimitError(e)) return { error: e.message };
+      throw e;
+    }
     if (this.cfg.workspaces === "one" && (await this.workspaces.removedEverywhere(user.id))) return { error: REMOVED };
     await this.createSession(c, user.id);
     return { user, next: st.next };
@@ -308,7 +351,8 @@ export class Auth {
 
   // ---- GitHub ----
 
-  private async githubIdentity(code: string): Promise<Identity | { error: string }> {
+  /** Who signed in at the provider, and why the server's settings refuse them (null: they may sign in). */
+  private async githubIdentity(code: string): Promise<Checked | { error: string }> {
     const gh = this.cfg.github;
     if (!gh) return { error: "GitHub sign-in isn't set up here." };
     const tokenRes = await fetch(new URL("/login/oauth/access_token", gh.oauthBase), {
@@ -335,14 +379,15 @@ export class Auth {
       const mem = memRes.ok ? ((await memRes.json()) as { state?: string }) : {};
       allowed = mem.state === "active";
     }
+    const identity: Identity = { provider: "github", subject: String(me.id), login: me.login, name: me.name, avatar_url: me.avatar_url };
+    let refused: string | null = null;
     if (!allowed) {
-      if (!gh.orgs.length) return { error: `The GitHub account ${me.login} isn't on this site's list of people who can sign in.` };
       const orgs = gh.orgs.join(" or ");
-      return {
-        error: `Only members of the ${orgs} GitHub org${gh.orgs.length > 1 ? "s" : ""} can sign in. If you are a member, grant this app access to ${orgs} on GitHub's sign-in screen, or ask an org owner to approve it.`,
-      };
+      refused = !gh.orgs.length
+        ? `The GitHub account ${me.login} isn't on this site's list of people who can sign in.`
+        : `Only members of the ${orgs} GitHub org${gh.orgs.length > 1 ? "s" : ""} can sign in. If you are a member, grant this app access to ${orgs} on GitHub's sign-in screen, or ask an org owner to approve it.`;
     }
-    return { provider: "github", subject: String(me.id), login: me.login, name: me.name, avatar_url: me.avatar_url };
+    return { identity, refused, emailVerified: false };
   }
 
   // ---- OIDC ----
@@ -362,7 +407,7 @@ export class Auth {
     return this.oidcMeta;
   }
 
-  private async oidcIdentity(code: string, verifier: string): Promise<Identity | { error: string }> {
+  private async oidcIdentity(code: string, verifier: string): Promise<Checked | { error: string }> {
     const o = this.cfg.oidc;
     if (!o) return { error: "Single sign-on isn't set up here." };
     const meta = await this.discover();
@@ -402,11 +447,7 @@ export class Auth {
     if (!allowed && email && verified) {
       allowed = o.allowedEmails.includes(email) || o.allowedDomains.includes(email.split("@").pop()!);
     }
-    if (!allowed) {
-      if (email && !verified && !o.allowAnyUser) return { error: `${o.name} hasn't verified your email address, so we can't check it against the list of people who can sign in.` };
-      return { error: `${email ?? "Your account"} isn't on this site's list of people who can sign in. Ask whoever runs it to add you.` };
-    }
-    return {
+    const identity: Identity = {
       provider: "oidc",
       subject: info.sub,
       login: info.preferred_username || email || info.sub,
@@ -414,6 +455,14 @@ export class Auth {
       email,
       avatar_url: typeof info.picture === "string" && info.picture.startsWith("https://") ? info.picture : null,
     };
+    let refused: string | null = null;
+    if (!allowed) {
+      refused =
+        email && !verified
+          ? `${o.name} hasn't verified your email address, so we can't check it against the list of people who can sign in.`
+          : `${email ?? "Your account"} isn't on this site's list of people who can sign in. Ask whoever runs it to add you.`;
+    }
+    return { identity, refused, emailVerified: verified };
   }
 }
 

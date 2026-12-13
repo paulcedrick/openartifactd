@@ -53,25 +53,28 @@ export function loadMigrations(dir: URL = new URL("./migrations/", import.meta.u
   });
 }
 
+/** Where an extension's own migrations are recorded (src/extension.ts), apart from the app's. */
+export const EXTENSION_TABLE = "extension_migrations";
+
 /**
  * Brings the database up to date. Every instance calls this at start; an advisory lock makes them take turns, so a
  * release tried beside a running one, or two replicas starting together, never migrate twice. All pending migrations
  * run in one transaction: if any fails, the database is left exactly as it was.
+ * `table` records which ran: schema_migrations for the app's, extension_migrations for an extension's.
  */
-export async function migrate(sql: SQL, migrations: Migration[], appVersion: string): Promise<SchemaState> {
+export async function migrate(sql: SQL, migrations: Migration[], appVersion: string, table: "schema_migrations" | typeof EXTENSION_TABLE = "schema_migrations"): Promise<SchemaState> {
   const known = migrations.at(-1)?.id ?? 0;
   const state = await sql.begin(async (tx) => {
     await tx`select pg_advisory_xact_lock(${LOCK})`;
     await tx.unsafe(`
-      create table if not exists schema_migrations (
+      create table if not exists ${table} (
         id int primary key,
         name text not null,
         breaks_older boolean not null default false,
         app_version text not null,
         applied_at timestamptz not null default now()
       )`);
-    const rows: { id: number; name: string; breaks_older: boolean }[] =
-      await tx`select id, name, breaks_older from schema_migrations order by id`;
+    const rows: { id: number; name: string; breaks_older: boolean }[] = await tx.unsafe(`select id, name, breaks_older from ${table} order by id`);
 
     const blocker = rows.find((r) => r.id > known && r.breaks_older);
     if (blocker) {
@@ -96,7 +99,7 @@ export async function migrate(sql: SQL, migrations: Migration[], appVersion: str
       } catch (e) {
         throw new Error(`Migration ${m.name} failed, so none were applied: ${(e as Error).message}`, { cause: e });
       }
-      await tx`insert into schema_migrations (id, name, breaks_older, app_version) values (${m.id}, ${m.name}, ${m.breaksOlder}, ${appVersion})`;
+      await tx.unsafe(`insert into ${table} (id, name, breaks_older, app_version) values ($1, $2, $3, $4)`, [m.id, m.name, m.breaksOlder, appVersion]);
       applied.push(m.name);
     }
     const ahead = rows.filter((r) => r.id > known).map((r) => r.name);

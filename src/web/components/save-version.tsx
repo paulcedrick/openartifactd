@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { restoreDocVersion, saveDocVersion } from "@/server/data";
+import { refusedToast } from "@/lib/refused";
 
 /** Keeps the live doc as a version now, with a note, instead of waiting for 10 quiet minutes. */
 export function SaveVersion({ id, className, size = "lg" }: { id: string; className?: string; size?: "lg" | "sm" | "icon" }) {
@@ -32,7 +33,8 @@ export function SaveVersion({ id, className, size = "lg" }: { id: string; classN
             try {
               const r = await save({ data: { id, note: String(new FormData(e.currentTarget).get("note") ?? "") } });
               setOpen(false);
-              if (r) {
+              if (r && "error" in r) refusedToast(r);
+              else if (r) {
                 toast.success(`Saved v${r.version}`);
                 await router.invalidate();
               } else toast("Nothing changed since the last version.");
@@ -88,6 +90,11 @@ export function RestoreVersion({ id, version }: { id: string; version: number })
               setBusy(true);
               try {
                 const r = await restore({ data: { id, version } });
+                if ("error" in r) {
+                  refusedToast(r);
+                  setBusy(false);
+                  return;
+                }
                 toast.success(`Restored v${version} as v${r.version}`);
                 await navigate({ to: "/a/$id", params: { id } });
               } catch (err) {

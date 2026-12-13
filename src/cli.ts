@@ -17,7 +17,7 @@ if (cmd !== "reset-link" || !arg) {
 }
 try {
   const cfg = loadConfig();
-  const db = await openDb(cfg.databaseUrl);
+  const db = await openDb(cfg.databaseUrl, { migrationUrl: cfg.migrationDatabaseUrl });
   const r = await new Accounts(db, cfg, new Auth(db, cfg)).resetLinkFor(arg);
   console.log(`Password reset link for ${r.email} (works once, until ${r.expires_at.toISOString()}):\n${r.link}`);
   await db.close();
