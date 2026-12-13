@@ -176,7 +176,7 @@ test("revoking the agent on the API keys page ends its sign-ins", async () => {
   const c = await codeFor(ctx, cookie);
   const t = (await (await token(ctx, { grant_type: "authorization_code", client_id: c.clientId, code: c.code, code_verifier: c.verifier })).json()) as { access_token: string; refresh_token: string };
   const [k] = await ctx.db`select id from api_keys`;
-  await ctx.auth.revokeKey(W1, Number(k.id));
+  await ctx.auth.revokeKey(W1, Number(k.id), { userId: 0, role: "admin" });
   const res = await ctx.req("/mcp", json({ jsonrpc: "2.0", id: 1, method: "tools/list" }, t.access_token));
   expect(res.status).toBe(401);
   expect(((await res.json()) as { error: string }).error).toContain("Sign in again");

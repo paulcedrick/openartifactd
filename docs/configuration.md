@@ -38,7 +38,8 @@ While nobody has an account, the app prints a setup code and a link to its log
 (`docker compose logs app | grep -A2 First-run`). Whoever opens the link creates the first account,
 which is an admin. Admins invite people from the People page: each invite is a one-time link for one
 email address, valid 7 days, that you send yourself (nothing is emailed). The People page also makes
-password reset links. If the only admin forgot their password, run
+password reset links, changes people's roles, and removes people: someone removed is signed out at their next
+request, every agent they connected is revoked, their pages stay, and an admin can add them back. If the only admin forgot their password, run
 `docker compose exec app bun src/cli.ts reset-link you@example.com` on the server.
 
 **GitHub OAuth app.** Callback URL: `<APP_URL>/auth/github/callback`

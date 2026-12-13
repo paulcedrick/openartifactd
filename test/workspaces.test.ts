@@ -10,14 +10,12 @@
 // build), so a new route, tool or screen function fails this test until it has a row here.
 
 import { afterEach, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
-import { toJSON } from "seroval";
-import { APP, json, setup } from "./helpers.ts";
+import { readFileSync } from "node:fs";
+import { APP, callScreen, json, screenFunctions, setup } from "./helpers.ts";
 import { tools } from "../src/mcp.ts";
 import { FIRST_WORKSPACE as W1, Workspaces } from "../src/workspaces.ts";
 
 const MARK = "zebra";
-const SAME_ORIGIN = { origin: APP, "sec-fetch-site": "same-origin" };
 
 type Ctx = Awaited<ReturnType<typeof world>>;
 type Who = { cookie: string; key: string };
@@ -32,20 +30,6 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-/** Screen functions in the UI build: name → id and HTTP method. */
-function screenFunctions(): Map<string, { id: string; method: string }> {
-  const dir = new URL("../dist/server/assets/", import.meta.url);
-  const out = new Map<string, { id: string; method: string }>();
-  for (const f of readdirSync(dir)) {
-    const src = readFileSync(new URL(f, dir), "utf8");
-    for (const m of src.matchAll(/createServerRpc\(\{\s*id: "([0-9a-f]+)",\s*name: "(\w+)",\s*filename: "src\/web\/server\/data\.ts"/g)) {
-      const method = src.match(new RegExp(`var ${m[2]} = createServerFn\\(\\{ method: "(GET|POST)" \\}\\)`))?.[1] ?? "GET";
-      out.set(m[2]!, { id: m[1]!, method });
-    }
-  }
-  return out;
-}
-
 async function world() {
   const ctx = await setup();
   cleanups.push(() => ctx.app.docs.close());
@@ -58,6 +42,8 @@ async function world() {
   const yukiKey = (await auth.createKey(W1, `${MARK}-agent`, yuki.id)).key;
   const [member] = await db`insert into users (provider, subject, login, email) values ('local', ${`${MARK}-member@example.com`}, ${`${MARK}-member@example.com`}, ${`${MARK}-member@example.com`}) returning id`;
   await workspaces.join(W1, Number(member.id));
+  const [removed] = await db`insert into users (provider, subject, login) values ('github', '77', ${`${MARK}-removed`}) returning id`;
+  await db`insert into memberships (workspace_id, user_id, removed_at) values (${W1}, ${removed.id}, now())`;
   const invite = await app.accounts.invite(W1, `${MARK}-invitee@example.com`, "member", yuki);
   const page = (await (await req("/api/artifacts", json({ title: `${MARK} roadmap`, html: "<h1>kiwi</h1>", project: `${MARK}-proj`, tags: [`${MARK}tag`] }, yukiKey))).json()) as { id: string };
   const doc = (await (await req("/api/docs", json({ markdown: `# ${MARK} notes\n\nkiwi ${MARK} paragraph`, project: `${MARK}-proj` }, yukiKey))).json()) as { id: string };
@@ -82,7 +68,7 @@ async function world() {
     w2: w2.id,
     yuki: { cookie: yukiCookie, key: yukiKey } as Who,
     mallory: { cookie: malloryCookie, key: malloryKey } as Who,
-    ids: { page: page.id, doc: doc.id, block: block.id, hash: block.hash, thread: thread.thread, key: keyId, invite: inviteId, member: Number(member.id) },
+    ids: { page: page.id, doc: doc.id, block: block.id, hash: block.hash, thread: thread.thread, key: keyId, invite: inviteId, member: Number(member.id), removed: Number(removed.id) },
     imagePath: new URL(imageUrl).pathname,
     inviteToken: invite.link.split("/").pop()!,
   };
@@ -101,7 +87,7 @@ async function snapshot(ctx: Ctx) {
     keys: await db`select label, revoked_at from api_keys where workspace_id = ${W1} order by label`,
     links: await db`select kind, email, used_at from account_links where workspace_id = ${W1} order by id`,
     resetLinks: await db`select count(*)::int as n from account_links where user_id = ${ids.member}`,
-    members: await db`select user_id, role from memberships where workspace_id = ${W1} order by user_id`,
+    members: await db`select user_id, role, removed_at from memberships where workspace_id = ${W1} order by user_id`,
     image: (await ctx.req(ctx.imagePath, { headers: { cookie: ctx.yuki.cookie } })).status,
   };
 }
@@ -112,15 +98,7 @@ const post = (path: (c: Ctx) => string, body: (c: Ctx) => unknown): Call => (who
 const page = (path: (c: Ctx) => string): Call => (who, c) => c.req(path(c), { headers: { cookie: who.cookie } });
 const tool = (name: string, args: (c: Ctx) => Record<string, unknown>): Call => (who, c) =>
   c.req("/mcp", json({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args(c) } }, who.key));
-const screen = (name: string, data?: (c: Ctx) => unknown): Call => async (who, c) => {
-  const fn = screenFunctions().get(name);
-  if (!fn) throw new Error(`No screen function ${name} in the UI build`);
-  const payload = data ? JSON.stringify(toJSON({ data: data(c) })) : null;
-  const headers = { cookie: who.cookie, ...SAME_ORIGIN };
-  return fn.method === "GET"
-    ? c.req(`/_serverFn/${fn.id}${payload ? `?payload=${encodeURIComponent(payload)}` : ""}`, { headers })
-    : c.req(`/_serverFn/${fn.id}`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: payload ?? "{}" });
-};
+const screen = (name: string, data?: (c: Ctx) => unknown): Call => (who, c) => callScreen(c.req, name, who.cookie, data?.(c));
 
 const SIGN_IN = { reason: "Signing in: it comes before any workspace, and makes no workspace data." };
 const SERVER = { reason: "The server's own state (version, updates): no workspace data." };
@@ -244,6 +222,9 @@ const SCREENS: Record<string, Row> = {
   inviteSomeone: [{ call: screen("inviteSomeone", () => ({ email: "friend@example.com", role: "member" })) }],
   cancelInvite: [{ call: screen("cancelInvite", (c) => ({ id: c.ids.invite })) }],
   makeResetLink: [{ call: screen("makeResetLink", (c) => ({ id: c.ids.member })) }],
+  setPersonRole: [{ call: screen("setPersonRole", (c) => ({ id: c.ids.member, role: "admin" })) }],
+  removePerson: [{ call: screen("removePerson", (c) => ({ id: c.ids.member })) }],
+  addPersonBack: [{ call: screen("addPersonBack", (c) => ({ id: c.ids.removed })) }],
   setupCheckData: { reason: "The server's own setup (domains, sign-in settings): no workspace data." },
 };
 

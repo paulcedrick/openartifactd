@@ -83,12 +83,14 @@ function AccountMenu({ user, version }: { user: NonNullable<Shell["user"]>; vers
           <KeyRoundIcon />
           API keys
         </DropdownMenuItem>
+        {user.manage && (
+          <DropdownMenuItem render={<Link to="/settings/people" />}>
+            <UsersIcon />
+            People
+          </DropdownMenuItem>
+        )}
         {user.admin && (
           <>
-            <DropdownMenuItem render={<Link to="/settings/people" />}>
-              <UsersIcon />
-              People
-            </DropdownMenuItem>
             <DropdownMenuItem render={<Link to="/settings/setup" />}>
               <ListChecksIcon />
               Setup check

@@ -86,7 +86,7 @@ describe("publish API", () => {
     const { req, apiKey, auth } = await setup();
     const key = await apiKey("old-agent");
     const [k] = (await auth.listKeys(W1)) as unknown as { id: number }[];
-    await auth.revokeKey(W1, k!.id);
+    await auth.revokeKey(W1, k!.id, { userId: 0, role: "admin" });
     expect((await req("/api/artifacts", json({ html: PAGE }, key))).status).toBe(401);
   });
 });

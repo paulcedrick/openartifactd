@@ -1,10 +1,20 @@
 import { useState } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { LinkIcon, MailPlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { LinkIcon, MailPlusIcon, TriangleAlertIcon, UndoIcon, UserMinusIcon, XIcon } from "lucide-react";
 import { AppShell } from "@/components/shell";
 import { CopyButton } from "@/components/copy-button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,12 +22,21 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ago, day, initials, type When } from "@/lib/format";
 import type { Shell } from "@/types";
-import { cancelInvite, inviteSomeone, makeResetLink } from "@/server/data";
+import { addPersonBack, cancelInvite, inviteSomeone, makeResetLink, removePerson, setPersonRole } from "@/server/data";
 
-type PersonRow = { id: number; login: string; name: string | null; email: string | null; provider: string; admin: boolean; created_at: When; last_login_at: When };
+type Role = "owner" | "admin" | "member";
+type PersonRow = { id: number; login: string; name: string | null; email: string | null; provider: string; role: Role; adminBy: "list" | "first" | null; created_at: When; last_login_at: When };
+type RemovedRow = { id: number; login: string; name: string | null; email: string | null; removed_at: When };
 type InviteRow = { id: number; email: string; role: "admin" | "member"; created_by: string | null; created_at: When; expires_at: When };
 
-export type PeopleProps = { shell: Shell } & ({ admin: false } | { admin: true; localAccounts: boolean; people: PersonRow[]; invites: InviteRow[] });
+export type PeopleProps = { shell: Shell } & (
+  | { admin: false }
+  | { admin: true; me: { id: number; role: Role }; localAccounts: boolean; people: PersonRow[]; removed: RemovedRow[]; invites: InviteRow[] }
+);
+
+const ROLE_LABEL: Record<Role, string> = { owner: "Owner", admin: "Admin", member: "Member" };
+const roleBadge = (r: Role) => (r === "member" ? <Badge variant="secondary">Member</Badge> : <Badge>{ROLE_LABEL[r]}</Badge>);
+const BY_SETTINGS = { list: "Admin through the server's ADMIN_USERS setting", first: "Admin as the first person who signed in" } as const;
 
 const HOW: Record<string, string> = { local: "Email and password", github: "GitHub", oidc: "Single sign-on", dev: "Dev sign-in" };
 
@@ -45,11 +64,14 @@ export default function People(props: PeopleProps) {
 
 type Made = { link: string; email: string; expires_at: When; kind: "invite" | "reset" };
 
-function Admin({ shell, localAccounts, people, invites }: Extract<PeopleProps, { admin: true }>) {
+function Admin({ shell, me, localAccounts, people, removed, invites }: Extract<PeopleProps, { admin: true }>) {
   const router = useRouter();
   const invite = useServerFn(inviteSomeone);
   const cancel = useServerFn(cancelInvite);
   const reset = useServerFn(makeResetLink);
+  const changeRole = useServerFn(setPersonRole);
+  const remove = useServerFn(removePerson);
+  const addBack = useServerFn(addPersonBack);
   // A new link is only in this component's state: it's shown once, like an API key.
   const [made, setMade] = useState<Made | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,6 +95,21 @@ function Admin({ shell, localAccounts, people, invites }: Extract<PeopleProps, {
       setBusy(false);
     }
   };
+
+  /** A role change, removal or add-back: refreshes the list, or shows why it was refused. */
+  const change = async (call: () => Promise<{ ok: true } | { error: string }>) => {
+    setBusy(true);
+    try {
+      const r = await call();
+      setError("error" in r ? r.error : null);
+      setMade(null);
+      await router.invalidate();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const ownerOnly = (p: PersonRow) => p.role === "owner" && me.role !== "owner";
+  const roles: Role[] = me.role === "owner" ? ["owner", "admin", "member"] : ["admin", "member"];
 
   return (
     <>
@@ -104,13 +141,7 @@ function Admin({ shell, localAccounts, people, invites }: Extract<PeopleProps, {
               Make invite link
             </Button>
           </form>
-          <p className="-mt-1 text-xs text-muted-foreground">Members publish and read pages and connect agents. Admins also invite people, check the setup and install updates.</p>
-          {error && (
-            <Alert variant="destructive">
-              <TriangleAlertIcon />
-              <AlertTitle className="line-clamp-none">{error}</AlertTitle>
-            </Alert>
-          )}
+          <p className="-mt-1 text-xs text-muted-foreground">Members publish and read pages and connect agents. Admins also invite, change and remove people, revoke any agent, check the setup and install updates.</p>
           {made && (
             <Alert role="status" className="border-primary/40 bg-primary/5 dark:bg-primary/10">
               <LinkIcon />
@@ -130,6 +161,13 @@ function Admin({ shell, localAccounts, people, invites }: Extract<PeopleProps, {
           <TriangleAlertIcon />
           <AlertTitle>Email and password accounts are off (LOCAL_ACCOUNTS=off).</AlertTitle>
           <AlertDescription>People sign in with GitHub or single sign-on, and who can is set in the server's settings.</AlertDescription>
+        </Alert>
+      )}
+
+      {error && (
+        <Alert variant="destructive" role="alert">
+          <TriangleAlertIcon />
+          <AlertTitle className="line-clamp-none">{error}</AlertTitle>
         </Alert>
       )}
 
@@ -201,14 +239,63 @@ function Admin({ shell, localAccounts, people, invites }: Extract<PeopleProps, {
                   </span>
                 </TableCell>
                 <TableCell className="text-muted-foreground">{HOW[p.provider] ?? p.provider}</TableCell>
-                <TableCell>{p.admin ? <Badge>Admin</Badge> : <Badge variant="secondary">Member</Badge>}</TableCell>
+                <TableCell>
+                  {p.adminBy ? (
+                    <span className="flex items-center gap-2" title={BY_SETTINGS[p.adminBy]}>
+                      {roleBadge(p.role)}
+                      <span className="text-xs text-muted-foreground">{p.adminBy === "list" ? "ADMIN_USERS" : "first person"}</span>
+                    </span>
+                  ) : ownerOnly(p) ? (
+                    roleBadge(p.role)
+                  ) : (
+                    <select
+                      aria-label={`Role of ${p.name ?? p.login}`}
+                      value={p.role}
+                      disabled={busy}
+                      onChange={(e) => change(() => changeRole({ data: { id: p.id, role: e.target.value } }))}
+                      className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm dark:bg-input/30"
+                    >
+                      {(roles.includes(p.role) ? roles : [p.role, ...roles]).map((r) => (
+                        <option key={r} value={r}>
+                          {ROLE_LABEL[r]}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </TableCell>
                 <TableCell className="text-muted-foreground">{ago(p.last_login_at, now)}</TableCell>
-                <TableCell className="pr-5 text-right">
+                <TableCell className="pr-5 text-right whitespace-nowrap">
                   {p.provider === "local" && localAccounts && (
                     <Button variant="ghost" size="sm" disabled={busy} onClick={() => run(() => reset({ data: { id: p.id } }))}>
                       <LinkIcon />
                       Reset link
                     </Button>
+                  )}
+                  {p.id !== me.id && !p.adminBy && !ownerOnly(p) && (
+                    <AlertDialog>
+                      <AlertDialogTrigger render={<Button variant="ghost" size="sm" disabled={busy} />}>
+                        <UserMinusIcon />
+                        Remove
+                      </AlertDialogTrigger>
+                      <AlertDialogContent>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>{`Remove ${p.name ?? p.login}?`}</AlertDialogTitle>
+                          <AlertDialogDescription>
+                            They are signed out right away, and every agent they connected is revoked. Pages they published stay. You can add them back later.
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel>Cancel</AlertDialogCancel>
+                          <Button
+                            variant="destructive"
+                            className="bg-destructive text-white hover:bg-destructive/90 dark:bg-destructive"
+                            onClick={() => change(() => remove({ data: { id: p.id } }))}
+                          >
+                            Remove
+                          </Button>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
                   )}
                 </TableCell>
               </TableRow>
@@ -216,6 +303,33 @@ function Admin({ shell, localAccounts, people, invites }: Extract<PeopleProps, {
           </TableBody>
         </Table>
       </section>
+
+      {removed.length > 0 && (
+        <section className="overflow-hidden rounded-2xl bg-card" aria-label="Removed people">
+          <h2 className="px-5 pt-4 pb-1 text-sm font-semibold">Removed</h2>
+          <Table>
+            <TableBody>
+              {removed.map((p) => (
+                <TableRow key={p.id}>
+                  <TableCell className="pl-5">
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate font-medium">{p.name ?? p.login}</span>
+                      <span className="truncate text-xs text-muted-foreground">{p.email ?? p.login}</span>
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">{`Removed ${ago(p.removed_at, now)}`}</TableCell>
+                  <TableCell className="pr-5 text-right">
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => change(() => addBack({ data: { id: p.id } }))}>
+                      <UndoIcon />
+                      Add back
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </section>
+      )}
     </>
   );
 }

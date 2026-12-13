@@ -319,7 +319,10 @@ until an admin presses it. Admins can also read the check's result at `GET /api/
 - **Admins** are the account made at first-run setup, people invited as admins, and the people in `ADMIN_USERS`:
   logins or emails, comma-separated. A plain login matches on any sign-in provider; write `github:alice` or
   `oidc:alice` to match one provider only, which matters when both are set up. Without `ADMIN_USERS`, the first
-  person who ever signed in is an admin too.
+  person who ever signed in is an admin too. Making someone an admin or a member on the People page changes this
+  too, except for the people `ADMIN_USERS` (or the first-person rule) makes admins: change the setting for them.
+- **Members** publish and read pages and connect agents. They can revoke the agents they connected; admins can
+  revoke any agent.
 - **Channel**: `OA_CHANNEL` if set, otherwise `OA_VERSION`. `stable` (also used for an exact version such as
   `0.5.1`) offers every release; a minor line such as `0.5` offers its patches only; `edge` isn't checked.
 - **Turning it off**: `UPDATE_CHECK=off`, for servers that can't or shouldn't reach `ghcr.io` and `api.github.com`.

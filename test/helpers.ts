@@ -1,6 +1,7 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { toJSON } from "seroval";
 import { createApp } from "../src/app.tsx";
 import { Auth } from "../src/auth.ts";
 import { loadConfig } from "../src/config.ts";
@@ -84,3 +85,71 @@ export const json = (body: unknown, key?: string): RequestInit => ({
   headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
   body: JSON.stringify(body),
 });
+
+/** Screen functions in the UI build: name → id and HTTP method. */
+export function screenFunctions(): Map<string, { id: string; method: string }> {
+  const dir = new URL("../dist/server/assets/", import.meta.url);
+  const out = new Map<string, { id: string; method: string }>();
+  for (const f of readdirSync(dir)) {
+    const src = readFileSync(new URL(f, dir), "utf8");
+    for (const m of src.matchAll(/createServerRpc\(\{\s*id: "([0-9a-f]+)",\s*name: "(\w+)",\s*filename: "src\/web\/server\/data\.ts"/g)) {
+      const method = src.match(new RegExp(`var ${m[2]} = createServerFn\\(\\{ method: "(GET|POST)" \\}\\)`))?.[1] ?? "GET";
+      out.set(m[2]!, { id: m[1]!, method });
+    }
+  }
+  return out;
+}
+
+/** Calls a screen function over HTTP, as the browser does, with a session cookie. */
+export async function callScreen(req: (path: string, init?: RequestInit) => Promise<Response>, name: string, cookie: string, data?: unknown): Promise<Response> {
+  const fn = screenFunctions().get(name);
+  if (!fn) throw new Error(`No screen function ${name} in the UI build`);
+  const payload = data === undefined ? null : JSON.stringify(toJSON({ data }));
+  const headers = { cookie, origin: APP, "sec-fetch-site": "same-origin" };
+  return fn.method === "GET"
+    ? req(`/_serverFn/${fn.id}${payload ? `?payload=${encodeURIComponent(payload)}` : ""}`, { headers })
+    : req(`/_serverFn/${fn.id}`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: payload ?? "{}" });
+}
+
+/** What a screen function returned, or `{ thrown }` with the message of an error it threw. */
+export async function screenResult<T = Record<string, unknown>>(res: Response): Promise<T | { thrown: string }> {
+  const body = (await res.json()) as Node;
+  if (body.p?.k?.[0] === "error") return { thrown: JSON.stringify(body).match(/"message":\{"t":1,"s":"([^"]*)"/)?.[1] ?? "error" };
+  return (decode(body, new Map()) as { result: T }).result;
+}
+
+/** Enough of seroval's JSON form for screen data: objects, arrays, strings, numbers, dates and constants. */
+type Node = { t: number; i?: number; s?: unknown; p?: { k: string[]; v: Node[] }; a?: (Node | null)[] };
+const CONSTANTS = [null, undefined, true, false, -0, Infinity, -Infinity, NaN];
+function decode(n: Node | null, seen: Map<number, unknown>): unknown {
+  if (!n) return undefined;
+  switch (n.t) {
+    case 0:
+      return n.s;
+    case 1:
+      return n.s;
+    case 2:
+      return CONSTANTS[n.s as number];
+    case 4:
+      return seen.get(n.i!);
+    case 5: {
+      const d = new Date(n.s as string);
+      seen.set(n.i!, d);
+      return d;
+    }
+    case 9: {
+      const out: unknown[] = [];
+      seen.set(n.i!, out);
+      for (const x of n.a ?? []) out.push(decode(x, seen));
+      return out;
+    }
+    case 10: {
+      const out: Record<string, unknown> = {};
+      seen.set(n.i!, out);
+      n.p?.k.forEach((k, j) => (out[k] = decode(n.p!.v[j]!, seen)));
+      return out;
+    }
+    default:
+      throw new Error(`Unknown seroval node ${JSON.stringify(n).slice(0, 200)}`);
+  }
+}
