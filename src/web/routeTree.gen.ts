@@ -17,6 +17,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as NoProjectRouteImport } from './routes/no-project'
 import { Route as SetupRouteImport } from './routes/setup'
 import { Route as SignupRouteImport } from './routes/signup'
+import { Route as TagsRouteImport } from './routes/tags'
 import { Route as AIdRouteImport } from './routes/a.$id'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
@@ -29,6 +30,7 @@ import { Route as SettingsUpdatesRouteImport } from './routes/settings.updates'
 import { Route as SettingsUsageRouteImport } from './routes/settings.usage'
 import { Route as SettingsWorkspaceRouteImport } from './routes/settings.workspace'
 import { Route as SignupTokenRouteImport } from './routes/signup_.$token'
+import { Route as TTagRouteImport } from './routes/t.$tag'
 import { Route as WorkspacesNewRouteImport } from './routes/workspaces.new'
 
 const IndexRoute = IndexRouteImport.update({
@@ -69,6 +71,11 @@ const SetupRoute = SetupRouteImport.update({
 const SignupRoute = SignupRouteImport.update({
   id: '/signup',
   path: '/signup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TagsRoute = TagsRouteImport.update({
+  id: '/tags',
+  path: '/tags',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AIdRoute = AIdRouteImport.update({
@@ -131,6 +138,11 @@ const SignupTokenRoute = SignupTokenRouteImport.update({
   path: '/signup/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TTagRoute = TTagRouteImport.update({
+  id: '/t/$tag',
+  path: '/t/$tag',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WorkspacesNewRoute = WorkspacesNewRouteImport.update({
   id: '/workspaces/new',
   path: '/workspaces/new',
@@ -146,6 +158,7 @@ export interface FileRoutesByFullPath {
   '/no-project': typeof NoProjectRoute
   '/setup': typeof SetupRoute
   '/signup': typeof SignupRoute
+  '/tags': typeof TagsRoute
   '/a/$id': typeof AIdRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
@@ -158,6 +171,7 @@ export interface FileRoutesByFullPath {
   '/settings/usage': typeof SettingsUsageRoute
   '/settings/workspace': typeof SettingsWorkspaceRoute
   '/signup/$token': typeof SignupTokenRoute
+  '/t/$tag': typeof TTagRoute
   '/workspaces/new': typeof WorkspacesNewRoute
 }
 export interface FileRoutesByTo {
@@ -169,6 +183,7 @@ export interface FileRoutesByTo {
   '/no-project': typeof NoProjectRoute
   '/setup': typeof SetupRoute
   '/signup': typeof SignupRoute
+  '/tags': typeof TagsRoute
   '/a/$id': typeof AIdRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
@@ -181,6 +196,7 @@ export interface FileRoutesByTo {
   '/settings/usage': typeof SettingsUsageRoute
   '/settings/workspace': typeof SettingsWorkspaceRoute
   '/signup/$token': typeof SignupTokenRoute
+  '/t/$tag': typeof TTagRoute
   '/workspaces/new': typeof WorkspacesNewRoute
 }
 export interface FileRoutesById {
@@ -193,6 +209,7 @@ export interface FileRoutesById {
   '/no-project': typeof NoProjectRoute
   '/setup': typeof SetupRoute
   '/signup': typeof SignupRoute
+  '/tags': typeof TagsRoute
   '/a/$id': typeof AIdRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
@@ -205,6 +222,7 @@ export interface FileRoutesById {
   '/settings/usage': typeof SettingsUsageRoute
   '/settings/workspace': typeof SettingsWorkspaceRoute
   '/signup_/$token': typeof SignupTokenRoute
+  '/t/$tag': typeof TTagRoute
   '/workspaces/new': typeof WorkspacesNewRoute
 }
 export interface FileRouteTypes {
@@ -218,6 +236,7 @@ export interface FileRouteTypes {
     | '/no-project'
     | '/setup'
     | '/signup'
+    | '/tags'
     | '/a/$id'
     | '/invite/$token'
     | '/oauth/authorize'
@@ -230,6 +249,7 @@ export interface FileRouteTypes {
     | '/settings/usage'
     | '/settings/workspace'
     | '/signup/$token'
+    | '/t/$tag'
     | '/workspaces/new'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -241,6 +261,7 @@ export interface FileRouteTypes {
     | '/no-project'
     | '/setup'
     | '/signup'
+    | '/tags'
     | '/a/$id'
     | '/invite/$token'
     | '/oauth/authorize'
@@ -253,6 +274,7 @@ export interface FileRouteTypes {
     | '/settings/usage'
     | '/settings/workspace'
     | '/signup/$token'
+    | '/t/$tag'
     | '/workspaces/new'
   id:
     | '__root__'
@@ -264,6 +286,7 @@ export interface FileRouteTypes {
     | '/no-project'
     | '/setup'
     | '/signup'
+    | '/tags'
     | '/a/$id'
     | '/invite/$token'
     | '/oauth/authorize'
@@ -276,6 +299,7 @@ export interface FileRouteTypes {
     | '/settings/usage'
     | '/settings/workspace'
     | '/signup_/$token'
+    | '/t/$tag'
     | '/workspaces/new'
   fileRoutesById: FileRoutesById
 }
@@ -288,6 +312,7 @@ export interface RootRouteChildren {
   NoProjectRoute: typeof NoProjectRoute
   SetupRoute: typeof SetupRoute
   SignupRoute: typeof SignupRoute
+  TagsRoute: typeof TagsRoute
   AIdRoute: typeof AIdRoute
   InviteTokenRoute: typeof InviteTokenRoute
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute
@@ -300,6 +325,7 @@ export interface RootRouteChildren {
   SettingsUsageRoute: typeof SettingsUsageRoute
   SettingsWorkspaceRoute: typeof SettingsWorkspaceRoute
   SignupTokenRoute: typeof SignupTokenRoute
+  TTagRoute: typeof TTagRoute
   WorkspacesNewRoute: typeof WorkspacesNewRoute
 }
 
@@ -359,6 +385,13 @@ declare module '@tanstack/react-router' {
       path: '/signup'
       fullPath: '/signup'
       preLoaderRoute: typeof SignupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/tags': {
+      id: '/tags'
+      path: '/tags'
+      fullPath: '/tags'
+      preLoaderRoute: typeof TagsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/a/$id': {
@@ -445,6 +478,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignupTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/t/$tag': {
+      id: '/t/$tag'
+      path: '/t/$tag'
+      fullPath: '/t/$tag'
+      preLoaderRoute: typeof TTagRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/workspaces/new': {
       id: '/workspaces/new'
       path: '/workspaces/new'
@@ -464,6 +504,7 @@ const rootRouteChildren: RootRouteChildren = {
   NoProjectRoute: NoProjectRoute,
   SetupRoute: SetupRoute,
   SignupRoute: SignupRoute,
+  TagsRoute: TagsRoute,
   AIdRoute: AIdRoute,
   InviteTokenRoute: InviteTokenRoute,
   OauthAuthorizeRoute: OauthAuthorizeRoute,
@@ -476,6 +517,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsUsageRoute: SettingsUsageRoute,
   SettingsWorkspaceRoute: SettingsWorkspaceRoute,
   SignupTokenRoute: SignupTokenRoute,
+  TTagRoute: TTagRoute,
   WorkspacesNewRoute: WorkspacesNewRoute,
 }
 export const routeTree = rootRouteImport

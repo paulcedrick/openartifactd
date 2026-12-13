@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { SearchIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -102,12 +102,34 @@ export function CheckList({
   );
 }
 
-export function TagChips({ tags, selected, searchFor, allSearch }: { tags: [string, number][]; selected: string[]; searchFor: (t: string) => Search; allSearch: Search }) {
+export function TagChips({
+  tags,
+  selected,
+  searchFor,
+  allSearch,
+  title = "Tags",
+  allTags = true,
+}: {
+  tags: [string, number][];
+  selected: string[];
+  searchFor: (t: string) => Search;
+  allSearch: Search;
+  title?: string;
+  /** A link to the tags index beside the title. */
+  allTags?: boolean;
+}) {
   if (!tags.length) return null;
   const chip = "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[13px] transition-colors hover:border-primary";
   return (
     <div className="flex flex-col gap-2">
-      <span className="font-semibold">Tags</span>
+      <span className="flex items-baseline justify-between gap-2">
+        <span className="font-semibold">{title}</span>
+        {allTags && (
+          <Link to="/tags" className="text-[13px] text-primary hover:underline">
+            All tags
+          </Link>
+        )}
+      </span>
       <div className="flex flex-wrap gap-1.5">
         <SearchLink search={allSearch} aria-current={!selected.length ? "true" : undefined} className={cn(chip, !selected.length && "border-foreground bg-foreground text-background")}>
           All

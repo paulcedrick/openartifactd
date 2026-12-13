@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { PageLink, SearchLink } from "@/components/links";
+import { SearchLink } from "@/components/links";
+import { RecentChanges } from "@/components/changes";
 import { AppShell } from "@/components/shell";
 import { AvatarStack, LayoutToggle, PageGrid, PageRows, Pager, Panel, SortMenu, sortIn, sortParam, sortsFor, useLayout } from "@/components/bits";
 import { CheckList, SearchBox, TagChips, toggle } from "@/components/filters";
@@ -89,36 +90,7 @@ export default function ProjectPage(props: ProjectProps) {
             <TagChips tags={facets.tags} selected={tags} searchFor={(t) => search({ tag: toggle(tags, t) })} allSearch={search({ tag: undefined })} />
           </Panel>
 
-          <Panel className="gap-1">
-            <div className="mb-2 flex items-baseline justify-between">
-              <h2 className="text-base font-semibold">Recent changes</h2>
-              <span className="text-[13px] text-muted-foreground">{plural(changes.length, "version")}</span>
-            </div>
-            <ol>
-              {changes.map((c, i) => (
-                <li key={`${c.id}-${c.version}`}>
-                  <PageLink id={c.id} version={c.version} className="group grid grid-cols-[14px_minmax(0,1fr)] gap-2.5">
-                    <span className="flex flex-col items-center pt-[5px]" aria-hidden="true">
-                      <span className={i < 2 ? "size-[9px] shrink-0 rounded-full bg-primary" : "size-[9px] shrink-0 rounded-full bg-muted-foreground/50"} />
-                      {i < changes.length - 1 && <span className="mt-1 w-0.5 flex-1 bg-border" />}
-                    </span>
-                    <span className="flex min-w-0 flex-col gap-0.5 pb-3.5">
-                      <span>
-                        <b className="font-semibold group-hover:text-primary">{c.title}</b> <span className="font-mono text-xs font-medium text-primary">v{c.version}</span>
-                      </span>
-                      <span className="text-foreground/75">{c.note ?? (c.version === 1 ? "First version" : "No note")}</span>
-                      <span className="text-[13px] text-muted-foreground">{[c.by, ago(c.created_at, now)].filter(Boolean).join(" · ")}</span>
-                    </span>
-                  </PageLink>
-                </li>
-              ))}
-            </ol>
-            {props.moreChanges && (
-              <SearchLink search={search({ changes: Math.min((f.changes ?? 8) * 3, 200), offset: offset || undefined })} resetScroll={false} className="self-start font-medium text-primary hover:underline" id="activity">
-                Show more activity
-              </SearchLink>
-            )}
-          </Panel>
+          <RecentChanges changes={changes} now={now} more={props.moreChanges ? search({ changes: Math.min((f.changes ?? 8) * 3, 200), offset: offset || undefined }) : undefined} />
         </aside>
 
         <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-4">

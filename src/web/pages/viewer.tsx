@@ -202,7 +202,7 @@ export default function Viewer(props: ViewerProps) {
               {a.tags.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {a.tags.map((t) => (
-                    <Link key={t} to="/everything" search={{ tag: [t] }} className="inline-flex h-7 items-center rounded-full border px-2.5 text-[13px] hover:border-primary">
+                    <Link key={t} to="/t/$tag" params={{ tag: t }} className="inline-flex h-7 items-center rounded-full border px-2.5 text-[13px] hover:border-primary">
                       #{t}
                     </Link>
                   ))}

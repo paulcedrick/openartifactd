@@ -151,7 +151,7 @@ export function LayoutToggle({ value, onChange }: { value: Layout; onChange: (v:
   );
 }
 
-export const SORTS: Partial<Record<Sort, string>> = { updated: "Recently updated", created: "Newest first", title: "Title A–Z" };
+export const SORTS: Partial<Record<Sort, string>> = { updated: "Recently updated", created: "Newest first", oldest: "Oldest first", title: "Title A–Z" };
 
 /** With a search, results come best match first unless another order is picked; without one, newest change first. */
 export const defaultSort = (searching: boolean): Sort => (searching ? "relevance" : "updated");

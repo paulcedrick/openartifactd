@@ -19,7 +19,7 @@ const count = (v: unknown) => {
   const n = Math.floor(Number(one(v)));
   return Number.isFinite(n) && n > 0 ? n : undefined;
 };
-const SORTS_OK = ["updated", "created", "title", "relevance"];
+const SORTS_OK = ["updated", "created", "oldest", "title", "relevance"];
 const sortOf = (v: unknown): Sort | undefined => (SORTS_OK.includes(String(one(v))) ? (one(v) as Sort) : undefined);
 
 export type HomeSort = "activity" | "name" | "pages";
@@ -50,6 +50,25 @@ export const everythingSearch = (r: Raw): EverythingSearch => ({
   sort: sortOf(r.sort),
   offset: count(r.offset),
 });
+
+/** A tag's page: `tag` narrows to artifacts that also have these tags (all of them). */
+export type TagSearch = { q?: string; tag?: string[]; project?: string[]; sort?: Sort; changes?: number; offset?: number };
+export const tagSearch = (r: Raw): TagSearch => ({
+  q: text(r.q),
+  tag: many(r.tag, true),
+  project: many(r.project),
+  sort: sortOf(r.sort),
+  changes: count(r.changes),
+  offset: count(r.offset),
+});
+
+export type TagsSort = "used" | "recent" | "name";
+/** The tags index: a filter on tag names, and the order (most used by default). */
+export type TagsSearch = { q?: string; sort?: Exclude<TagsSort, "used"> };
+export const tagsSearch = (r: Raw): TagsSearch => {
+  const s = one(r.sort);
+  return { q: text(r.q)?.toLowerCase(), sort: s === "recent" || s === "name" ? s : undefined };
+};
 
 export type ViewerSearch = { v?: number };
 export const viewerSearch = (r: Raw): ViewerSearch => ({ v: count(r.v) });

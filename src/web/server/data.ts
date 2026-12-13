@@ -7,7 +7,8 @@ import { makeViewToken } from "../../crypto.ts";
 import { fileKey } from "../../storage.ts";
 import type { UiContext } from "../context";
 import { layoutCookie, type Layout } from "../lib/urls";
-import { everythingSearch, homeSearch, loginSearch, projectSearch, viewerSearch } from "../lib/search";
+import { everythingSearch, homeSearch, loginSearch, projectSearch, tagSearch, tagsSearch, viewerSearch } from "../lib/search";
+import { similarTags } from "../../artifacts.ts";
 import type { Shell } from "../types";
 import type { KeyRow } from "../pages/keys";
 import { isAccountError, type Role } from "../../accounts.ts";
@@ -162,6 +163,67 @@ export const everythingData = createServerFn({ method: "GET" })
     // Unfiltered, everything matches: the facet total is exact and already loaded.
     const total = narrowed ? list.total! : facets.total;
     return { shell: shellOf(context), items: list.items, total, capped: narrowed && list.capped, more: list.more, offset, pageSize: PAGE_SIZE, facets, filter: f, layout: layoutFrom("everything", "list") };
+  });
+
+export const tagsData = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .validator(tagsSearch)
+  .handler(async ({ context, data: f }) => {
+    const all = await context.svc.artifacts.tags(wsOf(context));
+    const shown = f.q ? all.filter((t) => t.tag.includes(f.q!)) : all;
+    const sorted =
+      f.sort === "name"
+        ? [...shown].sort((a, b) => a.tag.localeCompare(b.tag))
+        : f.sort === "recent"
+          ? [...shown].sort((a, b) => +new Date(b.updated_at) - +new Date(a.updated_at) || a.tag.localeCompare(b.tag))
+          : shown;
+    return { shell: shellOf(context), tags: sorted, total: all.length, filter: f, layout: layoutFrom("tags", "list") };
+  });
+
+export const tagData = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .validator((input: { tag: string; search: Record<string, unknown> }) => ({ tag: String(input.tag).trim().toLowerCase(), search: tagSearch(input.search) }))
+  .handler(async ({ context, data: { tag, search: f } }) => {
+    const { artifacts } = context.svc;
+    const ws = wsOf(context);
+    const offset = f.offset ?? 0;
+    const nChanges = Math.min(f.changes ?? 8, 200);
+    const narrow = (f.tag ?? []).filter((t) => t !== tag);
+    const narrowed = !!(f.q || narrow.length || f.project?.length);
+    const [list, info, changes, all] = await Promise.all([
+      artifacts.search(ws, { q: f.q, allTags: [tag, ...narrow], projects: f.project, sort: f.sort, limit: PAGE_SIZE, offset, count: narrowed }),
+      artifacts.tag(ws, tag),
+      artifacts.changes(ws, { tag, limit: nChanges + 1 }),
+      artifacts.tags(ws),
+    ]);
+    if (!info) throw notFound();
+    const counts = new Map(all.map((t) => [t.tag, t.artifacts]));
+    return {
+      shell: shellOf(context),
+      tag: { name: tag, ...info, by: changes[0]?.by ?? null },
+      similar: similarTags(tag, [...counts.keys()]).map((t) => [t, counts.get(t)!] as [string, number]),
+      manage: canManage(roleOf(context)),
+      items: list.items,
+      total: narrowed ? list.total! : info.artifacts,
+      capped: narrowed && list.capped,
+      more: list.more,
+      offset,
+      pageSize: PAGE_SIZE,
+      changes: changes.slice(0, nChanges),
+      moreChanges: changes.length > nChanges,
+      filter: { ...f, tag: narrow.length ? narrow : undefined },
+      layout: layoutFrom("tag", "grid"),
+    };
+  });
+
+/** Renames a tag on every artifact that has it, or merges it into a tag that exists. Owners and admins only. */
+export const renameTag = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .validator((input: { from: string; to: string }) => ({ from: String(input.from ?? "").trim().toLowerCase(), to: String(input.to ?? "").slice(0, 100) }))
+  .handler(async ({ context, data }) => {
+    if (!canManage(roleOf(context))) return { error: "Only the workspace's owners and admins can rename tags." };
+    if (!data.to.trim()) return { error: "A tag needs a name." };
+    return context.svc.artifacts.renameTag(wsOf(context), data.from, data.to);
   });
 
 export const agentsData = createServerFn({ method: "GET" })
