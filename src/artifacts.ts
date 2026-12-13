@@ -3,6 +3,7 @@ import { newArtifactId } from "./crypto.ts";
 import { docFileKey, fileKey, pagePrefix, versionPrefix, type Storage } from "./storage.ts";
 import { asWorkspace, type WorkspaceId } from "./workspaces.ts";
 import { Seam } from "./extension.ts";
+import { normalizeDeck } from "./decks.ts";
 
 export type Actor = { keyId?: number; userId?: number };
 
@@ -11,6 +12,8 @@ export type UploadFile = { path: string; data: Uint8Array };
 export type PublishInput = {
   /** Set to add a new version to an existing artifact. */
   id?: string;
+  /** For a new artifact: page (the default) or deck. A new version keeps the artifact's kind. */
+  kind?: "page" | "deck";
   title?: string;
   project?: string | null;
   tags?: string[];
@@ -20,8 +23,12 @@ export type PublishInput = {
 
 export type FileInfo = { path: string; size: number; type: string };
 
-/** page: a set of files, published whole. doc: a live document people and agents edit together (docs.ts). */
-export type Kind = "page" | "doc";
+/**
+ * page: a set of files, published whole. doc: a live document people and agents edit together (docs.ts).
+ * deck: a page whose entry file is a slide show, one <section> per slide (decks.ts).
+ */
+export type Kind = "page" | "doc" | "deck";
+export const KINDS: readonly Kind[] = ["page", "doc", "deck"];
 
 export type Artifact = {
   id: string;
@@ -313,23 +320,43 @@ export class Artifacts {
     return { entry: pickEntry(files), infos, total };
   }
 
-  async publish(ws: WorkspaceId, input: PublishInput, actor: Actor): Promise<{ id: string; version: number; created: boolean }> {
+  async publish(ws: WorkspaceId, input: PublishInput, actor: Actor): Promise<{ id: string; version: number; created: boolean; notice?: string }> {
     const { entry, infos, total } = this.validate(input.files);
-    const entryHtml = new TextDecoder().decode(input.files.find((f) => f.path === entry)!.data);
-    const summary = summarize(entryHtml);
-    const body = pageText(entryHtml);
-    const tags = input.tags === undefined ? undefined : normalizeTags(input.tags);
-
     let id = input.id?.toLowerCase();
     let version = 1;
     let created = false;
+    let kind: Kind = input.kind ?? "page";
+    if (!["page", "deck"].includes(kind)) throw new PublishError("kind is page or deck. Make a doc with create_doc.");
 
     if (id) {
       const [row] = await this.db.in(ws)`select latest_version, kind from artifacts where id = ${id} and workspace_id = ${ws}`;
       if (!row) throw new PublishError(`No artifact with id ${id}.`, 404);
       if (row.kind === "doc") throw new PublishError(`${id} is a doc, not a page. Change it with edit_doc (or POST /api/docs/${id}/edits).`);
+      if (input.kind && input.kind !== row.kind) throw new PublishError(`${id} is a ${row.kind}; a new version can't make it a ${input.kind}. Publish a new ${input.kind} instead.`);
+      kind = row.kind;
       version = row.latest_version + 1;
-    } else {
+    }
+
+    // A deck is stored in one form: its slides parsed, each with an id, and joined back.
+    const entryFile = input.files.find((f) => f.path === entry)!;
+    let notice: string | undefined;
+    if (kind === "deck") {
+      const d = normalizeDeck(new TextDecoder().decode(entryFile.data), input.title);
+      entryFile.data = new TextEncoder().encode(d.html);
+      const info = infos.find((f) => f.path === entry)!;
+      const grew = entryFile.data.byteLength - info.size;
+      info.size = entryFile.data.byteLength;
+      if (total + grew > this.maxBytes) throw new PublishError(`Too large (limit ${this.maxBytes / 1048576} MB).`, 413);
+      if (!id) input.title ||= d.title;
+      notice = d.notice ?? undefined;
+    }
+    const totalBytes = infos.reduce((n, f) => n + f.size, 0);
+    const entryHtml = new TextDecoder().decode(entryFile.data);
+    const summary = summarize(entryHtml);
+    const body = pageText(entryHtml);
+    const tags = input.tags === undefined ? undefined : normalizeTags(input.tags);
+
+    if (!id) {
       const title = input.title?.trim() || titleFromHtml(entryHtml);
       if (!title) throw new PublishError("A title is required.");
       id = newArtifactId();
@@ -337,14 +364,14 @@ export class Artifacts {
       input.title = title;
     }
 
-    await this.seam.check(ws, { kind: "storage.add", bytes: total });
+    await this.seam.check(ws, { kind: "storage.add", bytes: totalBytes });
     // Upload first: a failed upload leaves no row pointing at missing files.
     for (const f of input.files) await this.storage.put(fileKey(id, version, f.path), f.data, typeFor(f.path)!);
 
     await this.db.in(ws).begin(async (tx) => {
       if (created) {
         await tx`insert into artifacts (workspace_id, id, kind, title, summary, body, body_version, project, tags, created_by_key, created_by_user)
-                 values (${ws}, ${id}, 'page', ${input.title!}, ${summary}, ${body}, ${version}, ${input.project?.trim() || null}, ${tx.array(tags ?? [], "text")},
+                 values (${ws}, ${id}, ${kind}, ${input.title!}, ${summary}, ${body}, ${version}, ${input.project?.trim() || null}, ${tx.array(tags ?? [], "text")},
                          ${actor.keyId ?? null}, ${actor.userId ?? null})`;
       } else {
         const [row] = await tx`select latest_version from artifacts where id = ${id} and workspace_id = ${ws} for update`;
@@ -361,13 +388,13 @@ export class Artifacts {
                  where id = ${id} and workspace_id = ${ws}`;
       }
       await tx`insert into versions (workspace_id, artifact_id, version, entry, files, total_bytes, note, published_by_key, published_by_user)
-               values (${ws}, ${id}, ${version}, ${entry}, ${infos}, ${total}, ${input.note?.trim() || null},
+               values (${ws}, ${id}, ${version}, ${entry}, ${infos}, ${totalBytes}, ${input.note?.trim() || null},
                        ${actor.keyId ?? null}, ${actor.userId ?? null})`;
     });
     this.clearCache(ws);
     this.seam.emit({ type: "usage.changed", ws });
 
-    return { id: id!, version, created };
+    return { id: id!, version, created, ...(notice ? { notice } : {}) };
   }
 
   /** Simple listing for the API and MCP: one value per filter. */
@@ -504,7 +531,7 @@ export class Artifacts {
       const rows = await this.db.any`
         select a.id, a.latest_version as version, v.entry
         from artifacts a join versions v on v.artifact_id = a.id and v.version = a.latest_version
-        where a.kind = 'page' and a.body_version is distinct from a.latest_version
+        where a.kind in ('page', 'deck') and a.body_version is distinct from a.latest_version
         order by a.id limit ${batch}`;
       if (!rows.length) return filled;
       for (const r of rows as { id: string; version: number; entry: string }[]) {
@@ -621,7 +648,7 @@ export class Artifacts {
         select
           (select count(*) from memberships where workspace_id = ${ws} and removed_at is null)::int as people,
           (select count(*) from api_keys where workspace_id = ${ws} and revoked_at is null)::int as agents,
-          (select count(*) from artifacts where workspace_id = ${ws} and kind = 'page')::int as pages,
+          (select count(*) from artifacts where workspace_id = ${ws} and kind <> 'doc')::int as pages,
           (select count(*) from artifacts where workspace_id = ${ws} and kind = 'doc')::int as docs,
           (select count(*) from versions where workspace_id = ${ws})::int as versions,
           (select coalesce(sum(total_bytes), 0) from versions where workspace_id = ${ws})::float8 as version_bytes,

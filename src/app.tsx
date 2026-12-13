@@ -3,11 +3,13 @@ import { contentBase, contentRequest, type Config } from "./config.ts";
 import type { Db } from "./db.ts";
 import type { Storage } from "./storage.ts";
 import { docFileKey, fileKey } from "./storage.ts";
-import { Artifacts, PublishError, typeFor, type Actor, type Deleter } from "./artifacts.ts";
+import { Artifacts, KINDS, PublishError, typeFor, type Actor, type Deleter } from "./artifacts.ts";
+import { DeckEditError, Decks, type DeckOp } from "./decks.ts";
 import { Auth, safeNext, type ProviderId, type User } from "./auth.ts";
 import { AccountError, Accounts } from "./accounts.ts";
 import { checkViewToken, makeViewToken, randomString } from "./crypto.ts";
 import { withStorageShim } from "./content-shim.ts";
+import { withDeckRuntime } from "./deck-runtime.ts";
 import { McpServer } from "./mcp.ts";
 import { appName } from "./oauth.ts";
 import { Uploads } from "./uploads.ts";
@@ -43,6 +45,7 @@ export function createApp(
   const seam = new Seam(deps.extension);
   const artifacts = new Artifacts(db, storage, cfg.maxUploadBytes, seam);
   const docs = deps.docs ?? new Docs(db, storage, artifacts);
+  const decks = new Decks(artifacts, storage);
   const auth = new Auth(db, cfg, seam);
   const workspaces = auth.workspaces;
   const accounts = new Accounts(db, cfg, auth, deps.log);
@@ -50,6 +53,7 @@ export function createApp(
   const mcp = new McpServer({
     artifacts,
     docs,
+    decks,
     uploads,
     storage,
     appUrl: cfg.appUrl,
@@ -106,9 +110,10 @@ export function createApp(
     const version = checkViewToken(cfg.secret, id, m[1]!);
     if (version === null) return c.text(`This link has expired. Open the artifact again from ${cfg.appUrl}.`, 403);
     let path = decodeURIComponent(m[2]!);
+    const html = path === "" || path.endsWith("/") || typeFor(path)?.startsWith("text/html");
+    // any-workspace: the signed view token in the path is the permission, for this one page and version.
+    const [v] = html ? await db.any`select v.entry, a.kind from versions v join artifacts a on a.id = v.artifact_id where v.artifact_id = ${id} and v.version = ${version}` : [];
     if (path === "" || path.endsWith("/")) {
-      // any-workspace: the signed view token in the path is the permission, for this one page and version.
-      const [v] = await db.any`select entry from versions where artifact_id = ${id} and version = ${version}`;
       if (!v) return c.text("Not found", 404);
       path = path === "" ? v.entry : path + "index.html";
     }
@@ -126,13 +131,17 @@ export function createApp(
       "cross-origin-resource-policy": "cross-origin",
       "access-control-allow-origin": "*",
     };
+    // A browser opening the page (an iframe or a tab) gets it ready to view; agents downloading files (no
+    // Sec-Fetch-Dest, and not asking for HTML) get the bytes as published, so a file they upload again stays clean.
+    const dest = c.req.header("sec-fetch-dest");
+    const browser = dest ? dest === "iframe" || dest === "document" || dest === "frame" : (c.req.header("accept") ?? "").includes("text/html");
+    if (type.startsWith("text/html")) headers.vary = "sec-fetch-dest, accept";
+    // A deck's slides get the theme and the runtime that presents them (deck-runtime.ts).
+    if (browser && v?.kind === "deck" && path === v.entry) data = withDeckRuntime(data);
     if (sealed && type.startsWith("text/html")) {
       // Pages a browser opens get a few lines that stand in for storage a sealed page can't have, so a page that
-      // touches localStorage keeps working (for the visit) instead of stopping at the error. Agents downloading
-      // files (no Sec-Fetch-Dest) get the bytes as published.
-      headers.vary = "sec-fetch-dest";
-      const dest = c.req.header("sec-fetch-dest");
-      if (dest === "iframe" || dest === "document" || dest === "frame") data = withStorageShim(data);
+      // touches localStorage keeps working (for the visit) instead of stopping at the error.
+      if (browser) data = withStorageShim(data);
     }
     return c.body(data as Uint8Array<ArrayBuffer>, 200, headers);
   }
@@ -425,7 +434,7 @@ export function createApp(
       const input = await readInput(c);
       if (id) input.id = id;
       const r = await artifacts.publish(who.ws, input, who.actor);
-      return c.json({ id: r.id, version: r.version, url: `${cfg.appUrl}/a/${r.id}` }, r.created ? 201 : 200);
+      return c.json({ id: r.id, version: r.version, url: `${cfg.appUrl}/a/${r.id}`, ...(r.notice ? { notice: r.notice } : {}) }, r.created ? 201 : 200);
     } catch (e) {
       return publishError(c, e);
     }
@@ -443,11 +452,12 @@ export function createApp(
       const m = claim.meta;
       input.id = m.id;
       input.title ||= m.title;
+      input.kind ??= m.kind;
       if (input.project === undefined && m.project !== undefined) input.project = m.project;
       input.tags ??= m.tags;
       input.note ||= m.note ?? null;
       const r = await artifacts.publish(claim.ws, input, claim.actor);
-      return c.json({ id: r.id, version: r.version, url: `${cfg.appUrl}/a/${r.id}` }, r.created ? 201 : 200);
+      return c.json({ id: r.id, version: r.version, url: `${cfg.appUrl}/a/${r.id}`, ...(r.notice ? { notice: r.notice } : {}) }, r.created ? 201 : 200);
     } catch (e) {
       await uploads.release(token); // a refused upload can be fixed and sent again with the same link
       return publishError(c, e);
@@ -479,7 +489,7 @@ export function createApp(
     const who = await actorFor(c);
     if (!who) return unauthorized(c);
     const q = c.req.query();
-    const kind = q.kind === "doc" || q.kind === "page" ? q.kind : undefined;
+    const kind = KINDS.find((k) => k === q.kind);
     // ?tag=a&tag=b: artifacts with both.
     const rows = await artifacts.list(who.ws, { q: q.q, project: q.project, agent: q.agent, tags: c.req.queries("tag"), kind, limit: Number(q.limit ?? 50), sort: q.sort === "relevance" ? "relevance" : undefined });
     return c.json({ artifacts: rows.map(view) });
@@ -560,6 +570,64 @@ export function createApp(
       return publishError(c, e);
     }
     return c.json({ deleted: id, version });
+  });
+
+  // ----- decks (API key or session) -----
+  const deckError = (c: Context, e: unknown) => {
+    if (e instanceof DeckEditError) return c.json({ error: e.message, ...(e.slide ? { slide: e.slide } : {}) }, e.slide ? 409 : 400);
+    return publishError(c, e);
+  };
+  /** JSON: { html, title?, theme?, css?, project?, tags?, note? }. html holds the slides, one <section> each. */
+  app.post("/api/decks", async (c) => {
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
+    const big = tooLarge(c);
+    if (big) return big;
+    try {
+      const b = (await c.req.json()) as Record<string, unknown>;
+      const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+      const r = await decks.create(
+        who.ws,
+        {
+          html: str(b.html) ?? "",
+          title: str(b.title),
+          theme: str(b.theme),
+          css: str(b.css),
+          project: b.project === undefined ? undefined : (str(b.project) ?? null),
+          tags: Array.isArray(b.tags) ? b.tags.map(String) : typeof b.tags === "string" ? b.tags.split(",") : undefined,
+          note: str(b.note) ?? null,
+        },
+        who.actor,
+      );
+      return c.json({ id: r.id, version: r.version, url: `${cfg.appUrl}/a/${r.id}` }, 201);
+    } catch (e) {
+      return deckError(c, e);
+    }
+  });
+  app.get("/api/decks/:id", async (c) => {
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
+    const v = c.req.query("v");
+    try {
+      const d = await decks.read(who.ws, c.req.param("id"), v ? Number(v) : undefined);
+      return d ? c.json(d) : c.json({ error: `No deck with id ${c.req.param("id")}.` }, 404);
+    } catch (e) {
+      return deckError(c, e);
+    }
+  });
+  /** JSON: { ops, note? }. The ops are those of the edit_deck tool; all apply or none, as one new version. */
+  app.post("/api/decks/:id/edits", async (c) => {
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
+    const big = tooLarge(c);
+    if (big) return big;
+    try {
+      const b = (await c.req.json()) as { ops?: DeckOp[]; note?: string };
+      const r = await decks.edit(who.ws, c.req.param("id"), b.ops ?? [], who.actor, typeof b.note === "string" ? b.note : null);
+      return c.json({ id: r.id, version: r.version, changed: r.changed, slides: r.slides, url: `${cfg.appUrl}/a/${r.id}` });
+    } catch (e) {
+      return deckError(c, e);
+    }
   });
 
   // ----- docs (API key or session) -----
