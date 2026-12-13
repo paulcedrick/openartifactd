@@ -7,13 +7,22 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { restoreDocVersion, saveDocVersion } from "@/server/data";
+import { restoreDocVersion, saveDeckVersion, saveDocVersion } from "@/server/data";
 import { refusedToast } from "@/lib/refused";
 
-/** Keeps the live doc as a version now, with a note, instead of waiting for 10 quiet minutes. */
-export function SaveVersion({ id, className, size = "lg" }: { id: string; className?: string; size?: "lg" | "sm" | "icon" }) {
+/**
+ * Keeps the live doc as a version now, with a note, instead of waiting for 10 quiet minutes. For a deck: names the
+ * version the person's edits went into, and their next edit starts a new one.
+ */
+export function SaveVersion({ id, className, size = "lg", kind = "doc" }: { id: string; className?: string; size?: "lg" | "sm" | "icon"; kind?: "doc" | "deck" }) {
   const router = useRouter();
-  const save = useServerFn(saveDocVersion);
+  const saveDoc = useServerFn(saveDocVersion);
+  const saveDeck = useServerFn(saveDeckVersion);
+  const save = async (a: { data: { id: string; note: string } }) => {
+    if (kind === "doc") return saveDoc(a);
+    const r = await saveDeck(a);
+    return r.version ? { version: r.version } : null;
+  };
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   return (
@@ -47,11 +56,15 @@ export function SaveVersion({ id, className, size = "lg" }: { id: string; classN
         >
           <DialogHeader>
             <DialogTitle>Save a version</DialogTitle>
-            <DialogDescription>Everyone's edits so far become a version you can go back to. Versions are also kept after 10 quiet minutes.</DialogDescription>
+            <DialogDescription>
+              {kind === "doc"
+                ? "Everyone's edits so far become a version you can go back to. Versions are also kept after 10 quiet minutes."
+                : "Your edits so far become a version with this note, and your next edit starts a new one. A new one also starts after 10 quiet minutes."}
+            </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="version-note">What changed</Label>
-            <Input id="version-note" name="note" placeholder="e.g. Added the rollout plan" maxLength={500} autoComplete="off" autoFocus />
+            <Input id="version-note" name="note" placeholder={kind === "doc" ? "e.g. Added the rollout plan" : "e.g. Fixed the numbers on slide 3"} maxLength={500} autoComplete="off" autoFocus />
           </div>
           <DialogFooter>
             <Button type="submit" disabled={busy}>

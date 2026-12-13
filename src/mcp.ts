@@ -7,7 +7,7 @@ import { isLimitError } from "./extension.ts";
 import { fromJson } from "./publish-input.ts";
 import { fileKey, type Storage } from "./storage.ts";
 import { DocEditError, type Docs, type Op } from "./docs.ts";
-import { DeckEditError, THEMES, type DeckOp, type Decks, type SlideView } from "./decks.ts";
+import { DeckEditError, THEMES, type DeckOp, type Decks, type SlideThread, type SlideView } from "./decks.ts";
 import type { ThreadView } from "./doc-comments.ts";
 import { UPLOAD_TTL_MINUTES, type UploadMeta, type Uploads } from "./uploads.ts";
 import { GUIDE_TOPICS, guideText, type GuideTopic } from "./guide.ts";
@@ -263,34 +263,35 @@ export const tools = (site: string) => [
   {
     name: "list_comments",
     description:
-      "The comment threads on a doc, made by people in the editor or by agents: each with its id, the block and words it is on, and its comments as Markdown. " +
+      "The comment threads on a doc or a deck, made by people or by agents: each with its id, where it is (a doc's block and words, or a deck's slide), and its comments as Markdown. " +
       "Open threads only, unless resolved is true. Use it when someone asks you to look at, answer or act on comments.",
     inputSchema: { type: "object", properties: { id: { type: "string" }, resolved: { type: "boolean", description: "Include resolved threads." } }, required: ["id"] },
   },
   {
     name: "add_comment",
     description:
-      "Start a comment thread on a doc, on a block (an id from read_doc) or on some words in it. People see it beside the text, and can reply or resolve it. " +
-      "Use it to raise a question or suggest a change without making it; to make the change, use edit_doc.",
+      "Start a comment thread on a doc, on a block (an id from read_doc) or on some words in it, or on a deck's slide (an id from read_deck). People see it beside the text or slide, and can reply or resolve it. " +
+      "Use it to raise a question or suggest a change without making it; to make the change, use edit_doc or edit_deck.",
     inputSchema: {
       type: "object",
       properties: {
         id: { type: "string" },
-        block: { type: "string", description: "The block's id from read_doc." },
-        quote: { type: "string", description: "Words in that block to put the comment on, exactly as written. Default: the whole block." },
+        block: { type: "string", description: "For a doc: the block's id from read_doc." },
+        slide: { type: "string", description: "For a deck: the slide's id from read_deck." },
+        quote: { type: "string", description: "Words in that block or on that slide the comment is about, exactly as written. Default: the whole block or slide." },
         markdown: { type: "string", description: "The comment." },
       },
-      required: ["id", "block", "markdown"],
+      required: ["id", "markdown"],
     },
   },
   {
     name: "reply_comment",
-    description: "Reply in a comment thread on a doc (thread ids come from list_comments or read_doc).",
+    description: "Reply in a comment thread on a doc or a deck (thread ids come from list_comments, read_doc or read_deck).",
     inputSchema: { type: "object", properties: { id: { type: "string" }, thread: { type: "string" }, markdown: { type: "string" } }, required: ["id", "thread", "markdown"] },
   },
   {
     name: "resolve_comment",
-    description: "Resolve a comment thread on a doc once it is dealt with (or reopen it with resolved: false).",
+    description: "Resolve a comment thread on a doc or a deck once it is dealt with (or reopen it with resolved: false).",
     inputSchema: { type: "object", properties: { id: { type: "string" }, thread: { type: "string" }, resolved: { type: "boolean", description: "Default true." } }, required: ["id", "thread"] },
   },
   {
@@ -372,6 +373,18 @@ function threadsText(threads: ThreadView[]): string[] {
     `[thread ${t.id}${t.resolved ? ", resolved" : ""}] on ${t.block ? `block ${t.block}` : "deleted text"}${t.quote ? `: "${t.quote}"` : ""}`,
     ...t.comments.map((c) => `  ${c.by.replace(/^agent:/, "")} (${c.at.slice(0, 16).replace("T", " ")}): ${c.markdown.replace(/\n/g, "\n    ")}`),
   ]);
+}
+
+/** A deck's threads as text for agents: the slide each is on, and what was said. */
+function slideThreadsText(threads: SlideThread[], slides: SlideView[]): string[] {
+  return threads.flatMap((t) => {
+    const i = slides.findIndex((s) => s.id === t.slide);
+    const where = i < 0 ? `slide ${t.slide} (deleted)` : `slide ${t.slide} (${i + 1}: ${slides[i]!.title})`;
+    return [
+      `[thread ${t.id}${t.resolved ? ", resolved" : ""}] on ${where}${t.quote ? `: "${t.quote}"` : ""}`,
+      ...t.comments.map((c) => `  ${c.by.replace(/^agent:/, "")} (${c.at.slice(0, 16).replace("T", " ")}): ${c.markdown.replace(/\n/g, "\n    ")}`),
+    ];
+  });
 }
 
 const TEXT_TYPE = /^(text\/|application\/json|image\/svg\+xml)/;
@@ -588,7 +601,9 @@ export class McpServer {
             d.css ? `===== Deck CSS (edit_deck css) =====\n${d.css}` : "Deck CSS: none (edit_deck css adds some).",
             ...(d.head ? ["", `===== Also in <head> =====\n${d.head}`] : []),
           ];
-          return text(out.join("\n"), { id: d.id, title: d.title, version: d.version, theme: d.theme, css: d.css, slides: d.slides });
+          const open = await this.deps.decks.comments(ws, a.id);
+          if (open.length) out.push("", `===== Open comments (${open.length}): reply_comment, resolve_comment =====`, ...slideThreadsText(open, d.slides));
+          return text(out.join("\n"), { id: d.id, title: d.title, version: d.version, theme: d.theme, css: d.css, slides: d.slides, threads: open });
         }
         const r = await this.deps.decks.edit(ws, a.id, (Array.isArray(args.ops) ? args.ops : []) as DeckOp[], actor, str(args.note) ?? null);
         return text(`Saved version ${r.version} of ${url}: ${r.slides} slides${r.changed.length ? `, changed ${r.changed.join(", ")}` : ""}. Read it again with read_deck before the next edit.`, {
@@ -598,11 +613,35 @@ export class McpServer {
           url,
         });
       }
+      if (name.endsWith("_comment") || name === "list_comments") {
+        const a = await this.artifacts.get(ws, String(args.id ?? ""));
+        if (a?.kind === "deck") {
+          const url = `${this.appUrl}/a/${a.id}`;
+          if (name === "list_comments") {
+            const threads = await this.deps.decks.comments(ws, a.id, { resolved: args.resolved === true });
+            const d = (await this.deps.decks.read(ws, a.id))!;
+            return text(threads.length ? slideThreadsText(threads, d.slides).join("\n") : "No open comments.", { threads });
+          }
+          if (name === "add_comment") {
+            const r = await this.deps.decks.comment(ws, a.id, { slide: String(args.slide ?? args.block ?? ""), quote: str(args.quote), markdown: String(args.markdown ?? "") }, actor);
+            return text(`Comment added (thread ${r.thread}) on ${url}.`, r);
+          }
+          if (name === "reply_comment") {
+            await this.deps.decks.reply(ws, a.id, String(args.thread ?? ""), String(args.markdown ?? ""), actor);
+            return text(`Replied in thread ${args.thread}.`);
+          }
+          if (name === "resolve_comment") {
+            await this.deps.decks.resolve(ws, a.id, String(args.thread ?? ""), args.resolved !== false, actor);
+            return text(`Thread ${args.thread} ${args.resolved === false ? "reopened" : "resolved"}.`);
+          }
+        }
+      }
       if (name === "read_doc" || name === "edit_doc" || name.endsWith("_comment") || name === "list_comments") {
         const a = await this.artifacts.get(ws, String(args.id ?? ""));
         if (!a) return text(`No artifact with id ${args.id}.`, undefined, true);
-        if (a.kind !== "doc") return text(`${a.id} is a ${a.kind}, not a doc. ${a.kind === "deck" ? "Use read_deck and edit_deck." : "Use read_artifact, and publish a new version with start_upload."}`, undefined, true);
+        if (a.kind !== "doc") return text(`${a.id} is a ${a.kind}, not a doc. ${a.kind === "deck" ? "Use read_deck and edit_deck." : "Comments are on docs and decks. Use read_artifact, and publish a new version with start_upload."}`, undefined, true);
         const url = `${this.appUrl}/a/${a.id}`;
+        if (name === "add_comment" && !str(args.block)) return text("add_comment on a doc needs block: the block's id from read_doc.", undefined, true);
         if (name === "read_doc") {
           const d = await this.deps.docs.read(ws, a.id);
           const out = [

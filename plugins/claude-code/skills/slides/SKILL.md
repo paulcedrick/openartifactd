@@ -43,4 +43,13 @@ https://github.com/paulcedrick/openartifactd/tree/main/plugins/claude-code
 3. If the reply says a slide changed since you read it, nothing was changed: someone edited it.
    Read the deck again, keep their change, and try again.
 
+People edit decks in the browser too (text, notes, order), so read the deck again right before each edit.
+
+## Comments
+
+People comment on slides in the viewer. `read_deck` lists the open threads with the slide each is on.
+Answer with `reply_comment` {id, thread, markdown}, close one you dealt with using `resolve_comment`,
+and raise your own with `add_comment` {id, slide, markdown}. `list_comments` with `resolved: true`
+also shows closed ones.
+
 Links to a slide (`<server>/a/<id>?slide=3`, counted from 1) keep working across versions.

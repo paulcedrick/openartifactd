@@ -45,7 +45,7 @@ export function createApp(
   const seam = new Seam(deps.extension);
   const artifacts = new Artifacts(db, storage, cfg.maxUploadBytes, seam);
   const docs = deps.docs ?? new Docs(db, storage, artifacts);
-  const decks = new Decks(artifacts, storage);
+  const decks = new Decks(artifacts, storage, db);
   const auth = new Auth(db, cfg, seam);
   const workspaces = auth.workspaces;
   const accounts = new Accounts(db, cfg, auth, deps.log);
@@ -81,7 +81,7 @@ export function createApp(
   const updates = deps.updates ?? new Updates(cfg.updates, cfg.version);
   // Asks the updater service to install a release. Tests pass one that talks to a pretend updater.
   const installer = deps.installer ?? new Installer(cfg.updater, updates);
-  const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, auth, accounts, workspaces, updates, installer, seam };
+  const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, decks, auth, accounts, workspaces, updates, installer, seam };
   const LOGIN_ERROR = "oa_login_error";
 
   // ---------- content host: CONTENT_HOST ----------
@@ -629,6 +629,50 @@ export function createApp(
       return deckError(c, e);
     }
   });
+
+  /** A deck route for agents and people: checks who is asking, and turns errors into replies. */
+  const deckRoute = (run: (c: Context<Env>, ws: WorkspaceId, id: string, actor: Actor) => Promise<Response>) => async (c: Context<Env>) => {
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
+    try {
+      return await run(c, who.ws, c.req.param("id")!.toLowerCase(), who.actor);
+    } catch (e) {
+      return deckError(c, e);
+    }
+  };
+  const deckBody = async (c: Context<Env>) => ((await c.req.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
+  /** A person's "Save version": the version their edits went into gets their note. */
+  app.post(
+    "/api/decks/:id/save",
+    deckRoute(async (c, ws, id, actor) => {
+      const b = await deckBody(c);
+      const r = await decks.saveVersion(ws, id, actor, typeof b.note === "string" ? b.note : null);
+      return r.version ? c.json(r) : c.json({ version: null, message: "Nothing changed since the last version." });
+    }),
+  );
+  // Comments: threads on a slide, the same ones people make in the viewer.
+  app.get("/api/decks/:id/comments", deckRoute(async (c, ws, id) => c.json({ threads: await decks.comments(ws, id, { resolved: c.req.query("resolved") === "1" }) })));
+  app.post(
+    "/api/decks/:id/comments",
+    deckRoute(async (c, ws, id, actor) => {
+      const b = await deckBody(c);
+      return c.json(await decks.comment(ws, id, { slide: String(b.slide ?? ""), quote: typeof b.quote === "string" ? b.quote : undefined, markdown: String(b.markdown ?? "") }, actor), 201);
+    }),
+  );
+  app.post(
+    "/api/decks/:id/comments/:thread/replies",
+    deckRoute(async (c, ws, id, actor) => {
+      await decks.reply(ws, id, c.req.param("thread")!, String((await deckBody(c)).markdown ?? ""), actor);
+      return c.json({ ok: true }, 201);
+    }),
+  );
+  app.post(
+    "/api/decks/:id/comments/:thread/resolve",
+    deckRoute(async (c, ws, id, actor) => {
+      await decks.resolve(ws, id, c.req.param("thread")!, (await deckBody(c)).resolved !== false, actor);
+      return c.json({ ok: true });
+    }),
+  );
 
   // ----- docs (API key or session) -----
   const docError = (c: Context, e: unknown) => {

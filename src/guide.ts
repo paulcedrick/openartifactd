@@ -249,7 +249,12 @@ overflow marks and at a phone width.
 
 **Edit, don't republish.** To change a deck, read_deck, then edit_deck with the slide ids and each slide's hash
 as if_hash. Ids stay with their slides across versions, so links to a slide (?slide=3 counts from 1) and later
-comments stay put. If a slide changed since you read it, nothing is changed and you get the slide as it is now.`;
+comments stay put. If a slide changed since you read it, nothing is changed and you get the slide as it is now.
+
+**People edit too, and comment.** People change text, notes and the order of slides in the browser, so read the
+deck again before each edit. Their comments are pinned to slides: read_deck lists the open ones, and
+reply_comment, resolve_comment and add_comment (with slide) work on decks as on docs. Close the tags you open:
+people click a heading, paragraph or list item to type in it, and an unclosed <p> or <li> stops that working.`;
 
 const SECTIONS: Record<GuideTopic, string> = { pages: PAGES, design: DESIGN, ui: UI, diagrams: DIAGRAMS, check: CHECK, slides: SLIDES };
 

@@ -3,6 +3,8 @@
 // talks to the viewer around it with postMessage. The viewer (app origin) owns the slide number and the keys;
 // opened on its own, the deck moves with the arrow keys too. Agents downloading the file get it as stored.
 
+import { TEXT_BLOCKS } from "./decks.ts";
+
 // Every theme rule sits in :where(), so the deck's own CSS wins without fighting specificity. Only the stage
 // geometry and which slide shows are !important: a deck's CSS can't break presenting.
 const S = ":where(section[data-id])";
@@ -76,6 +78,11 @@ ${S} :where(ol.steps b) { display: block; color: var(--d-ink); font-size: 44px; 
 :where(section[data-layout="closing"]) { justify-content: center; align-items: flex-start; }
 :where(section[data-layout="closing"]) :where(h2) { font-size: 104px; }
 ${S} :where(.pill) { display: inline-block; font-size: 34px; padding: 14px 32px; border-radius: 999px; border: 3px solid var(--d-accent); color: var(--d-accent); font-weight: 600; margin-right: 20px; }
+
+html.deck-editing [data-deck-edit] { cursor: text; outline: 3px dashed transparent; outline-offset: 10px; border-radius: 6px; transition: outline-color 0.12s; }
+html.deck-editing [data-deck-edit]:hover { outline-color: color-mix(in srgb, currentColor 40%, transparent); }
+html.deck-editing [data-deck-edit]:focus { outline: 4px solid color-mix(in srgb, currentColor 75%, transparent); }
+html.deck-editing [data-deck-edit]:empty::after { content: "Type here"; color: var(--d-muted); opacity: 0.6; }
 
 html.deck-run { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 html.deck-run section[data-id] { position: absolute !important; left: 0 !important; top: 0 !important; width: 1920px !important; height: 1080px !important; margin: 0 !important; overflow: hidden !important; }
@@ -166,12 +173,13 @@ export const DECK_JS = `
     });
   });
 
-  var meta = slides.map(function (s) {
+  function metaOf(s) {
     var h = s.querySelector("h1, h2");
     var notes = Array.prototype.slice.call(s.querySelectorAll("aside.notes")).map(function (x) { return x.textContent.trim(); }).join("\\n\\n");
     var text = (s.getAttribute("data-title") || (h ? h.textContent : "") || s.textContent.replace(notes, "")).replace(/\\s+/g, " ").trim();
-    return { title: text.slice(0, 120) || "Slide", notes: notes, layout: s.getAttribute("data-layout") || "free" };
-  });
+    return { id: s.getAttribute("data-id") || "", title: text.slice(0, 120) || "Slide", notes: notes, layout: s.getAttribute("data-layout") || "free" };
+  }
+  var meta = slides.map(metaOf);
 
   function send(msg) { if (embedded) { msg.deck = 1; window.parent.postMessage(msg, "*"); } }
 
@@ -210,6 +218,8 @@ export const DECK_JS = `
   }
 
   function show(k) {
+    // Text being typed on the slide that goes away is saved first.
+    if (editing && document.activeElement && document.activeElement.hasAttribute("data-deck-edit")) document.activeElement.blur();
     n = Math.max(1, Math.min(count, k));
     slides.forEach(function (s, i) { s.classList.toggle("deck-on", i === n - 1); });
     send({ type: "at", n: n });
@@ -233,10 +243,61 @@ export const DECK_JS = `
   // Web fonts and images can change the sizes: check again once they're in.
   addEventListener("load", function () { send({ type: "overflow", overflow: overflow() }); });
 
+  // Editing: in edit mode every text block on a slide (the outermost of TEXT_BLOCKS, counted as decks.ts counts
+  // them) can be clicked and typed in. Leaving it sends the block's new HTML to the viewer, which saves it.
+  var EDIT = ${JSON.stringify(TEXT_BLOCKS)};
+  var editing = false, was = null;
+  function blocksOf(s) {
+    return Array.prototype.filter.call(s.querySelectorAll(EDIT), function (b) {
+      if (b.closest("aside.notes, .deck-foot, .plot")) return false;
+      var up = b.parentElement ? b.parentElement.closest(EDIT) : null;
+      return !(up && s.contains(up));
+    });
+  }
+  function setEditing(on) {
+    if (all || thumb) return;
+    editing = on;
+    root.classList.toggle("deck-editing", on);
+    slides.forEach(function (s) {
+      blocksOf(s).forEach(function (b, k) {
+        if (on) { b.setAttribute("contenteditable", "true"); b.setAttribute("data-deck-edit", String(k)); b.spellcheck = true; }
+        else { b.removeAttribute("contenteditable"); b.removeAttribute("data-deck-edit"); }
+      });
+    });
+    if (!on && document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  }
+  function editable(t) { return editing && t && t.closest ? t.closest("[data-deck-edit]") : null; }
+  document.addEventListener("focusin", function (e) {
+    var b = editable(e.target);
+    if (!b) return;
+    was = { b: b, html: b.innerHTML, text: b.textContent };
+    send({ type: "editing", on: true });
+  });
+  document.addEventListener("focusout", function (e) {
+    if (!was || e.target !== was.b) return;
+    var w = was; was = null;
+    send({ type: "editing", on: false });
+    var html = w.b.innerHTML.replace(/(<br\\s*\\/?>\\s*)+$/i, "");
+    if (html === w.html) return;
+    var s = w.b.closest("section[data-id]");
+    var i = slides.indexOf(s);
+    send({ type: "text", id: s.getAttribute("data-id"), n: i + 1, block: Number(w.b.getAttribute("data-deck-edit")), html: html, was: w.text });
+    meta[i] = metaOf(s);
+    send({ type: "slides", slides: meta });
+  });
+  // Pasted text comes in plain, so a slide keeps its own look.
+  document.addEventListener("paste", function (e) {
+    if (!editable(e.target)) return;
+    e.preventDefault();
+    document.execCommand("insertText", false, (e.clipboardData || window.clipboardData).getData("text/plain").replace(/\\s*\\n\\s*/g, " "));
+  });
+  document.addEventListener("drop", function (e) { if (editable(e.target)) e.preventDefault(); });
+
   addEventListener("message", function (e) {
     if (e.source !== window.parent) return;
     var m = e.data || {};
-    if (m.type === "go" && typeof m.n === "number") show(m.n);
+    if (m.type === "edit") setEditing(!!m.on);
+    else if (m.type === "go" && typeof m.n === "number") show(m.n);
     else if (m.type === "hello") ready();
     else if (m.type === "print") window.print();
   });
@@ -253,6 +314,13 @@ export const DECK_JS = `
   var NAV = ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", " ", "PageDown", "PageUp", "Home", "End"];
   if (!thumb && !all) {
     document.addEventListener("keydown", function (e) {
+      var b = editable(e.target);
+      if (b) {
+        // Typing stays on the slide. Enter saves (Shift+Enter is a new line), Esc puts the text back.
+        if (e.key === "Escape") { e.preventDefault(); if (was) b.innerHTML = was.html; b.blur(); }
+        else if (e.key === "Enter" && !e.shiftKey && b.tagName !== "PRE") { e.preventDefault(); b.blur(); }
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (embedded) send({ type: "key", key: e.key }); else key(e.key);
       if (NAV.indexOf(e.key) >= 0) e.preventDefault();
