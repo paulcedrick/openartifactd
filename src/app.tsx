@@ -108,7 +108,7 @@ export function createApp(
     let path = decodeURIComponent(m[2]!);
     if (path === "" || path.endsWith("/")) {
       // any-workspace: the signed view token in the path is the permission, for this one page and version.
-      const [v] = await db`select entry from versions where artifact_id = ${id} and version = ${version}`;
+      const [v] = await db.any`select entry from versions where artifact_id = ${id} and version = ${version}`;
       if (!v) return c.text("Not found", 404);
       path = path === "" ? v.entry : path + "index.html";
     }
@@ -567,7 +567,7 @@ export function createApp(
     if (e instanceof DocEditError) return c.json({ error: e.message, ...(e.block ? { block: e.block } : {}) }, e.block ? 409 : 400);
     return publishError(c, e);
   };
-  const isDoc = async (ws: WorkspaceId, id: string) => (await db`select 1 from artifacts where id = ${id.toLowerCase()} and workspace_id = ${ws} and kind = 'doc'`).length > 0;
+  const isDoc = async (ws: WorkspaceId, id: string) => (await db.in(ws)`select 1 from artifacts where id = ${id.toLowerCase()} and workspace_id = ${ws} and kind = 'doc'`).length > 0;
   app.post("/api/docs", async (c) => {
     const who = await actorFor(c);
     if (!who) return unauthorized(c);

@@ -1,7 +1,7 @@
 import type { Db } from "./db.ts";
 import { newArtifactId } from "./crypto.ts";
 import { docFileKey, fileKey, pagePrefix, versionPrefix, type Storage } from "./storage.ts";
-import type { WorkspaceId } from "./workspaces.ts";
+import { asWorkspace, type WorkspaceId } from "./workspaces.ts";
 import { Seam } from "./extension.ts";
 
 export type Actor = { keyId?: number; userId?: number };
@@ -325,7 +325,7 @@ export class Artifacts {
     let created = false;
 
     if (id) {
-      const [row] = await this.db`select latest_version, kind from artifacts where id = ${id} and workspace_id = ${ws}`;
+      const [row] = await this.db.in(ws)`select latest_version, kind from artifacts where id = ${id} and workspace_id = ${ws}`;
       if (!row) throw new PublishError(`No artifact with id ${id}.`, 404);
       if (row.kind === "doc") throw new PublishError(`${id} is a doc, not a page. Change it with edit_doc (or POST /api/docs/${id}/edits).`);
       version = row.latest_version + 1;
@@ -341,7 +341,7 @@ export class Artifacts {
     // Upload first: a failed upload leaves no row pointing at missing files.
     for (const f of input.files) await this.storage.put(fileKey(id, version, f.path), f.data, typeFor(f.path)!);
 
-    await this.db.begin(async (tx) => {
+    await this.db.in(ws).begin(async (tx) => {
       if (created) {
         await tx`insert into artifacts (workspace_id, id, kind, title, summary, body, body_version, project, tags, created_by_key, created_by_user)
                  values (${ws}, ${id}, 'page', ${input.title!}, ${summary}, ${body}, ${version}, ${input.project?.trim() || null}, ${tx.array(tags ?? [], "text")},
@@ -399,7 +399,8 @@ export class Artifacts {
    * another page follows. With `count`, `total` counts the matches up to COUNT_CAP; past it, `capped` is true.
    */
   async search(ws: WorkspaceId, f: SearchFilter = {}): Promise<SearchResult> {
-    const db = this.db;
+    // Pieces of the two queries below, which run them in the workspace.
+    const piece = this.db;
     const limit = Math.min(Math.max(f.limit ?? 200, 1), 500);
     const offset = Math.max(f.offset ?? 0, 0);
     const tsq = this.tsquery(f.q);
@@ -409,28 +410,28 @@ export class Artifacts {
     const order = (inner: boolean) =>
       sort === "relevance"
         ? inner
-          ? db`rank desc, a.updated_at desc, a.id`
-          : db`a.rank desc, a.updated_at desc, a.id`
+          ? piece`rank desc, a.updated_at desc, a.id`
+          : piece`a.rank desc, a.updated_at desc, a.id`
         : sort === "title"
-          ? db`lower(a.title) asc, a.updated_at desc, a.id`
+          ? piece`lower(a.title) asc, a.updated_at desc, a.id`
           : sort === "created"
-            ? db`a.created_at desc, a.updated_at desc, a.id`
+            ? piece`a.created_at desc, a.updated_at desc, a.id`
             : sort === "oldest"
-              ? db`a.created_at asc, a.id`
-              : db`a.updated_at desc, a.id`;
-    const page = db`
+              ? piece`a.created_at asc, a.id`
+              : piece`a.updated_at desc, a.id`;
+    const page = this.db.in(ws)`
       with a as (
         select a.id, a.kind, a.title, a.summary, a.project, a.tags, a.latest_version, a.created_by_key, a.created_by_user,
-               a.created_at, a.updated_at, ${tsq ? db`ts_rank(a.search_head, ${tsq})` : db`0`} as rank
+               a.created_at, a.updated_at, ${tsq ? piece`ts_rank(a.search_head, ${tsq})` : piece`0`} as rank
         from artifacts a where a.workspace_id = ${ws} and ${where} order by ${order(true)} limit ${limit + 1} offset ${offset})
       select a.id, a.kind, a.title, a.summary, a.project, a.tags, a.latest_version, k.label as agent,
              coalesce(vk.label, vu.login, k.label, u.login) as by, a.created_at, a.updated_at,
              ${
                tsq
-                 ? db`(select ts_headline('english', left(x.body, 20000), ${tsq},
+                 ? piece`(select ts_headline('english', left(x.body, 20000), ${tsq},
                         ${`MaxFragments=1, MaxWords=20, MinWords=8, StartSel=${SNIP_START}, StopSel=${SNIP_END}`})
                        from artifacts x where x.id = a.id and x.workspace_id = ${ws})`
-                 : db`null`
+                 : piece`null`
              } as snippet
       from a
         left join api_keys k on k.id = a.created_by_key
@@ -441,7 +442,7 @@ export class Artifacts {
       order by ${order(false)}`;
     const [rows, counted] = await Promise.all([
       page,
-      f.count ? db`select count(*)::int as n from (select 1 from artifacts a where a.workspace_id = ${ws} and ${where} limit ${COUNT_CAP + 1}) x` : null,
+      f.count ? this.db.in(ws)`select count(*)::int as n from (select 1 from artifacts a where a.workspace_id = ${ws} and ${where} limit ${COUNT_CAP + 1}) x` : null,
     ]);
     const items = (rows as ListedArtifact[]).slice(0, limit).map((r) => {
       // Without a match in the page text, ts_headline returns its first words, unmarked: no snippet then.
@@ -471,23 +472,24 @@ export class Artifacts {
    * `$1 is null or …` condition would keep a reused (generic) query plan from using the indexes.
    */
   private where(ws: WorkspaceId, f: SearchFilter, tsq: ReturnType<Artifacts["tsquery"]>) {
-    const db = this.db;
+    // Pieces of a query, which runs them in the workspace (search above).
+    const piece = this.db;
     // The workspace filter is in the queries themselves, beside this clause.
-    const conds = [db`true`];
-    if (tsq) conds.push(db`a.search @@ ${tsq}`);
-    const projects = f.projects?.length ? db.array(f.projects, "text") : null;
-    if (projects && f.noProject) conds.push(db`(a.project = any(${projects}::text[]) or a.project is null)`);
-    else if (projects) conds.push(db`a.project = any(${projects}::text[])`);
-    else if (f.noProject) conds.push(db`a.project is null`);
+    const conds = [piece`true`];
+    if (tsq) conds.push(piece`a.search @@ ${tsq}`);
+    const projects = f.projects?.length ? piece.array(f.projects, "text") : null;
+    if (projects && f.noProject) conds.push(piece`(a.project = any(${projects}::text[]) or a.project is null)`);
+    else if (projects) conds.push(piece`a.project = any(${projects}::text[])`);
+    else if (f.noProject) conds.push(piece`a.project is null`);
     if (f.agents?.length) {
-      const agents = db.array(f.agents, "text");
-      conds.push(db`(a.created_by_key in (select id from api_keys where workspace_id = ${ws} and label = any(${agents}::text[]))
+      const agents = piece.array(f.agents, "text");
+      conds.push(piece`(a.created_by_key in (select id from api_keys where workspace_id = ${ws} and label = any(${agents}::text[]))
                or (a.created_by_key is null and a.created_by_user in (select id from users where login = any(${agents}::text[]))))`);
     }
-    if (f.tags?.length) conds.push(db`a.tags && ${db.array(f.tags, "text")}::text[]`);
-    if (f.allTags?.length) conds.push(db`a.tags @> ${db.array(f.allTags, "text")}::text[]`);
-    if (f.kinds?.length) conds.push(db`a.kind = any(${db.array(f.kinds, "text")}::text[])`);
-    return conds.reduce((all, c) => db`${all} and ${c}`);
+    if (f.tags?.length) conds.push(piece`a.tags && ${piece.array(f.tags, "text")}::text[]`);
+    if (f.allTags?.length) conds.push(piece`a.tags @> ${piece.array(f.allTags, "text")}::text[]`);
+    if (f.kinds?.length) conds.push(piece`a.kind = any(${piece.array(f.kinds, "text")}::text[])`);
+    return conds.reduce((all, c) => piece`${all} and ${c}`);
   }
 
   /**
@@ -499,7 +501,7 @@ export class Artifacts {
     let filled = 0;
     for (;;) {
       // any-workspace: the search text of every workspace's pages is filled at start, on purpose.
-      const rows = await this.db`
+      const rows = await this.db.any`
         select a.id, a.latest_version as version, v.entry
         from artifacts a join versions v on v.artifact_id = a.id and v.version = a.latest_version
         where a.kind = 'page' and a.body_version is distinct from a.latest_version
@@ -510,7 +512,7 @@ export class Artifacts {
         const body = data ? pageText(new TextDecoder().decode(data)) : "";
         // Only if no one published a newer version meanwhile; that publish wrote its own text.
         // any-workspace: one page by its server-wide id, part of the fill above.
-        await this.db`update artifacts set body = ${body}, body_version = ${r.version} where id = ${r.id} and latest_version = ${r.version}`;
+        await this.db.any`update artifacts set body = ${body}, body_version = ${r.version} where id = ${r.id} and latest_version = ${r.version}`;
         filled++;
       }
       if (filled) this.clearCache();
@@ -527,7 +529,7 @@ export class Artifacts {
    * through an agent they connected. An agent may delete what it published itself. Null: no such page here.
    */
   async mayDelete(ws: WorkspaceId, id: string, who: Deleter): Promise<boolean | null> {
-    const [a] = await this.db`
+    const [a] = await this.db.in(ws)`
       select a.created_by_user, a.created_by_key, k.created_by as key_owner
       from artifacts a left join api_keys k on k.id = a.created_by_key
       where a.id = ${id.toLowerCase()} and a.workspace_id = ${ws}`;
@@ -541,7 +543,7 @@ export class Artifacts {
   /** Deletes a page or doc: its rows, every version's files and its images. False if there is no such page here. */
   async remove(ws: WorkspaceId, id: string): Promise<boolean> {
     id = id.toLowerCase();
-    const gone = await this.db`delete from artifacts where id = ${id} and workspace_id = ${ws} returning id`;
+    const gone = await this.db.in(ws)`delete from artifacts where id = ${id} and workspace_id = ${ws} returning id`;
     if (!gone.length) return false;
     this.clearCache(ws);
     this.onRemove?.(id);
@@ -554,7 +556,7 @@ export class Artifacts {
   /** Deletes one old version and its files. The latest version stays: delete the page instead. */
   async removeVersion(ws: WorkspaceId, id: string, version: number): Promise<void> {
     id = id.toLowerCase();
-    await this.db.begin(async (tx) => {
+    await this.db.in(ws).begin(async (tx) => {
       const [a] = await tx`select latest_version from artifacts where id = ${id} and workspace_id = ${ws} for update`;
       if (!a) throw new PublishError(`No artifact with id ${id}.`, 404);
       if (version === a.latest_version) throw new PublishError(`v${version} is the latest version. Delete the whole page instead, or publish a newer version first.`);
@@ -568,9 +570,9 @@ export class Artifacts {
 
   /** Deletes a workspace and everything in it: pages, files, agents, invites and memberships. */
   async removeWorkspace(ws: WorkspaceId): Promise<void> {
-    const ids = (await this.db`select id from artifacts where workspace_id = ${ws}`).map((r: { id: string }) => r.id);
+    const ids = (await this.db.in(ws)`select id from artifacts where workspace_id = ${ws}`).map((r: { id: string }) => r.id);
     // The workspace's rows go with it (foreign keys on delete cascade); sessions in it fall back to another workspace.
-    await this.db`delete from workspaces where id = ${ws}`;
+    await this.db.in(ws)`delete from workspaces where id = ${ws}`;
     this.clearCache(ws);
     this.seam.emit({ type: "workspace.deleted", ws });
     for (const id of ids) {
@@ -585,7 +587,7 @@ export class Artifacts {
   async addDocFile(ws: WorkspaceId, id: string, name: string, data: Uint8Array, type: string): Promise<void> {
     await this.seam.check(ws, { kind: "storage.add", bytes: data.byteLength });
     await this.storage.put(docFileKey(id, name), data, type);
-    await this.db`insert into doc_files (workspace_id, artifact_id, name, size) values (${ws}, ${id}, ${name}, ${data.byteLength}) on conflict do nothing`;
+    await this.db.in(ws)`insert into doc_files (workspace_id, artifact_id, name, size) values (${ws}, ${id}, ${name}, ${data.byteLength}) on conflict do nothing`;
     this.seam.emit({ type: "usage.changed", ws });
   }
 
@@ -597,11 +599,11 @@ export class Artifacts {
     let done = 0;
     for (;;) {
       // any-workspace: the images of every workspace's docs are counted at start, on purpose.
-      const rows = await this.db`select id, workspace_id from artifacts where kind = 'doc' and not files_counted order by id limit ${batch}`;
+      const rows = await this.db.any`select id, workspace_id from artifacts where kind = 'doc' and not files_counted order by id limit ${batch}`;
       if (!rows.length) return done;
       for (const r of rows as { id: string; workspace_id: number }[]) {
         const files = await this.storage.list(`${pagePrefix(r.id)}files/`);
-        await this.db.begin(async (tx) => {
+        await this.db.in(asWorkspace(r.workspace_id)).begin(async (tx) => {
           for (const f of files)
             await tx`insert into doc_files (workspace_id, artifact_id, name, size) values (${r.workspace_id}, ${r.id}, ${f.key.split("/").pop()!}, ${f.size})
                      on conflict do nothing`;
@@ -615,7 +617,7 @@ export class Artifacts {
   /** People, agents, pages and storage in one workspace, counted now. */
   async usage(ws: WorkspaceId): Promise<Usage> {
     const [[r], largest] = await Promise.all([
-      this.db`
+      this.db.in(ws)`
         select
           (select count(*) from memberships where workspace_id = ${ws} and removed_at is null)::int as people,
           (select count(*) from api_keys where workspace_id = ${ws} and revoked_at is null)::int as agents,
@@ -624,7 +626,7 @@ export class Artifacts {
           (select count(*) from versions where workspace_id = ${ws})::int as versions,
           (select coalesce(sum(total_bytes), 0) from versions where workspace_id = ${ws})::float8 as version_bytes,
           (select coalesce(sum(size), 0) from doc_files where workspace_id = ${ws})::float8 as image_bytes`,
-      this.db`
+      this.db.in(ws)`
         select a.id, a.kind, a.title, v.n::int as versions,
                (v.bytes + coalesce((select sum(size) from doc_files f where f.artifact_id = a.id and f.workspace_id = ${ws}), 0))::float8 as bytes
         from artifacts a
@@ -667,7 +669,7 @@ export class Artifacts {
     return this.cached(ws, "projects", async () => {
       const [rows, recent] = await Promise.all([
         this.projectSummaries(ws),
-        this.db`
+        this.db.in(ws)`
           select * from (
             select a.id, a.kind, a.title, a.project, a.latest_version, a.updated_at,
                    row_number() over (partition by a.project order by a.updated_at desc) as n
@@ -679,7 +681,7 @@ export class Artifacts {
       const by = new Map<string, string | null>(
         ids.length
           ? (
-              await this.db`
+              await this.db.in(ws)`
                 select v.artifact_id as id, coalesce(vk.label, vu.login) as by
                 from versions v join artifacts a on a.id = v.artifact_id and v.version = a.latest_version
                   left join api_keys vk on vk.id = v.published_by_key left join users vu on vu.id = v.published_by_user
@@ -707,7 +709,7 @@ export class Artifacts {
   }
 
   private async summaries(ws: WorkspaceId, only: { name: string | null } | null): Promise<Omit<ProjectSummary, "recent">[]> {
-    return await this.db`
+    return await this.db.in(ws)`
       select a.project as name, count(*)::int as pages, sum(a.latest_version)::int as versions,
              max(a.updated_at) as updated_at,
              coalesce(array_agg(distinct coalesce(k.label, u.login)) filter (where coalesce(k.label, u.login) is not null), '{}') as agents
@@ -719,7 +721,7 @@ export class Artifacts {
   /** Newest versions first, across everything, within one project (null: pages with no project) or with one tag. */
   async changes(ws: WorkspaceId, f: { project?: string | null; tag?: string; limit?: number } = {}): Promise<Change[]> {
     const scoped = f.project !== undefined;
-    return this.db`
+    return this.db.in(ws)`
       select v.artifact_id as id, a.title, a.project, v.version, v.note, coalesce(k.label, u.login) as by, v.created_at
       from versions v join artifacts a on a.id = v.artifact_id
         left join api_keys k on k.id = v.published_by_key left join users u on u.id = v.published_by_user
@@ -732,7 +734,7 @@ export class Artifacts {
   /** Every tag in the workspace, most used first; with a project, counted inside it. */
   tags(ws: WorkspaceId, project?: string): Promise<TagSummary[]> {
     const load = () =>
-      this.db`
+      this.db.in(ws)`
         select t as tag, count(*)::int as artifacts,
                coalesce(array_agg(distinct a.project) filter (where a.project is not null), '{}') as projects,
                max(a.updated_at) as updated_at
@@ -747,13 +749,13 @@ export class Artifacts {
    * follows its first heading, so it can't be set here. Returns the artifact as it is now, or null if there is none.
    */
   async describe(ws: WorkspaceId, id: string, f: { title?: string; project?: string | null; tags?: string[] }): Promise<Artifact | null> {
-    const [row] = await this.db`select kind from artifacts where id = ${id.toLowerCase()} and workspace_id = ${ws}`;
+    const [row] = await this.db.in(ws)`select kind from artifacts where id = ${id.toLowerCase()} and workspace_id = ${ws}`;
     if (!row) return null;
     const title = f.title?.trim();
     if (f.title !== undefined && !title) throw new PublishError("A title can't be empty.");
     if (title && row.kind === "doc") throw new PublishError("A doc's title is its first heading: change the heading with edit_doc.");
     const tags = f.tags === undefined ? null : normalizeTags(f.tags);
-    await this.db`
+    await this.db.in(ws)`
       update artifacts set
         title = coalesce(${title?.slice(0, 200) ?? null}, title),
         project = case when ${f.project !== undefined} then ${f.project?.trim() || null} else project end,
@@ -767,13 +769,13 @@ export class Artifacts {
   async tag(ws: WorkspaceId, tag: string): Promise<TagDetail | null> {
     const has = this.db`a.tags @> ${this.db.array([tag], "text")}::text[]`;
     const [[head], projects, related] = await Promise.all([
-      this.db`
+      this.db.in(ws)`
         select count(*)::int as artifacts, coalesce(sum(a.latest_version), 0)::int as versions, max(a.updated_at) as updated_at,
                coalesce(array_agg(distinct coalesce(k.label, u.login)) filter (where coalesce(k.label, u.login) is not null), '{}') as agents
         from artifacts a left join api_keys k on k.id = a.created_by_key left join users u on u.id = a.created_by_user
         where a.workspace_id = ${ws} and ${has}`,
-      this.db`select a.project as k, count(*)::int as n from artifacts a where a.workspace_id = ${ws} and ${has} group by 1 order by 2 desc, 1 nulls last`,
-      this.db`
+      this.db.in(ws)`select a.project as k, count(*)::int as n from artifacts a where a.workspace_id = ${ws} and ${has} group by 1 order by 2 desc, 1 nulls last`,
+      this.db.in(ws)`
         select t as k, count(*)::int as n from artifacts a, unnest(a.tags) t
         where a.workspace_id = ${ws} and ${has} and t <> ${tag}
         group by 1 order by 2 desc, 1 limit 30`,
@@ -791,7 +793,7 @@ export class Artifacts {
     const [name] = normalizeTags([to]);
     if (!name) throw new PublishError("A tag needs a name.");
     if (name === from) return { tag: name, artifacts: 0 };
-    const rows = await this.db`
+    const rows = await this.db.in(ws)`
       update artifacts set tags = array(
         select x from unnest(array_replace(tags, ${from}::text, ${name}::text)) with ordinality u(x, i) group by x order by min(i))
       where workspace_id = ${ws} and tags @> ${this.db.array([from], "text")}::text[]
@@ -802,7 +804,7 @@ export class Artifacts {
 
   /** Per API key: what it published. Revoked keys come last. */
   async agents(ws: WorkspaceId): Promise<AgentSummary[]> {
-    const keys = await this.db`
+    const keys = await this.db.in(ws)`
       select k.id, k.label, k.prefix, k.created_at, k.last_used_at, k.revoked_at, u.login as created_by, k.signed_in_from,
              (select count(*) from artifacts a where a.created_by_key = k.id)::int as pages,
              (select count(*) from versions v where v.published_by_key = k.id)::int as versions,
@@ -812,7 +814,7 @@ export class Artifacts {
       from api_keys k left join users u on u.id = k.created_by
       where k.workspace_id = ${ws}
       order by (k.revoked_at is not null), coalesce((select max(v.created_at) from versions v where v.published_by_key = k.id), k.created_at) desc`;
-    const latest = await this.db`
+    const latest = await this.db.in(ws)`
       select * from (
         select x.*, row_number() over (partition by key_id order by created_at desc) as n from (
           select distinct on (v.published_by_key, a.id) v.published_by_key as key_id, a.id, a.title, a.project, v.created_at
@@ -834,11 +836,11 @@ export class Artifacts {
    * latest always stays); `hidden` counts them.
    */
   async get(ws: WorkspaceId, id: string): Promise<(Artifact & { versions: Version[]; hidden: number }) | null> {
-    const [a] = await this.db`
+    const [a] = await this.db.in(ws)`
       select a.id, a.kind, a.title, a.summary, a.project, a.tags, a.latest_version, k.label as agent, a.created_at, a.updated_at
       from artifacts a left join api_keys k on k.id = a.created_by_key where a.id = ${id.toLowerCase()} and a.workspace_id = ${ws}`;
     if (!a) return null;
-    const all: Version[] = await this.db`
+    const all: Version[] = await this.db.in(ws)`
       select v.version, v.entry, v.files, v.total_bytes, v.note, k.label as agent, u.login as user_login, v.created_at
       from versions v left join api_keys k on k.id = v.published_by_key left join users u on u.id = v.published_by_user
       where v.artifact_id = ${a.id} and v.workspace_id = ${ws} order by v.version desc`;
@@ -853,19 +855,19 @@ export class Artifacts {
     const p = scope.project ?? null;
     return this.cached(ws, `facets:${scoped ? JSON.stringify(p) : "*"}`, async () => {
       const [[{ n }], projects, [{ none }], agents, tags, kinds] = await Promise.all([
-        this.db`select count(*)::int as n from artifacts a where a.workspace_id = ${ws} and (${!scoped} or a.project is not distinct from ${p}::text)`,
-        this.db`select project as k, count(*)::int as n from artifacts where workspace_id = ${ws} and project is not null group by 1 order by 1`,
-        this.db`select count(*)::int as none from artifacts where workspace_id = ${ws} and project is null`,
-        this.db`
+        this.db.in(ws)`select count(*)::int as n from artifacts a where a.workspace_id = ${ws} and (${!scoped} or a.project is not distinct from ${p}::text)`,
+        this.db.in(ws)`select project as k, count(*)::int as n from artifacts where workspace_id = ${ws} and project is not null group by 1 order by 1`,
+        this.db.in(ws)`select count(*)::int as none from artifacts where workspace_id = ${ws} and project is null`,
+        this.db.in(ws)`
           select coalesce(k.label, u.login) as k, count(*)::int as n
           from artifacts a left join api_keys k on k.id = a.created_by_key left join users u on u.id = a.created_by_user
           where a.workspace_id = ${ws} and coalesce(k.label, u.login) is not null and (${!scoped} or a.project is not distinct from ${p}::text)
           group by 1 order by 2 desc, 1`,
-        this.db`
+        this.db.in(ws)`
           select t as k, count(*)::int as n from artifacts a, unnest(a.tags) t
           where a.workspace_id = ${ws} and (${!scoped} or a.project is not distinct from ${p}::text)
           group by 1 order by 2 desc, 1 limit 30`,
-        this.db`select kind as k, count(*)::int as n from artifacts a where a.workspace_id = ${ws} and (${!scoped} or a.project is not distinct from ${p}::text) group by 1 order by 1 desc`,
+        this.db.in(ws)`select kind as k, count(*)::int as n from artifacts a where a.workspace_id = ${ws} and (${!scoped} or a.project is not distinct from ${p}::text) group by 1 order by 1 desc`,
       ]);
       const pairs = (rows: { k: string; n: number }[]) => rows.map((r) => [r.k, r.n] as [string, number]);
       return { total: n, noProject: none, projects: pairs(projects), agents: pairs(agents), tags: pairs(tags), kinds: pairs(kinds) as [Kind, number][] };

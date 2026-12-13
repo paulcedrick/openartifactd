@@ -16,7 +16,7 @@ async function library() {
     report: await publish({ html: page("Weekly metrics report", "Signups and churn."), project: "metrics", tags: ["report"] }, other),
     notes: await publish({ html: page("Loose notes", "Pricing ideas for later.") }),
   };
-  const artifacts = new Artifacts(ctx.db, makeStorage(ctx.cfg.storage), ctx.cfg.maxUploadBytes);
+  const artifacts = new Artifacts(ctx.appDb, makeStorage(ctx.cfg.storage), ctx.cfg.maxUploadBytes);
   return { ...ctx, key, other, ids, artifacts, publish };
 }
 

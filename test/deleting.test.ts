@@ -203,7 +203,7 @@ test("doc images from before this release are counted from storage once, at star
   await t.storage.put(`a/${doc}/files/aaaaaaaaaaaaaaaaaaaa.png`, new Uint8Array(120), "image/png");
   await t.storage.put(`a/${doc}/files/bbbbbbbbbbbbbbbbbbbb.png`, new Uint8Array(80), "image/png");
 
-  const artifacts = new Artifacts(t.db, t.storage, 1e6);
+  const artifacts = new Artifacts(t.appDb, t.storage, 1e6);
   expect(await artifacts.countDocFiles()).toBe(1);
   expect((await artifacts.usage(W1 as WorkspaceId)).imageBytes).toBe(200);
   expect(await artifacts.countDocFiles()).toBe(0);

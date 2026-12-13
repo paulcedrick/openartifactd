@@ -19,7 +19,7 @@ default and is listed here.
 | `SESSION_SECRET` | `openssl rand -base64 48` | Long random string. Signs the links to uploaded pages, and the updater's token comes from it |
 | `POSTGRES_PASSWORD` | a random string | Password for the bundled Postgres; compose builds `DATABASE_URL` from it. Letters and digits only, since it goes into a URL |
 | `DATABASE_URL` | `postgres://user:pass@host:5432/db` | Only when running the app outside compose |
-| `MIGRATION_DATABASE_URL` | `postgres://owner:pass@host:5432/db` | Optional. Runs the schema migrations as this user, so the user in `DATABASE_URL` only needs to read and write rows. That user needs `select, insert, update, delete` on the tables and `usage` on the sequences, including ones later migrations add (`alter default privileges`) |
+| `MIGRATION_DATABASE_URL` | `postgres://owner:pass@host:5432/db` | Optional. Runs the schema migrations as this user, so the user in `DATABASE_URL` only needs to read and write rows. That user needs `select, insert, update, delete` on the tables and `usage` on the sequences, including ones later migrations add (`alter default privileges`). With a user that doesn't own the tables, the database also keeps each workspace's rows to that workspace (row-level security), on top of the app's own checks; the setup check says so |
 
 No sign-in provider is required. A new server starts with email and password accounts: the first
 visitor creates the admin account with a one-time setup code from the log, and the admin invites

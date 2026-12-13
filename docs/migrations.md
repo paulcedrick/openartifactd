@@ -29,6 +29,9 @@ updates again, publishing a page at every step.
   on the database instead of failing on a missing column. A test rejects `drop`, `rename` and type changes in a
   migration without that line.
 - **Never edit or rename a released migration.** Add a new one. The app checks names against `schema_migrations`.
+- **A new workspace table gets the row rule.** A table with a `workspace_id` column enables row-level security
+  with `using (oa_in_workspace(workspace_id))`, as in `0011_row_level_security.sql`, and the app queries it with
+  `db.in(ws)` (`src/db.ts`).
 - **Everything must run inside a transaction.** No `create index concurrently`, no `vacuum`.
 - `0001_baseline.sql` is the schema from 0.1.0, when the whole file ran at every start. It is written so it
   adopts a database 0.1.0 set up without changing its data.

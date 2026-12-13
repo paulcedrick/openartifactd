@@ -141,7 +141,7 @@ export class Docs {
     doc.destroy();
     const id = newArtifactId();
     const tags = normalizeTags(input.tags);
-    await this.db.begin(async (tx) => {
+    await this.db.in(ws).begin(async (tx) => {
       // latest_version 0 until the first snapshot below makes v1.
       // files_counted: its images get rows as they are added (Artifacts.addDocFile).
       await tx`insert into artifacts (workspace_id, id, kind, title, summary, project, tags, latest_version, created_by_key, created_by_user, files_counted)
@@ -154,7 +154,7 @@ export class Docs {
       v = (await this.snapshot(ws, id, actor, input.note?.trim() || null))!;
     } catch (e) {
       // Refused by a storage limit: no doc without a first version.
-      if (isLimitError(e)) await this.db`delete from artifacts where id = ${id} and workspace_id = ${ws}`;
+      if (isLimitError(e)) await this.db.in(ws)`delete from artifacts where id = ${id} and workspace_id = ${ws}`;
       throw e;
     }
     return { id, version: v.version };
@@ -218,7 +218,7 @@ export class Docs {
   private async author(actor: Actor): Promise<string> {
     if (actor.keyId) {
       // any-workspace: the key is the one the request was authenticated with, so it is in the doc's workspace.
-      const [k] = await this.db`select label from api_keys where id = ${actor.keyId}`;
+      const [k] = await this.db.any`select label from api_keys where id = ${actor.keyId}`;
       return `agent:${k?.label ?? "agent"}`;
     }
     const [u] = await this.db`select login from users where id = ${actor.userId ?? 0}`;
@@ -291,7 +291,7 @@ export class Docs {
     // The database's clock, which also wrote updated_at: Postgres keeps microseconds, so a state saved in the same
     // millisecond as a JS cutoff would look newer than it, and a clock difference between the two hosts would skew it.
     // any-workspace: the sweep makes versions of every workspace's docs, on purpose.
-    const rows = await this.db`
+    const rows = await this.db.any`
       select workspace_id, artifact_id as id, dirty_users from doc_states
       where dirty_since is not null and updated_at <= now() - ${this.autoVersionMs} * interval '1 millisecond'`;
     for (const row of rows as { workspace_id: number; id: string; dirty_users: (number | string)[] }[]) {
@@ -328,7 +328,7 @@ export class Docs {
       rev = live.rev;
       blocks = await readBlocks(live.doc);
     } else {
-      const [row] = await this.db`select state from doc_states where artifact_id = ${id} and workspace_id = ${ws}`;
+      const [row] = await this.db.in(ws)`select state from doc_states where artifact_id = ${id} and workspace_id = ${ws}`;
       if (!row) throw new PublishError(`No doc with id ${id}.`, 404);
       const doc = new Y.Doc();
       Y.applyUpdate(doc, new Uint8Array(row.state));
@@ -338,7 +338,7 @@ export class Docs {
     const json = JSON.stringify(blocks);
     // Only comments changed (they aren't part of a version): nothing to keep, and nothing left unsaved.
     if (opts.unlessSame) {
-      const [a] = await this.db`select latest_version from artifacts where id = ${id} and workspace_id = ${ws}`;
+      const [a] = await this.db.in(ws)`select latest_version from artifacts where id = ${id} and workspace_id = ${ws}`;
       const prev = a ? await this.storage.get(fileKey(id, a.latest_version, "doc.json")) : null;
       if (prev && new TextDecoder().decode(prev) === json) {
         await this.clearDirty(ws, id, rev);
@@ -355,7 +355,7 @@ export class Docs {
     const infos = files.map((f) => ({ path: f.path, size: f.data.byteLength, type: f.type }));
     await this.artifacts.seam.check(ws, { kind: "storage.add", bytes: total });
 
-    const out = await this.db.begin(async (tx) => {
+    const out = await this.db.in(ws).begin(async (tx) => {
       const [a] = await tx`select latest_version from artifacts where id = ${id} and workspace_id = ${ws} and kind = 'doc' for update`;
       if (!a) throw new PublishError(`No doc with id ${id}.`, 404);
       const version = a.latest_version + 1;
@@ -378,10 +378,11 @@ export class Docs {
   }
 
   /** Nothing left to put in a version. Changes made while a version was being written stay unsaved, for the next one. */
-  private async clearDirty(ws: WorkspaceId, id: string, rev: number | null, db: Db = this.db) {
+  /** `tx`: the transaction of the version being written; without one, a query of its own in the workspace. */
+  private async clearDirty(ws: WorkspaceId, id: string, rev: number | null, tx: (s: TemplateStringsArray, ...v: unknown[]) => PromiseLike<unknown> = this.db.in(ws)) {
     const r = this.loaded(id);
     if (r && r.rev !== rev) return;
-    await db`update doc_states set dirty_since = null, dirty_users = '{}' where artifact_id = ${id} and workspace_id = ${ws}`;
+    await tx`update doc_states set dirty_since = null, dirty_users = '{}' where artifact_id = ${id} and workspace_id = ${ws}`;
     if (r) {
       r.dirtySince = null;
       r.dirtyUsers.clear();
@@ -415,7 +416,7 @@ export class Docs {
 
   private async load(id: string): Promise<Room> {
     // any-workspace: loads the doc by its server-wide id; open() then checks the workspace it belongs to.
-    const [row] = await this.db`select workspace_id, state, rev, dirty_since, dirty_users from doc_states where artifact_id = ${id}`;
+    const [row] = await this.db.any`select workspace_id, state, rev, dirty_since, dirty_users from doc_states where artifact_id = ${id}`;
     if (!row) throw new PublishError(`No doc with id ${id}.`, 404);
     const doc = new Y.Doc({ gc: true });
     Y.applyUpdate(doc, new Uint8Array(row.state));
@@ -467,14 +468,14 @@ export class Docs {
     clearTimeout(r.saveTimer);
     r.saving = r.saving.then(async () => {
       const state = Y.encodeStateAsUpdate(r.doc);
-      await this.db`update doc_states set state = ${state}, rev = ${r.rev}, dirty_since = ${r.dirtySince},
+      await this.db.in(r.ws)`update doc_states set state = ${state}, rev = ${r.rev}, dirty_since = ${r.dirtySince},
                       dirty_users = ${this.db.array([...r.dirtyUsers], "int8")}::bigint[], updated_at = now()
                     where artifact_id = ${r.id} and workspace_id = ${r.ws}`;
       // Lists show the title people are typing, before it is in a version.
       const title = liveTitle(r.doc);
       if (title && title !== r.title) {
         r.title = title;
-        await this.db`update artifacts set title = ${title} where id = ${r.id} and workspace_id = ${r.ws} and title <> ${title}`;
+        await this.db.in(r.ws)`update artifacts set title = ${title} where id = ${r.id} and workspace_id = ${r.ws} and title <> ${title}`;
         this.artifacts.clearCache(r.ws);
       }
     }).catch((e) => console.error(`Docs: couldn't save ${r.id}:`, e));

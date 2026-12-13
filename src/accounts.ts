@@ -11,7 +11,7 @@
 
 import { timingSafeEqual } from "node:crypto";
 import type { Config } from "./config.ts";
-import type { Db } from "./db.ts";
+import { seeEveryWorkspace, type Db } from "./db.ts";
 import { REMOVED, type Auth, type User, type UserRow } from "./auth.ts";
 import { randomString, sha256 } from "./crypto.ts";
 import { asWorkspace, canManage, effectiveRole, FIRST_WORKSPACE, type WorkspaceId, type WorkspaceRole } from "./workspaces.ts";
@@ -168,7 +168,7 @@ export class Accounts {
     const { email, name, password } = this.cleanInput(input);
     const hash = await Bun.password.hash(password, HASH);
     // The lock makes two setups at the same moment take turns, so only the first one finds no users.
-    const user = await this.db.begin(async (tx) => {
+    const user = await this.db.in(FIRST_WORKSPACE).begin(async (tx) => {
       await tx`select pg_advisory_xact_lock(hashtext('openartifactd:first-run'))`;
       const [any] = await tx`select exists (select 1 from users) as any`;
       if (any?.any) return null;
@@ -245,7 +245,7 @@ export class Accounts {
     const email = normalEmail(emailIn);
     if (!isEmail(email)) throw new AccountError("Enter an email address, like sam@example.com.");
     if (role !== "admin" && role !== "member") throw new AccountError("The role must be admin or member.");
-    const [taken] = await this.db`
+    const [taken] = await this.db.in(ws)`
       select u.id, m.user_id as member, m.removed_at from users u left join memberships m on m.user_id = u.id and m.workspace_id = ${ws}
       where (u.provider = 'local' and u.subject = ${email}) or lower(u.email) = ${email}
       order by m.user_id is null, u.provider = 'local' desc limit 1`;
@@ -259,9 +259,9 @@ export class Accounts {
     if (!taken && !this.cfg.localAccounts) throw new AccountError("Email and password accounts are turned off on this server (LOCAL_ACCOUNTS=off).");
     await this.seam.check(ws, { kind: "member.add" });
     // A new invite for the same email replaces the old one, so only one link works.
-    await this.db`update account_links set used_at = now() where workspace_id = ${ws} and kind = 'invite' and email = ${email} and used_at is null`;
+    await this.db.in(ws)`update account_links set used_at = now() where workspace_id = ${ws} and kind = 'invite' and email = ${email} and used_at is null`;
     const made = await this.makeLink(ws, "invite", email, role, null, by);
-    const [w] = await this.db`select name from workspaces where id = ${ws}`;
+    const [w] = await this.db.in(ws)`select name from workspaces where id = ${ws}`;
     const workspace = this.cfg.workspaces === "many" ? (w?.name as string) : this.cfg.siteName;
     const sent = await this.seam.mail(email, {
       kind: "invite",
@@ -275,7 +275,7 @@ export class Accounts {
 
   /** A one-time link for an email and password account of this workspace's people to set a new password; emailed too with a mailer. */
   async resetLink(ws: WorkspaceId, userId: number, by: User | null): Promise<{ link: string; email: string; expires_at: Date; sent: boolean }> {
-    const [u] = await this.db`
+    const [u] = await this.db.in(ws)`
       select u.id, u.email from users u join memberships m on m.user_id = u.id and m.workspace_id = ${ws}
       where u.id = ${userId} and u.provider = 'local'`;
     if (!u) throw new AccountError("Only email and password accounts have passwords to reset.");
@@ -356,7 +356,7 @@ export class Accounts {
       return;
     }
     // any-workspace: a sign-up link is for an account, which comes before any workspace; a new one replaces the old.
-    await this.db`update account_links set used_at = now() where kind = 'signup' and email = ${email} and used_at is null`;
+    await this.db.any`update account_links set used_at = now() where kind = 'signup' and email = ${email} and used_at is null`;
     const made = await this.makeLink(FIRST_WORKSPACE, "signup", email, "member", null, null);
     await this.seam.mail(email, {
       kind: "signup",
@@ -377,9 +377,8 @@ export class Accounts {
     const one = this.cfg.workspaces === "one";
     if (one) await this.seam.check(FIRST_WORKSPACE, { kind: "member.add" });
     const hash = await Bun.password.hash(password, HASH);
-    const user = await this.db.begin(async (tx) => {
-      // any-workspace: the sign-up link's token is the credential, and found it above.
-      const used = await tx`update account_links set used_at = now() where id = ${l.id} and used_at is null returning id`;
+    const user = await this.db.in(l.ws).begin(async (tx) => {
+      const used = await tx`update account_links set used_at = now() where id = ${l.id} and workspace_id = ${l.ws} and used_at is null returning id`;
       if (!used.length) return null;
       const [u] = await tx`
         insert into users (provider, subject, login, name, email, password_hash)
@@ -400,7 +399,7 @@ export class Accounts {
 
   private async makeResetLink(ws: WorkspaceId, userId: number, email: string, by: User | null) {
     // any-workspace: a password belongs to the account, so a new reset link replaces any other, wherever it was made.
-    await this.db`update account_links set used_at = now() where kind = 'reset' and user_id = ${userId} and used_at is null`;
+    await this.db.any`update account_links set used_at = now() where kind = 'reset' and user_id = ${userId} and used_at is null`;
     return this.makeLink(ws, "reset", email, "member", userId, by);
   }
 
@@ -416,7 +415,7 @@ export class Accounts {
   private async makeLink(ws: WorkspaceId, kind: LinkKind, email: string, role: Role, userId: number | null, by: User | null) {
     const token = randomString(32);
     const expires = new Date(Date.now() + LINK_DAYS[kind] * 86400_000);
-    await this.db`insert into account_links (workspace_id, token_hash, kind, email, role, user_id, created_by, expires_at)
+    await this.db.in(ws)`insert into account_links (workspace_id, token_hash, kind, email, role, user_id, created_by, expires_at)
                   values (${ws}, ${sha256(token)}, ${kind}, ${email}, ${role}, ${userId}, ${by?.id ?? null}, ${expires})`;
     const path = kind;
     return { link: `${this.cfg.appUrl}/${path}/${token}`, email, expires_at: expires };
@@ -425,7 +424,7 @@ export class Accounts {
   private async findLink(token: string, kind: LinkKind) {
     if (!/^[A-Za-z0-9]{20,64}$/.test(token)) return null;
     // any-workspace: the link's token is the credential, and the link carries its workspace.
-    const [l] = await this.db`
+    const [l] = await this.db.any`
       select l.id, l.workspace_id, l.kind, l.email, l.role, l.user_id, u.name, w.name as workspace,
         exists (select 1 from users x where (x.provider = 'local' and x.subject = l.email) or lower(x.email) = l.email) as existing
       from account_links l join workspaces w on w.id = l.workspace_id left join users u on u.id = l.user_id
@@ -463,7 +462,7 @@ export class Accounts {
     const { name, password } = this.cleanInput({ ...input, email: l.email });
     await this.seam.check(l.ws, { kind: "member.add" });
     const hash = await Bun.password.hash(password, HASH);
-    const user = await this.db.begin(async (tx) => {
+    const user = await this.db.in(l.ws).begin(async (tx) => {
       const used = await tx`update account_links set used_at = now() where id = ${l.id} and workspace_id = ${l.ws} and used_at is null returning id`;
       if (!used.length) return null;
       const [u] = await tx`
@@ -490,7 +489,7 @@ export class Accounts {
       select 1 from users where id = ${signedIn.id} and ((provider = 'local' and subject = ${l.email}) or lower(email) = ${l.email})`;
     if (!mine) throw new AccountError(`This invite is for ${l.email}. Sign out, then sign in as ${l.email} to join ${l.workspace}.`);
     await this.seam.check(l.ws, { kind: "member.add" });
-    const joined = await this.db.begin(async (tx) => {
+    const joined = await this.db.in(l.ws).begin(async (tx) => {
       const used = await tx`update account_links set used_at = now() where id = ${l.id} and workspace_id = ${l.ws} and used_at is null returning id`;
       if (!used.length) return false;
       await tx`
@@ -510,7 +509,7 @@ export class Accounts {
     const bad = checkPassword(password, l.email);
     if (bad) throw new AccountError(bad);
     const hash = await Bun.password.hash(password, HASH);
-    const user = await this.db.begin(async (tx) => {
+    const user = await this.db.in(l.ws).begin(async (tx) => {
       const used = await tx`update account_links set used_at = now() where id = ${l.id} and workspace_id = ${l.ws} and used_at is null returning id`;
       if (!used.length) return null;
       const [u] = await tx`update users set password_hash = ${hash} where id = ${l.userId} and provider = 'local'
@@ -524,11 +523,11 @@ export class Accounts {
   }
 
   async cancelInvite(ws: WorkspaceId, id: number): Promise<void> {
-    await this.db`update account_links set used_at = now() where id = ${id} and workspace_id = ${ws} and kind = 'invite' and used_at is null`;
+    await this.db.in(ws)`update account_links set used_at = now() where id = ${id} and workspace_id = ${ws} and kind = 'invite' and used_at is null`;
   }
 
   async pendingInvites(ws: WorkspaceId): Promise<PendingInvite[]> {
-    const rows = await this.db`
+    const rows = await this.db.in(ws)`
       select l.id::int as id, l.email, l.role, u.login as created_by, l.created_at, l.expires_at
       from account_links l left join users u on u.id = l.created_by
       where l.workspace_id = ${ws} and l.kind = 'invite' and l.used_at is null and l.expires_at > now() order by l.created_at desc`;
@@ -544,7 +543,7 @@ export class Accounts {
 
   /** The workspace's people, owners first, then admins. */
   async people(ws: WorkspaceId): Promise<Person[]> {
-    const rows = (await this.db`
+    const rows = (await this.db.in(ws)`
       select u.id::int as id, u.login, u.name, u.avatar_url, u.provider, u.email, u.role, m.role as member_role, u.created_at, u.last_login_at
       from users u join memberships m on m.user_id = u.id and m.workspace_id = ${ws} and m.removed_at is null order by u.id`) as unknown as (UserRow & {
       member_role: WorkspaceRole;
@@ -563,7 +562,7 @@ export class Accounts {
 
   /** People removed from the workspace, who an admin can add back. */
   async removedPeople(ws: WorkspaceId): Promise<RemovedPerson[]> {
-    const rows = await this.db`
+    const rows = await this.db.in(ws)`
       select u.id::int as id, u.login, u.name, u.email, m.removed_at
       from users u join memberships m on m.user_id = u.id and m.workspace_id = ${ws} and m.removed_at is not null order by m.removed_at desc`;
     return rows as unknown as RemovedPerson[];
@@ -595,7 +594,7 @@ export class Accounts {
 
   private async changePerson(ws: WorkspaceId, actor: Actor, userId: number, role: WorkspaceRole | null): Promise<{ revoked: number }> {
     if (!canManage(actor.role)) throw new AccountError("Only admins can change people's roles or remove them.");
-    return this.db.begin(async (tx) => {
+    return this.db.in(ws).begin(async (tx) => {
       // One change to a workspace's people at a time, so two admins can't each remove the other.
       await tx`select id from workspaces where id = ${ws} for update`;
       const people = await this.people(ws);
@@ -629,6 +628,8 @@ export class Accounts {
       const ids = keys.map((k: { id: number }) => k.id);
       // any-workspace: these keys were found in this workspace just above.
       if (ids.length) await tx`delete from oauth_tokens where key_id in ${tx(ids)}`;
+      // any-workspace: whether the person still belongs to any workspace; the rest of this transaction sees them all.
+      await seeEveryWorkspace(tx);
       const [still] = await tx`select 1 from memberships where user_id = ${userId} and removed_at is null limit 1`;
       // any-workspace: a session belongs to the person; with no workspace left they are signed out everywhere.
       if (!still) await tx`delete from sessions where user_id = ${userId}`;
@@ -641,7 +642,7 @@ export class Accounts {
   async addBack(ws: WorkspaceId, actor: Actor, userId: number): Promise<void> {
     if (!canManage(actor.role)) throw new AccountError("Only admins can add people back.");
     await this.seam.check(ws, { kind: "member.add" });
-    const back = await this.db`
+    const back = await this.db.in(ws)`
       update memberships set removed_at = null, role = 'member' where workspace_id = ${ws} and user_id = ${userId} and removed_at is not null returning user_id`;
     if (!back.length) throw new AccountError("That person wasn't removed from this workspace.");
     this.seam.emit({ type: "member.added", ws, userId, role: "member" });
