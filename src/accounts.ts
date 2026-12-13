@@ -5,14 +5,16 @@
 // one-time links, and make password reset links for people who forgot theirs. Nothing is emailed: the admin passes
 // the link on, so a server needs no mail setup.
 //
-// People are global here, with a role on the user row. When workspaces arrive, the role moves to membership of a
-// workspace, invites name the workspace, and everyone on a server from before becomes a member of its first one.
+// People are global: one account can belong to several workspaces (src/workspaces.ts). An invite names the workspace
+// it adds someone to. The admin role on the user row is the server-level one (updates, the setup check); roles inside
+// a workspace live on memberships.
 
 import { timingSafeEqual } from "node:crypto";
 import type { Config } from "./config.ts";
 import type { Db } from "./db.ts";
 import type { Auth, User, UserRow } from "./auth.ts";
 import { randomString, sha256 } from "./crypto.ts";
+import { asWorkspace, FIRST_WORKSPACE, type WorkspaceId } from "./workspaces.ts";
 
 export type Role = "admin" | "member";
 export type LinkKind = "invite" | "reset";
@@ -78,6 +80,7 @@ export class Accounts {
   /** True while nobody has signed in yet, so the first visitor is sent to /setup. */
   async needsSetup(): Promise<boolean> {
     if (!this.empty) return false;
+    // any-workspace: whether the server has any account at all.
     const [row] = await this.db`select exists (select 1 from users) as any`;
     if (row?.any) this.empty = false;
     return this.empty;
@@ -136,6 +139,7 @@ export class Accounts {
         insert into users (provider, subject, login, name, email, password_hash, role)
         values ('local', ${email}, ${email}, ${name}, ${email}, ${hash}, 'admin')
         returning id, login, name, avatar_url, provider, email, role`;
+      await tx`insert into memberships (workspace_id, user_id, role) values (${FIRST_WORKSPACE}, ${u.id}, 'admin')`;
       return u as UserRow;
     });
     if (!user) throw new AccountError("This server is already set up. Sign in instead.");
@@ -165,6 +169,7 @@ export class Accounts {
       const mins = Math.ceil((SIGN_IN_WINDOW_MS - (now - f.since)) / 60_000);
       throw new AccountError(`Too many wrong passwords for this email. Try again in ${mins} minute${mins === 1 ? "" : "s"}, or ask an admin for a reset link.`);
     }
+    // any-workspace: accounts are global; which workspace they work in is the session's business.
     const [row] = email
       ? await this.db`select id, login, name, avatar_url, provider, email, role, password_hash from users where provider = 'local' and subject = ${email}`
       : [];
@@ -185,6 +190,7 @@ export class Accounts {
   /** Whether the sign-in page shows the email and password form. */
   async anyLocal(): Promise<boolean> {
     if (!this.cfg.localAccounts) return false;
+    // any-workspace: the sign-in page comes before any workspace.
     const [row] = await this.db`select exists (select 1 from users where provider = 'local') as any`;
     return !!row?.any;
   }
@@ -192,49 +198,59 @@ export class Accounts {
   // ---------- invites and resets ----------
 
   /** A one-time link for `email` to make an account. Shown once: only its hash is kept. */
-  async invite(emailIn: string, role: Role, by: User): Promise<{ link: string; email: string; expires_at: Date }> {
+  async invite(ws: WorkspaceId, emailIn: string, role: Role, by: User): Promise<{ link: string; email: string; expires_at: Date }> {
     if (!this.cfg.localAccounts) throw new AccountError("Email and password accounts are turned off on this server (LOCAL_ACCOUNTS=off).");
     const email = normalEmail(emailIn);
     if (!isEmail(email)) throw new AccountError("Enter an email address, like sam@example.com.");
     if (role !== "admin" && role !== "member") throw new AccountError("The role must be admin or member.");
+    // any-workspace: accounts are global, and an email has at most one.
     const [taken] = await this.db`select 1 from users where provider = 'local' and subject = ${email}`;
     if (taken) throw new AccountError(`${email} already has an account. Make a reset link if they forgot the password.`);
     // A new invite for the same email replaces the old one, so only one link works.
-    await this.db`update account_links set used_at = now() where kind = 'invite' and email = ${email} and used_at is null`;
-    return this.makeLink("invite", email, role, null, by);
+    await this.db`update account_links set used_at = now() where workspace_id = ${ws} and kind = 'invite' and email = ${email} and used_at is null`;
+    return this.makeLink(ws, "invite", email, role, null, by);
   }
 
-  /** A one-time link for an existing email and password account to set a new password. */
-  async resetLink(userId: number, by: User | null): Promise<{ link: string; email: string; expires_at: Date }> {
-    const [u] = await this.db`select id, email from users where id = ${userId} and provider = 'local'`;
+  /** A one-time link for an email and password account of this workspace's people to set a new password. */
+  async resetLink(ws: WorkspaceId, userId: number, by: User | null): Promise<{ link: string; email: string; expires_at: Date }> {
+    const [u] = await this.db`
+      select u.id, u.email from users u join memberships m on m.user_id = u.id and m.workspace_id = ${ws}
+      where u.id = ${userId} and u.provider = 'local'`;
     if (!u) throw new AccountError("Only email and password accounts have passwords to reset.");
+    return this.makeResetLink(ws, Number(u.id), u.email, by);
+  }
+
+  private async makeResetLink(ws: WorkspaceId, userId: number, email: string, by: User | null) {
+    // any-workspace: a password belongs to the account, so a new reset link replaces any other, wherever it was made.
     await this.db`update account_links set used_at = now() where kind = 'reset' and user_id = ${userId} and used_at is null`;
-    return this.makeLink("reset", u.email, "member", Number(u.id), by);
+    return this.makeLink(ws, "reset", email, "member", userId, by);
   }
 
   /** For the command line (src/cli.ts): a reset link found by email. */
   async resetLinkFor(emailIn: string): Promise<{ link: string; email: string; expires_at: Date }> {
     const email = normalEmail(emailIn);
-    const [u] = await this.db`select id from users where provider = 'local' and subject = ${email}`;
+    // any-workspace: the server's own command line, for whoever runs the server.
+    const [u] = await this.db`select id, email from users where provider = 'local' and subject = ${email}`;
     if (!u) throw new AccountError(`No email and password account for ${email}.`);
-    return this.resetLink(Number(u.id), null);
+    return this.makeResetLink(FIRST_WORKSPACE, Number(u.id), u.email, null);
   }
 
-  private async makeLink(kind: LinkKind, email: string, role: Role, userId: number | null, by: User | null) {
+  private async makeLink(ws: WorkspaceId, kind: LinkKind, email: string, role: Role, userId: number | null, by: User | null) {
     const token = randomString(32);
     const expires = new Date(Date.now() + LINK_DAYS[kind] * 86400_000);
-    await this.db`insert into account_links (token_hash, kind, email, role, user_id, created_by, expires_at)
-                  values (${sha256(token)}, ${kind}, ${email}, ${role}, ${userId}, ${by?.id ?? null}, ${expires})`;
+    await this.db`insert into account_links (workspace_id, token_hash, kind, email, role, user_id, created_by, expires_at)
+                  values (${ws}, ${sha256(token)}, ${kind}, ${email}, ${role}, ${userId}, ${by?.id ?? null}, ${expires})`;
     const path = kind === "invite" ? "invite" : "reset";
     return { link: `${this.cfg.appUrl}/${path}/${token}`, email, expires_at: expires };
   }
 
   private async findLink(token: string, kind: LinkKind) {
     if (!/^[A-Za-z0-9]{20,64}$/.test(token)) return null;
+    // any-workspace: the link's token is the credential, and the link carries its workspace.
     const [l] = await this.db`
-      select l.id, l.kind, l.email, l.role, l.user_id, u.name from account_links l left join users u on u.id = l.user_id
+      select l.id, l.workspace_id, l.kind, l.email, l.role, l.user_id, u.name from account_links l left join users u on u.id = l.user_id
       where l.token_hash = ${sha256(token)} and l.kind = ${kind} and l.used_at is null and l.expires_at > now()`;
-    return l ? { id: Number(l.id), kind: l.kind as LinkKind, email: l.email as string, role: l.role as Role, userId: l.user_id ? Number(l.user_id) : null, name: (l.name as string | null) ?? null } : null;
+    return l ? { id: Number(l.id), ws: asWorkspace(l.workspace_id), kind: l.kind as LinkKind, email: l.email as string, role: l.role as Role, userId: l.user_id ? Number(l.user_id) : null, name: (l.name as string | null) ?? null } : null;
   }
 
   /** What an open invite or reset link is for, or null if it's unknown, used or expired. */
@@ -251,7 +267,7 @@ export class Accounts {
     const { name, password } = this.cleanInput({ ...input, email: l.email });
     const hash = await Bun.password.hash(password, HASH);
     const user = await this.db.begin(async (tx) => {
-      const used = await tx`update account_links set used_at = now() where id = ${l.id} and used_at is null returning id`;
+      const used = await tx`update account_links set used_at = now() where id = ${l.id} and workspace_id = ${l.ws} and used_at is null returning id`;
       if (!used.length) return null;
       const [u] = await tx`
         insert into users (provider, subject, login, name, email, password_hash, role)
@@ -259,6 +275,7 @@ export class Accounts {
         on conflict (provider, subject) do nothing
         returning id, login, name, avatar_url, provider, email, role`;
       if (!u) throw new AccountError(`${l.email} already has an account. Sign in instead.`);
+      await tx`insert into memberships (workspace_id, user_id, role) values (${l.ws}, ${u.id}, ${l.role})`;
       return u as UserRow;
     });
     if (!user) throw new AccountError("This invite link was just used. Sign in instead.");
@@ -274,7 +291,7 @@ export class Accounts {
     if (bad) throw new AccountError(bad);
     const hash = await Bun.password.hash(password, HASH);
     const user = await this.db.begin(async (tx) => {
-      const used = await tx`update account_links set used_at = now() where id = ${l.id} and used_at is null returning id`;
+      const used = await tx`update account_links set used_at = now() where id = ${l.id} and workspace_id = ${l.ws} and used_at is null returning id`;
       if (!used.length) return null;
       const [u] = await tx`update users set password_hash = ${hash} where id = ${l.userId} and provider = 'local'
                            returning id, login, name, avatar_url, provider, email, role`;
@@ -286,22 +303,30 @@ export class Accounts {
     return this.auth.withAdmin(user);
   }
 
-  async cancelInvite(id: number): Promise<void> {
-    await this.db`update account_links set used_at = now() where id = ${id} and kind = 'invite' and used_at is null`;
+  async cancelInvite(ws: WorkspaceId, id: number): Promise<void> {
+    await this.db`update account_links set used_at = now() where id = ${id} and workspace_id = ${ws} and kind = 'invite' and used_at is null`;
   }
 
-  async pendingInvites(): Promise<PendingInvite[]> {
+  async pendingInvites(ws: WorkspaceId): Promise<PendingInvite[]> {
     const rows = await this.db`
       select l.id::int as id, l.email, l.role, u.login as created_by, l.created_at, l.expires_at
       from account_links l left join users u on u.id = l.created_by
-      where l.kind = 'invite' and l.used_at is null and l.expires_at > now() order by l.created_at desc`;
+      where l.workspace_id = ${ws} and l.kind = 'invite' and l.used_at is null and l.expires_at > now() order by l.created_at desc`;
     return rows as unknown as PendingInvite[];
   }
 
-  /** Everyone who has an account or has signed in, admins first. */
-  async people(): Promise<Person[]> {
+  /** How many email and password accounts the server has, for the setup check. */
+  async localCount(): Promise<number> {
+    // any-workspace: a server-level count for the server's admin.
+    const [r] = await this.db`select count(*)::int as n from users where provider = 'local'`;
+    return r.n;
+  }
+
+  /** The workspace's people, admins first. */
+  async people(ws: WorkspaceId): Promise<Person[]> {
     const rows = (await this.db`
-      select id::int as id, login, name, avatar_url, provider, email, role, created_at, last_login_at from users order by id`) as unknown as (UserRow & {
+      select u.id::int as id, u.login, u.name, u.avatar_url, u.provider, u.email, u.role, u.created_at, u.last_login_at
+      from users u join memberships m on m.user_id = u.id and m.workspace_id = ${ws} order by u.id`) as unknown as (UserRow & {
       created_at: Date;
       last_login_at: Date;
     })[];

@@ -154,3 +154,38 @@ test("a released migration that was renamed is caught", async () => {
     await sql.close();
   });
 });
+
+test("a 0.9.0 database moves into workspace 1: every page, version, doc, agent, link and person, with their roles", async () => {
+  await withDatabase(async (url) => {
+    const sql = new SQL(url);
+    const all = loadMigrations();
+    await migrate(sql, all.slice(0, 6), "0.9.0");
+    await sql.unsafe(`
+      insert into users (provider, subject, login, role) values ('local', 'a@x.io', 'a@x.io', 'admin'), ('github', '7', 'octo', 'member');
+      insert into api_keys (label, key_hash, prefix, created_by) values ('claude-a', 'h1', 'oa_1', 1);
+      insert into artifacts (id, title, created_by_key) values ('page1', 'A page', 1);
+      insert into versions (artifact_id, version, entry, files, total_bytes) values ('page1', 1, 'index.html', '[]', 0);
+      insert into artifacts (id, kind, title) values ('doc1', 'doc', 'A doc');
+      insert into doc_states (artifact_id, state) values ('doc1', '\\x00');
+      insert into upload_tokens (id, key_id, expires_at) values ('t1', 1, now() + interval '1 hour');
+      insert into account_links (token_hash, kind, email, expires_at) values ('l1', 'invite', 'c@x.io', now() + interval '1 day');`);
+
+    expect((await migrate(sql, all, "0.10.0")).applied).toEqual(all.slice(6).map((m) => m.name));
+    expect(await sql`select user_id::int, workspace_id::int, role from memberships order by user_id`).toEqual([
+      { user_id: 1, workspace_id: 1, role: "admin" },
+      { user_id: 2, workspace_id: 1, role: "member" },
+    ]);
+    for (const table of ["artifacts", "versions", "doc_states", "api_keys", "upload_tokens", "account_links"]) {
+      expect({ table, rows: await sql.unsafe(`select distinct workspace_id::int as ws from ${table}`) }).toEqual({ table, rows: [{ ws: 1 }] });
+    }
+    // The release before still writes without knowing the column: what it adds lands in workspace 1.
+    await sql`insert into versions (artifact_id, version, entry, files, total_bytes) values ('page1', 2, 'index.html', '[]', 0)`;
+    await sql`insert into api_keys (label, key_hash, prefix) values ('claude-b', 'h2', 'oa_2')`;
+    expect((await sql`select workspace_id::int as ws from api_keys where label = 'claude-b'`)[0]).toEqual({ ws: 1 });
+    // A version can't sit in another workspace than its page.
+    const [w] = await sql`insert into workspaces (slug, name) values ('two', 'Two') returning id::int as id`;
+    expect(w.id).toBe(2);
+    await expect(sql`insert into versions (workspace_id, artifact_id, version, entry, files, total_bytes) values (2, 'page1', 3, 'index.html', '[]', 0)`).rejects.toThrow(/foreign key/);
+    await sql.close();
+  });
+});

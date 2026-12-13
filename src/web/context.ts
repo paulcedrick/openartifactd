@@ -7,6 +7,7 @@ import type { Db } from "../db.ts";
 import type { Updates } from "../updates.ts";
 import type { Installer } from "../installer.ts";
 import type { Storage } from "../storage.ts";
+import type { WorkspaceId, Workspaces } from "../workspaces.ts";
 
 /**
  * What the Hono app (src/app.tsx) hands to every UI request after its own middleware ran:
@@ -14,7 +15,9 @@ import type { Storage } from "../storage.ts";
  */
 export type UiContext = {
   user: User | null;
-  svc: { cfg: Config; db: Db; storage: Storage; artifacts: Artifacts; docs: Docs; auth: Auth; accounts: Accounts; updates: Updates; installer: Installer };
+  /** The workspace the signed-in person's session works in; null when nobody is signed in. */
+  ws: WorkspaceId | null;
+  svc: { cfg: Config; db: Db; storage: Storage; artifacts: Artifacts; docs: Docs; auth: Auth; accounts: Accounts; workspaces: Workspaces; updates: Updates; installer: Installer };
   /** A refused sign-in, shown once on the sign-in page. */
   loginError?: string;
   /** First-run setup, an invite or a password reset: forms that work before anyone is signed in. */

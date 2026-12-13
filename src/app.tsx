@@ -17,8 +17,10 @@ import { DocEditError, Docs, type Op, type SocketData } from "./docs.ts";
 import { fromForm, fromJson } from "./publish-input.ts";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AccountPage, Ui, UiContext } from "./web/context.ts";
+import type { WorkspaceId } from "./workspaces.ts";
 
-type Env = { Variables: { user: User | null } };
+/** The signed-in person, and the workspace their session works in (null when nobody is signed in). */
+type Env = { Variables: { user: User | null; ws: WorkspaceId | null } };
 
 const randomName = () => randomString(20);
 
@@ -39,6 +41,7 @@ export function createApp(
   const artifacts = new Artifacts(db, storage, cfg.maxUploadBytes);
   const docs = deps.docs ?? new Docs(db, storage, artifacts);
   const auth = new Auth(db, cfg);
+  const workspaces = auth.workspaces;
   const accounts = new Accounts(db, cfg, auth, deps.log);
   const uploads = new Uploads(db);
   const mcp = new McpServer({
@@ -71,7 +74,7 @@ export function createApp(
   const updates = deps.updates ?? new Updates(cfg.updates, cfg.version);
   // Asks the updater service to install a release. Tests pass one that talks to a pretend updater.
   const installer = deps.installer ?? new Installer(cfg.updater, updates);
-  const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, auth, accounts, updates, installer };
+  const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, auth, accounts, workspaces, updates, installer };
   const LOGIN_ERROR = "oa_login_error";
 
   // ---------- content host: CONTENT_HOST ----------
@@ -101,6 +104,7 @@ export function createApp(
     if (version === null) return c.text(`This link has expired. Open the artifact again from ${cfg.appUrl}.`, 403);
     let path = decodeURIComponent(m[2]!);
     if (path === "" || path.endsWith("/")) {
+      // any-workspace: the signed view token in the path is the permission, for this one page and version.
       const [v] = await db`select entry from versions where artifact_id = ${id} and version = ${version}`;
       if (!v) return c.text("Not found", 404);
       path = path === "" ? v.entry : path + "index.html";
@@ -135,6 +139,7 @@ export function createApp(
   app.get("/healthz", async (c) => {
     // The updater and monitoring read the version from here to tell which release is running, and the schema
     // (highest migration in the database) to tell whether its migrations ran.
+    // any-workspace: the schema is the server's.
     const [{ schema }] = await db`select coalesce(max(id), 0)::int as schema from schema_migrations`;
     return c.json({ status: "ok", version: cfg.version, schema });
   });
@@ -157,7 +162,9 @@ export function createApp(
     // background (same-site included, e.g. from a sibling subdomain) gets no session, whatever the browser attached.
     const fetchSite = c.req.header("sec-fetch-site");
     const background = (fetchSite === "same-site" || fetchSite === "cross-site") && c.req.header("sec-fetch-mode") !== "navigate";
-    c.set("user", background ? null : await auth.userFromSession(c));
+    const session = background ? null : await auth.sessionFromRequest(c);
+    c.set("user", session?.user ?? null);
+    c.set("ws", session?.ws ?? null);
     // Session-authenticated writes must come from our own pages.
     if (c.req.method !== "GET" && c.req.method !== "HEAD" && (c.get("user") || accountForm(c.req.path)) && !c.req.header("authorization")) {
       const origin = c.req.header("origin");
@@ -287,12 +294,14 @@ export function createApp(
   });
 
   // ----- API (API key or session) -----
-  async function actorFor(c: Context<Env>): Promise<Actor | null> {
+  /** Who is asking, and the workspace they act in: an agent's key's, or the session's. */
+  async function actorFor(c: Context<Env>): Promise<{ ws: WorkspaceId; actor: Actor } | null> {
     const key = await auth.keyFromRequest(c);
-    if (key) return { keyId: key.id };
+    if (key) return { ws: key.ws, actor: { keyId: key.id } };
     if (c.req.header("authorization")) return null; // a bad key never falls back to the cookie
     const user = c.get("user");
-    return user ? { userId: user.id } : null;
+    const ws = c.get("ws");
+    return user && ws !== null ? { ws, actor: { userId: user.id } } : null;
   }
   const unauthorized = (c: Context) =>
     c.json(
@@ -348,14 +357,14 @@ export function createApp(
   });
 
   async function publishFromRequest(c: Context<Env>, id?: string) {
-    const actor = await actorFor(c);
-    if (!actor) return unauthorized(c);
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
     const big = tooLarge(c);
     if (big) return big;
     try {
       const input = await readInput(c);
       if (id) input.id = id;
-      const r = await artifacts.publish(input, actor);
+      const r = await artifacts.publish(who.ws, input, who.actor);
       return c.json({ id: r.id, version: r.version, url: `${cfg.appUrl}/a/${r.id}` }, r.created ? 201 : 200);
     } catch (e) {
       return publishError(c, e);
@@ -377,7 +386,7 @@ export function createApp(
       if (input.project === undefined && m.project !== undefined) input.project = m.project;
       input.tags ??= m.tags;
       input.note ||= m.note ?? null;
-      const r = await artifacts.publish(input, claim.actor);
+      const r = await artifacts.publish(claim.ws, input, claim.actor);
       return c.json({ id: r.id, version: r.version, url: `${cfg.appUrl}/a/${r.id}` }, r.created ? 201 : 200);
     } catch (e) {
       await uploads.release(token); // a refused upload can be fixed and sent again with the same link
@@ -407,20 +416,23 @@ export function createApp(
   app.post("/api/artifacts", (c) => publishFromRequest(c));
   app.post("/api/artifacts/:id/versions", (c) => publishFromRequest(c, c.req.param("id")));
   app.get("/api/artifacts", async (c) => {
-    if (!(await actorFor(c))) return unauthorized(c);
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
     const q = c.req.query();
     const kind = q.kind === "doc" || q.kind === "page" ? q.kind : undefined;
-    const rows = await artifacts.list({ q: q.q, project: q.project, agent: q.agent, tag: q.tag, kind, limit: Number(q.limit ?? 50), sort: q.sort === "relevance" ? "relevance" : undefined });
+    const rows = await artifacts.list(who.ws, { q: q.q, project: q.project, agent: q.agent, tag: q.tag, kind, limit: Number(q.limit ?? 50), sort: q.sort === "relevance" ? "relevance" : undefined });
     return c.json({ artifacts: rows.map(view) });
   });
   app.get("/api/projects", async (c) => {
-    if (!(await actorFor(c))) return unauthorized(c);
-    const rows = await artifacts.projectSummaries();
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
+    const rows = await artifacts.projectSummaries(who.ws);
     return c.json({ projects: rows.map((p) => ({ name: p.name, pages: p.pages, versions: p.versions, updated_at: p.updated_at, agents: p.agents })) });
   });
   app.get("/api/artifacts/:id", async (c) => {
-    if (!(await actorFor(c))) return unauthorized(c);
-    const a = await artifacts.get(c.req.param("id"));
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
+    const a = await artifacts.get(who.ws, c.req.param("id"));
     if (!a) return c.json({ error: "Not found" }, 404);
     return c.json({
       ...view(a),
@@ -433,14 +445,15 @@ export function createApp(
     if (e instanceof DocEditError) return c.json({ error: e.message, ...(e.block ? { block: e.block } : {}) }, e.block ? 409 : 400);
     return publishError(c, e);
   };
-  const isDoc = async (id: string) => (await db`select 1 from artifacts where id = ${id.toLowerCase()} and kind = 'doc'`).length > 0;
+  const isDoc = async (ws: WorkspaceId, id: string) => (await db`select 1 from artifacts where id = ${id.toLowerCase()} and workspace_id = ${ws} and kind = 'doc'`).length > 0;
   app.post("/api/docs", async (c) => {
-    const actor = await actorFor(c);
-    if (!actor) return unauthorized(c);
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
     try {
       const b = (await c.req.json()) as Record<string, unknown>;
       const str = (v: unknown) => (typeof v === "string" ? v : undefined);
       const r = await docs.create(
+        who.ws,
         {
           title: str(b.title),
           markdown: str(b.markdown),
@@ -448,7 +461,7 @@ export function createApp(
           tags: Array.isArray(b.tags) ? b.tags.map(String) : typeof b.tags === "string" ? b.tags.split(",") : undefined,
           note: str(b.note) ?? null,
         },
-        actor,
+        who.actor,
       );
       return c.json({ id: r.id, version: r.version, url: `${cfg.appUrl}/a/${r.id}` }, 201);
     } catch (e) {
@@ -456,42 +469,43 @@ export function createApp(
     }
   });
   app.get("/api/docs/:id", async (c) => {
-    if (!(await actorFor(c))) return unauthorized(c);
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
     const id = c.req.param("id");
-    if (!(await isDoc(id))) return c.json({ error: `No doc with id ${id}.` }, 404);
-    return c.json(await docs.read(id));
+    if (!(await isDoc(who.ws, id))) return c.json({ error: `No doc with id ${id}.` }, 404);
+    return c.json(await docs.read(who.ws, id));
   });
   app.post("/api/docs/:id/edits", async (c) => {
-    const actor = await actorFor(c);
-    if (!actor) return unauthorized(c);
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
     const id = c.req.param("id");
-    if (!(await isDoc(id))) return c.json({ error: `No doc with id ${id}.` }, 404);
+    if (!(await isDoc(who.ws, id))) return c.json({ error: `No doc with id ${id}.` }, 404);
     try {
       const b = (await c.req.json()) as { ops?: Op[]; note?: string };
-      const r = await docs.edit(id, b.ops ?? [], actor, b.note);
+      const r = await docs.edit(who.ws, id, b.ops ?? [], who.actor, b.note);
       return c.json({ id: id.toLowerCase(), version: r.version, rev: r.rev, url: `${cfg.appUrl}/a/${id.toLowerCase()}` });
     } catch (e) {
       return docError(c, e);
     }
   });
   app.post("/api/docs/:id/save", async (c) => {
-    const actor = await actorFor(c);
-    if (!actor) return unauthorized(c);
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
     const id = c.req.param("id");
-    if (!(await isDoc(id))) return c.json({ error: `No doc with id ${id}.` }, 404);
+    if (!(await isDoc(who.ws, id))) return c.json({ error: `No doc with id ${id}.` }, 404);
     const b = (await c.req.json().catch(() => ({}))) as { note?: string };
-    const r = await docs.saveVersion(id, actor, typeof b.note === "string" ? b.note : null);
+    const r = await docs.saveVersion(who.ws, id, who.actor, typeof b.note === "string" ? b.note : null);
     return r ? c.json({ version: r.version }) : c.json({ version: null, message: "Nothing changed since the last version." });
   });
 
   /** A doc route for agents and people: checks who is asking and that the id is a doc, and turns errors into replies. */
-  const docRoute = (run: (c: Context<Env>, id: string, actor: Actor) => Promise<Response>) => async (c: Context<Env>) => {
-    const actor = await actorFor(c);
-    if (!actor) return unauthorized(c);
+  const docRoute = (run: (c: Context<Env>, ws: WorkspaceId, id: string, actor: Actor) => Promise<Response>) => async (c: Context<Env>) => {
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
     const id = c.req.param("id")!.toLowerCase();
-    if (!(await isDoc(id))) return c.json({ error: `No doc with id ${id}.` }, 404);
+    if (!(await isDoc(who.ws, id))) return c.json({ error: `No doc with id ${id}.` }, 404);
     try {
-      return await run(c, id, actor);
+      return await run(c, who.ws, id, who.actor);
     } catch (e) {
       return docError(c, e);
     }
@@ -499,25 +513,25 @@ export function createApp(
   const body = async (c: Context<Env>) => ((await c.req.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
 
   // Comments: threads on words in the doc, the same ones people make in the editor.
-  app.get("/api/docs/:id/comments", docRoute(async (c, id) => c.json({ threads: await docs.comments(id, { resolved: c.req.query("resolved") === "1" }) })));
+  app.get("/api/docs/:id/comments", docRoute(async (c, ws, id) => c.json({ threads: await docs.comments(ws, id, { resolved: c.req.query("resolved") === "1" }) })));
   app.post(
     "/api/docs/:id/comments",
-    docRoute(async (c, id, actor) => {
+    docRoute(async (c, ws, id, actor) => {
       const b = await body(c);
-      return c.json(await docs.comment(id, { block: String(b.block ?? ""), quote: typeof b.quote === "string" ? b.quote : undefined, markdown: String(b.markdown ?? "") }, actor), 201);
+      return c.json(await docs.comment(ws, id, { block: String(b.block ?? ""), quote: typeof b.quote === "string" ? b.quote : undefined, markdown: String(b.markdown ?? "") }, actor), 201);
     }),
   );
   app.post(
     "/api/docs/:id/comments/:thread/replies",
-    docRoute(async (c, id, actor) => {
-      await docs.reply(id, c.req.param("thread")!, String((await body(c)).markdown ?? ""), actor);
+    docRoute(async (c, ws, id, actor) => {
+      await docs.reply(ws, id, c.req.param("thread")!, String((await body(c)).markdown ?? ""), actor);
       return c.json({ ok: true }, 201);
     }),
   );
   app.post(
     "/api/docs/:id/comments/:thread/resolve",
-    docRoute(async (c, id, actor) => {
-      await docs.resolve(id, c.req.param("thread")!, (await body(c)).resolved !== false, actor);
+    docRoute(async (c, ws, id, actor) => {
+      await docs.resolve(ws, id, c.req.param("thread")!, (await body(c)).resolved !== false, actor);
       return c.json({ ok: true });
     }),
   );
@@ -525,10 +539,10 @@ export function createApp(
   // History: an old version back as the live doc.
   app.post(
     "/api/docs/:id/restore",
-    docRoute(async (c, id, actor) => {
+    docRoute(async (c, ws, id, actor) => {
       const v = Number((await body(c)).version);
       if (!Number.isInteger(v) || v < 1) return c.json({ error: "Say which `version` to restore." }, 400);
-      const r = await docs.restore(id, v, actor);
+      const r = await docs.restore(ws, id, v, actor);
       return c.json({ version: r.version, url: `${cfg.appUrl}/a/${id}` });
     }),
   );
@@ -536,11 +550,11 @@ export function createApp(
   // Export: a version (or the live doc) as Markdown, to download.
   app.get(
     "/api/docs/:id/export.md",
-    docRoute(async (c, id) => {
+    docRoute(async (c, ws, id) => {
       const q = Number(c.req.query("v"));
-      const [a] = await db`select title, latest_version from artifacts where id = ${id}`;
+      const [a] = await db`select title, latest_version from artifacts where id = ${id} and workspace_id = ${ws}`;
       const v = Number.isInteger(q) && q >= 1 && q <= a.latest_version ? q : null;
-      const md = v ? new TextDecoder().decode((await storage.get(fileKey(id, v, "index.md"))) ?? new Uint8Array()) : (await docs.read(id)).markdown + "\n";
+      const md = v ? new TextDecoder().decode((await storage.get(fileKey(id, v, "index.md"))) ?? new Uint8Array()) : (await docs.read(ws, id)).markdown + "\n";
       const name = (String(a.title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "doc") + (v ? `-v${v}` : "") + ".md";
       return c.body(md, 200, { "content-type": "text/markdown; charset=utf-8", "content-disposition": `attachment; filename="${name}"` });
     }),
@@ -549,9 +563,12 @@ export function createApp(
   // Images in docs: uploaded from the editor, shown only to signed-in people, from this host.
   const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
   app.post("/api/docs/:id/files", async (c) => {
-    if (!c.get("user") || c.req.header("authorization")) return c.json({ error: "Sign in to add images." }, 401);
+    const user = c.get("user");
+    if (!user || c.req.header("authorization")) return c.json({ error: "Sign in to add images." }, 401);
     const id = c.req.param("id").toLowerCase();
-    if (!(await isDoc(id))) return c.json({ error: `No doc with id ${id}.` }, 404);
+    // The doc's own workspace, if this person is in it.
+    const ws = await workspaces.forPage(user.id, id);
+    if (ws === null || !(await isDoc(ws, id))) return c.json({ error: `No doc with id ${id}.` }, 404);
     const big = tooLarge(c);
     if (big) return big;
     const form = await c.req.formData().catch(() => null);
@@ -566,10 +583,13 @@ export function createApp(
     return c.json({ url: `${cfg.appUrl}/docs/${id}/files/${name}` }, 201);
   });
   app.get("/docs/:id/files/:name", async (c) => {
-    if (!c.get("user")) return c.text("Sign in to see this image.", 401);
+    const user = c.get("user");
+    if (!user) return c.text("Sign in to see this image.", 401);
     const { id, name } = c.req.param();
     const m = name.match(/^[A-Za-z0-9]{20}\.(png|jpg|gif|webp)$/);
     if (!m || !/^[a-z][a-z0-9]{0,62}$/.test(id)) return c.text("Not found", 404);
+    // Only for people in the doc's workspace; to anyone else the image doesn't exist.
+    if ((await workspaces.forPage(user.id, id)) === null) return c.text("Not found", 404);
     const data = await storage.get(`a/${id}/files/${name}`);
     if (!data) return c.text("Not found", 404);
     return c.body(data as Uint8Array<ArrayBuffer>, 200, {
@@ -591,10 +611,12 @@ export function createApp(
       return server.upgrade(c.req.raw, { data: { kind: "probe" } }) ? new Response(null) : c.text("Expected a WebSocket.", 426);
     }
     const id = c.req.param("id").toLowerCase();
-    if (!(await isDoc(id))) return c.text("Not found", 404);
+    // The doc's own workspace, if this person is in it.
+    const ws = await workspaces.forPage(user.id, id);
+    if (ws === null || !(await isDoc(ws, id))) return c.text("Not found", 404);
     const server = (c.env as { upgrade?: (req: Request, o: { data: SocketData }) => boolean } | undefined) ?? undefined;
     if (!server?.upgrade) return c.text("Live editing needs the Bun server.", 426);
-    const data: SocketData = { kind: "doc", id, userId: user.id, login: user.login, canEdit: true };
+    const data: SocketData = { kind: "doc", ws, id, userId: user.id, login: user.login, canEdit: true };
     // After a successful upgrade Bun ignores the response.
     return server.upgrade(c.req.raw, { data }) ? new Response(null) : c.text("Expected a WebSocket.", 426);
   });
@@ -644,12 +666,13 @@ export function createApp(
     if ("page" in checked) return consent(c, { error: checked.page }, 400);
     if ("redirect" in checked) return c.redirect(checked.redirect);
     const user = c.get("user");
-    if (!user) return loginRedirect(c);
+    const ws = c.get("ws");
+    if (!user || ws === null) return loginRedirect(c);
     const req = checked.ok;
     return consent(c, {
       client: appName(req.client.name),
       redirectHost: new URL(req.redirectUri).host || req.redirectUri,
-      agent: await auth.oauth.suggestAgent(user, req.client),
+      agent: await auth.oauth.suggestAgent(ws, user, req.client),
       fields: consentFields(req, user),
     });
   });
@@ -664,7 +687,8 @@ export function createApp(
   };
   app.post("/oauth/authorize", async (c) => {
     const user = c.get("user");
-    if (!user) return loginRedirect(c);
+    const ws = c.get("ws");
+    if (!user || ws === null) return loginRedirect(c);
     const form = Object.fromEntries(Object.entries(await c.req.parseBody()).map(([k, v]) => [k, typeof v === "string" ? v : undefined]));
     const checked = await auth.oauth.check(form);
     if ("page" in checked) return consent(c, { error: checked.page }, 400);
@@ -673,7 +697,8 @@ export function createApp(
     if (checkViewToken(cfg.secret, `oauth-${user.id}-${req.client.id}-${req.challenge}`, form.csrf ?? "") !== 0)
       return consent(c, { error: "This page was open too long, or came from somewhere else. Start the sign-in again from your app." }, 403);
     if (form.decision !== "allow") return c.redirect(auth.oauth.deny(req));
-    const r = await auth.oauth.approve(user, req, form.agent ?? "");
+    // The agent works in the workspace the person is in now.
+    const r = await auth.oauth.approve(ws, user, req, form.agent ?? "");
     if ("error" in r)
       return consent(c, { error: r.error, client: appName(req.client.name), redirectHost: new URL(req.redirectUri).host || req.redirectUri, agent: form.agent ?? "", fields: consentFields(req, user) }, 400);
     return c.redirect(r.redirect);
@@ -689,7 +714,7 @@ export function createApp(
     } catch {
       return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
     }
-    const out = await mcp.handle(body, { keyId: key.id });
+    const out = await mcp.handle(body, key.ws, { keyId: key.id });
     return out === null ? c.body(null, 202) : c.json(out);
   });
   app.on(["GET", "DELETE"], "/mcp", (c) => c.body(null, 405, { allow: "POST" }));
@@ -698,7 +723,7 @@ export function createApp(
   /** Hands the request to the UI with the user and services; `status` overrides the page's own. */
   async function toUi(c: Context<Env>, extra: Partial<UiContext> = {}, status?: number) {
     if (!web) return c.text("Not found", 404);
-    const res = await web.ui(c.req.raw, { user: c.get("user"), svc, ...extra });
+    const res = await web.ui(c.req.raw, { user: c.get("user"), ws: c.get("ws"), svc, ...extra });
     // A copy with headers we can add to (cookies set on `c` above, and the security headers below).
     const out = new Response(res.body, { status: status ?? res.status, statusText: res.statusText, headers: new Headers(res.headers) });
     for (const cookie of c.res.headers.getSetCookie()) out.headers.append("set-cookie", cookie);

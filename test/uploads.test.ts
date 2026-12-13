@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { INLINE_LIMIT } from "../src/mcp.ts";
 import { contentHost, setup } from "./helpers.ts";
+import { FIRST_WORKSPACE as W1 } from "../src/workspaces.ts";
 
 type Text = { text: string }[];
 
@@ -85,7 +86,7 @@ test("a refused upload keeps the link usable; bad ids, expiry and revoked keys a
 
   const revoked = await client.callTool({ name: "start_upload", arguments: { title: "Revoked" } });
   const [k] = await db`select id from api_keys where label = 'claude-yuki'`;
-  await auth.revokeKey(Number(k.id));
+  await auth.revokeKey(W1, Number(k.id));
   expect((await req(uploadPath(revoked.structuredContent), form({ "index.html": "<h1>x</h1>" }))).status).toBe(404);
 });
 

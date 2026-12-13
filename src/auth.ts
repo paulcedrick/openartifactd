@@ -5,6 +5,7 @@ import type { Config } from "./config.ts";
 import type { Db } from "./db.ts";
 import { newApiKey, randomString, sha256 } from "./crypto.ts";
 import { OAuth } from "./oauth.ts";
+import { asWorkspace, FIRST_WORKSPACE, Workspaces, type WorkspaceId } from "./workspaces.ts";
 
 export type User = {
   id: number;
@@ -15,7 +16,8 @@ export type User = {
   admin: boolean;
 };
 export type UserRow = Omit<User, "admin"> & { provider: string; email: string | null; role: string };
-export type ApiKey = { id: number; label: string };
+/** An agent: a pasted key or a sign-in, always inside one workspace. */
+export type ApiKey = { id: number; label: string; ws: WorkspaceId };
 export type ProviderId = "github" | "oidc";
 /** Who someone is at their sign-in provider. */
 export type Identity = {
@@ -56,12 +58,14 @@ export class Auth {
 
   /** MCP sign-in: the app's own OAuth server, for MCP clients such as Claude Code. */
   readonly oauth: OAuth;
+  readonly workspaces: Workspaces;
 
   constructor(
     private db: Db,
     private cfg: Config,
   ) {
     this.oauth = new OAuth(db, cfg);
+    this.workspaces = new Workspaces(db);
   }
 
   /**
@@ -80,6 +84,7 @@ export class Auth {
       admin = list.some((e) => e === login || e === `${provider}:${login}` || (e.includes("@") && !!email && e === email.toLowerCase()));
     } else {
       if (this.firstUserId === undefined) {
+        // any-workspace: server admins are a server-level role (updates, the setup check).
         const [first] = await this.db`select id::int as id from users order by id limit 1`;
         this.firstUserId = first?.id;
       }
@@ -109,7 +114,8 @@ export class Auth {
     setCookie(c, sessionCookie(this.cfg), token, { httpOnly: true, secure: secure(this.cfg), sameSite: "Lax", path: "/", expires });
   }
 
-  async userFromSession(c: Context): Promise<User | null> {
+  /** The signed-in person and the workspace they're working in. */
+  async sessionFromRequest(c: Context): Promise<{ user: User; ws: WorkspaceId } | null> {
     const name = sessionCookie(this.cfg);
     let token = getCookie(c, name);
     // Sessions from before 0.7.0 used the plain name over https too. Move them to the new cookie, once, so nobody
@@ -118,15 +124,16 @@ export class Auth {
     token ??= legacy;
     if (!token) return null;
     const [u] = await this.db`
-      select u.id, u.login, u.name, u.avatar_url, u.provider, u.email, u.role, s.expires_at from sessions s join users u on u.id = s.user_id
+      select u.id, u.login, u.name, u.avatar_url, u.provider, u.email, u.role, s.expires_at, s.active_workspace_id from sessions s join users u on u.id = s.user_id
       where s.id = ${sha256(token)} and s.expires_at > now()`;
     if (legacy) {
       deleteCookie(c, LEGACY_SESSION_COOKIE, { path: "/" });
       if (u) this.setSessionCookie(c, legacy, new Date(u.expires_at));
     }
     if (!u) return null;
-    const { expires_at: _, ...user } = u;
-    return this.withAdmin(user as UserRow);
+    const { expires_at: _, active_workspace_id: active, ...user } = u;
+    const ws = await this.workspaces.forPerson(Number(u.id), active === null ? null : Number(active));
+    return { user: await this.withAdmin(user as UserRow), ws };
   }
 
   async logout(c: Context): Promise<void> {
@@ -143,6 +150,9 @@ export class Auth {
       on conflict (provider, subject) do update set login = excluded.login, name = excluded.name,
         email = excluded.email, avatar_url = excluded.avatar_url, last_login_at = now()
       returning id, login, name, avatar_url, provider, email, role`;
+    // Everyone who may sign in belongs to the first workspace; someone already in a workspace stays where they are.
+    await this.db`insert into memberships (workspace_id, user_id)
+                  select ${FIRST_WORKSPACE}, ${u.id} where not exists (select 1 from memberships where user_id = ${u.id})`;
     return this.withAdmin(u as UserRow);
   }
 
@@ -154,20 +164,21 @@ export class Auth {
     if (!m) return null;
     // Access tokens from MCP sign-in act as the agent that signed in.
     if (m[1]!.startsWith("oat_")) return this.oauth.keyFromToken(m[1]!);
+    // any-workspace: finds the key by its secret; the key then says which workspace the request is in.
     const [k] = await this.db`
       update api_keys set last_used_at = now()
       where key_hash = ${sha256(m[1]!)} and revoked_at is null
-      returning id, label`;
-    return (k as ApiKey) ?? null;
+      returning id, label, workspace_id`;
+    return k ? { id: Number(k.id), label: k.label, ws: asWorkspace(k.workspace_id) } : null;
   }
 
-  async createKey(label: string, userId: number | null): Promise<{ key: string; label: string }> {
+  async createKey(ws: WorkspaceId, label: string, userId: number | null): Promise<{ key: string; label: string }> {
     const clean = label.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
     if (!clean) throw new Error("Give the key a name, like claude-code-yuki.");
     const key = newApiKey();
     try {
-      await this.db`insert into api_keys (label, key_hash, prefix, created_by)
-                    values (${clean}, ${sha256(key)}, ${key.slice(0, 10)}, ${userId})`;
+      await this.db`insert into api_keys (workspace_id, label, key_hash, prefix, created_by)
+                    values (${ws}, ${clean}, ${sha256(key)}, ${key.slice(0, 10)}, ${userId})`;
     } catch (e) {
       if (String((e as Error).message).includes("unique")) throw new Error(`A key named ${clean} already exists.`);
       throw e;
@@ -175,15 +186,18 @@ export class Auth {
     return { key, label: clean };
   }
 
-  listKeys() {
+  listKeys(ws: WorkspaceId) {
     return this.db`
       select k.id, k.label, k.prefix, k.created_at, k.last_used_at, k.revoked_at, u.login as created_by, k.signed_in_from
-      from api_keys k left join users u on u.id = k.created_by order by k.revoked_at nulls first, k.label`;
+      from api_keys k left join users u on u.id = k.created_by where k.workspace_id = ${ws} order by k.revoked_at nulls first, k.label`;
   }
 
-  async revokeKey(id: number): Promise<void> {
-    await this.db`update api_keys set revoked_at = now() where id = ${id} and revoked_at is null`;
+  /** Revokes a key of this workspace. A key of another workspace is left alone, as if it didn't exist. */
+  async revokeKey(ws: WorkspaceId, id: number): Promise<void> {
+    const revoked = await this.db`update api_keys set revoked_at = now() where id = ${id} and workspace_id = ${ws} and revoked_at is null returning id`;
+    if (!revoked.length) return;
     // Its sign-ins end too. (Lookups check revoked_at as well; this just tidies up.)
+    // any-workspace: the key was found in this workspace just above.
     await this.db`delete from oauth_tokens where key_id = ${id}`;
   }
 

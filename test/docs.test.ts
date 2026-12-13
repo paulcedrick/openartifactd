@@ -11,6 +11,7 @@ import { Docs } from "../src/docs.ts";
 import { Artifacts } from "../src/artifacts.ts";
 import { makeStorage } from "../src/storage.ts";
 import { FRAGMENT, readBlocks } from "../src/doc-blocks.ts";
+import { FIRST_WORKSPACE as W1 } from "../src/workspaces.ts";
 
 const PLAN = "# Q1 plan\n\nGoals for the quarter, written so the team can see them.\n\nShip docs to every team by March 31.\n\nRisks are listed below.\n";
 
@@ -95,7 +96,7 @@ test("an edit on a block someone changed since the agent read it is refused, and
   const d = await read();
   const ship = d.blocks[2]!;
   // A person types into that block (as the browser would, through the live doc).
-  const room = await app.docs.open(id);
+  const room = await app.docs.open(W1, id);
   const text = (((room.doc.getXmlFragment(FRAGMENT).get(0) as Y.XmlElement).get(2) as Y.XmlElement).get(0) as Y.XmlElement).get(0) as Y.XmlText;
   text.insert(text.length, " Maybe sooner.");
 
@@ -258,7 +259,7 @@ test("live: a person types while an agent edits; both are kept, saved, and becom
   expect(v.published_by_user).not.toBeNull();
   expect(await docs.sweep()).toBe(0);
   want = want.replace("(draft)", "(draft)!").replace("# Q1 plan", "# Q1 plan (team)");
-  expect((await docs.read(ctx.id)).markdown).toBe(want);
+  expect((await docs.read(W1, ctx.id)).markdown).toBe(want);
   expect(await Bun.file(`${ctx.cfg.storage.kind === "fs" ? ctx.cfg.storage.dir : ""}/a/${ctx.id}/v3/index.md`).text()).toBe(want + "\n");
   await docs.close();
 });
@@ -268,7 +269,7 @@ test("Save version: people's edits become a version on request, and only when so
   const cookie = await ctx.session("yuki");
   const save = () => ctx.req(`/api/docs/${ctx.id}/save`, { method: "POST", headers: { cookie, origin: APP, "content-type": "application/json" }, body: JSON.stringify({ note: "Reviewed" }) });
   expect(((await (await save()).json()) as { version: number | null }).version).toBeNull();
-  const room = await ctx.app.docs.open(ctx.id);
+  const room = await ctx.app.docs.open(W1, ctx.id);
   const t = (((room.doc.getXmlFragment(FRAGMENT).get(0) as Y.XmlElement).get(1) as Y.XmlElement).get(0) as Y.XmlElement).get(0) as Y.XmlText;
   t.insert(0, "New: ");
   expect(((await (await save()).json()) as { version: number }).version).toBe(2);
@@ -351,7 +352,7 @@ test("comments: agents add, list, reply and resolve threads that people see in t
   const ydoc = new Y.Doc();
   updateYFragment(ydoc, ydoc.getXmlFragment("x"), editor.pmSchema.node("paragraph", null, [editor.pmSchema.text("hi", [mark])]), { mapping: new Map(), isOMark: new Map() });
   const editorKey = Object.keys((ydoc.getXmlFragment("x").get(0) as Y.XmlText).toDelta()[0].attributes);
-  const r = await ctx.app.docs.open(ctx.id);
+  const r = await ctx.app.docs.open(W1, ctx.id);
   const ours = (r.doc.getXmlFragment(FRAGMENT).toArray() as Y.XmlElement[])
     .flatMap((g) => g.toArray() as Y.XmlElement[])
     .flatMap((c) => ((c.get(0) as Y.XmlElement).get(0) as Y.XmlText).toDelta() as { attributes?: Record<string, unknown> }[])
