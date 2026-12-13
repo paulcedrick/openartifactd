@@ -206,7 +206,7 @@ export class OAuth {
 
   /** The agent name the consent page suggests: one this person already signed in as from this app, or a free one. */
   async suggestAgent(ws: WorkspaceId, user: User, client: Client): Promise<string> {
-    const [prev] = await this.db`
+    const [prev] = await this.db.in(ws)`
       select label from api_keys
       where workspace_id = ${ws} and created_by = ${user.id} and revoked_at is null and signed_in_from = ${appName(client.name)}
       order by last_used_at desc nulls last limit 1`;
@@ -214,7 +214,7 @@ export class OAuth {
     const base = agentLabel(`${appName(client.name)}-${user.login}`) || agentLabel(`agent-${user.login}`);
     for (let i = 1; ; i++) {
       const label = i === 1 ? base : `${base}-${i}`;
-      const [k] = await this.db`select created_by, revoked_at from api_keys where workspace_id = ${ws} and label = ${label}`;
+      const [k] = await this.db.in(ws)`select created_by, revoked_at from api_keys where workspace_id = ${ws} and label = ${label}`;
       if (!k || (k.revoked_at === null && Number(k.created_by) === Number(user.id))) return label;
     }
   }
@@ -227,7 +227,7 @@ export class OAuth {
     const label = agentLabel(name);
     if (!label) return { error: "Give the agent a name, like claude-code-yuki." };
     // Agent names are unique inside a workspace; an agent of another workspace is never reused.
-    const [k] = await this.db`select id, created_by, revoked_at from api_keys where workspace_id = ${ws} and label = ${label}`;
+    const [k] = await this.db.in(ws)`select id, created_by, revoked_at from api_keys where workspace_id = ${ws} and label = ${label}`;
     let keyId: number;
     if (k) {
       if (k.revoked_at !== null) return { error: `The agent ${label} was revoked. Pick another name.` };
@@ -236,7 +236,7 @@ export class OAuth {
     } else {
       try {
         // No key to paste: the hash is of a value nobody ever sees, so only sign-in tokens can act as this agent.
-        const [row] = await this.db`
+        const [row] = await this.db.in(ws)`
           insert into api_keys (workspace_id, label, key_hash, prefix, created_by, signed_in_from)
           values (${ws}, ${label}, ${sha256(randomString(48))}, ${"signed-in"}, ${user.id}, ${appName(req.client.name)})
           returning id`;
@@ -301,7 +301,7 @@ export class OAuth {
 
   private async agentActive(keyId: number) {
     // any-workspace: the key a code or token was issued to; it keeps its own workspace.
-    const [k] = await this.db`select 1 from api_keys where id = ${keyId} and revoked_at is null`;
+    const [k] = await this.db.any`select 1 from api_keys where id = ${keyId} and revoked_at is null`;
     return !!k;
   }
 
@@ -326,7 +326,7 @@ export class OAuth {
   /** The agent an access token acts as, if it's current and the agent isn't revoked. */
   async keyFromToken(token: string): Promise<ApiKey | null> {
     // any-workspace: finds the agent by its token's secret; the agent says which workspace the request is in.
-    const [k] = await this.db`
+    const [k] = await this.db.any`
       update api_keys k set last_used_at = now()
       from oauth_tokens t
       where t.access_hash = ${sha256(token)} and t.access_expires_at > now() and t.key_id = k.id and k.revoked_at is null

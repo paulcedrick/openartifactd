@@ -321,18 +321,29 @@ test("a server from before workspaces: everyone and everything is in workspace 1
 /** Tables whose rows belong to a workspace. */
 const WORKSPACE_TABLES = ["artifacts", "versions", "doc_states", "api_keys", "upload_tokens", "account_links", "memberships", "doc_files"];
 
-/** Every SQL template (db`…`, tx`…`) in the app's source, with where it starts and the comment lines just above it. */
-function sqlTemplates(): { at: string; sql: string; above: string }[] {
-  const out: { at: string; sql: string; above: string }[] = [];
+/**
+ * Every SQL template (db`…`, db.in(ws)`…`, db.any`…`, tx`…`) in the app's source, with where it starts, the comment
+ * lines just above it, how it reaches the database, and whether it is a piece of another template.
+ */
+function sqlTemplates(): { at: string; sql: string; above: string; via: "in" | "any" | "tx" | "plain"; piece: boolean }[] {
+  const out: { at: string; sql: string; above: string; via: "in" | "any" | "tx" | "plain"; piece: boolean }[] = [];
   const files = [...new Bun.Glob("src/**/*.{ts,tsx}").scanSync({ cwd: new URL("..", import.meta.url).pathname })];
   for (const file of files) {
+    // db.ts is where db.in and db.any are made; its comments show them.
+    if (file.replaceAll("\\", "/") === "src/db.ts") continue;
     const src = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
-    for (const m of src.matchAll(/\b(?:db|tx|this\.db)`/g)) {
+    const found: { start: number; end: number; at: string; sql: string; above: string; via: "in" | "any" | "tx" | "plain" }[] = [];
+    for (const m of src.matchAll(/\b(db|tx|this\.db)(\.in\([^)]*\)|\.any)?`/g)) {
       const start = m.index! + m[0].length;
       const end = templateEnd(src, start);
       const line = src.slice(0, m.index).split("\n").length;
       const above = src.slice(0, m.index).split("\n").slice(-5).join("\n");
-      out.push({ at: `${file}:${line}`, sql: src.slice(start, end), above });
+      const via = m[2] === ".any" ? "any" : m[2] ? "in" : m[1] === "tx" ? "tx" : "plain";
+      found.push({ start, end, at: `${file}:${line}`, sql: src.slice(start, end), above, via });
+    }
+    for (const t of found) {
+      const piece = found.some((o) => o !== t && o.start < t.start && t.end < o.end);
+      out.push({ at: t.at, sql: t.sql, above: t.above, via: t.via, piece });
     }
   }
   return out;
@@ -370,4 +381,16 @@ test("every SQL statement on a workspace's tables filters by workspace, or says 
   expect(all.filter((t) => touches.test(t.sql)).length).toBeGreaterThan(60);
   const unfiltered = all.filter((t) => touches.test(t.sql) && !/workspace_id/.test(t.sql) && !/any-workspace:/.test(t.above)).map((t) => t.at);
   expect(unfiltered).toEqual([]);
+});
+
+test("every SQL statement on a workspace's tables names its workspace to the database, and every one that sees them all says why", () => {
+  const touches = new RegExp(`\\b(from|join|into|update)\\s+(${[...WORKSPACE_TABLES, "workspaces"].join("|")})\\b`, "i");
+  const all = sqlTemplates();
+  // A plain db`…` on these tables gets nothing back where the database keeps workspaces apart; a piece of a bigger
+  // query runs with that query, and a transaction (tx`…`) names its workspace when it begins.
+  const plain = all.filter((t) => t.via === "plain" && !t.piece && touches.test(t.sql)).map((t) => t.at);
+  expect(plain).toEqual([]);
+  const anyAll = all.filter((t) => t.via === "any");
+  expect(anyAll.length).toBeGreaterThan(10);
+  expect(anyAll.filter((t) => !/any-workspace:/.test(t.above)).map((t) => t.at)).toEqual([]);
 });

@@ -16,8 +16,8 @@ export class Uploads {
     const token = randomString(43);
     const expiresAt = new Date(now + UPLOAD_TTL_MINUTES * 60_000);
     // any-workspace: tidies away every workspace's long-expired links.
-    await this.db`delete from upload_tokens where expires_at < now() - interval '1 day'`;
-    await this.db`insert into upload_tokens (workspace_id, id, key_id, user_id, meta, expires_at)
+    await this.db.any`delete from upload_tokens where expires_at < now() - interval '1 day'`;
+    await this.db.in(ws)`insert into upload_tokens (workspace_id, id, key_id, user_id, meta, expires_at)
                   values (${ws}, ${sha256(token)}, ${actor.keyId ?? null}, ${actor.userId ?? null}, ${meta}, ${expiresAt})`;
     return { token, expiresAt };
   }
@@ -26,7 +26,7 @@ export class Uploads {
   async claim(token: string): Promise<{ ws: WorkspaceId; actor: Actor; meta: UploadMeta } | null> {
     if (!/^[A-Za-z0-9]{43}$/.test(token)) return null;
     // any-workspace: the link itself is the credential, and it carries its workspace.
-    const [row] = await this.db`
+    const [row] = await this.db.any`
       update upload_tokens t set used_at = now()
       where t.id = ${sha256(token)} and t.used_at is null and t.expires_at > now()
         and (t.key_id is null or exists (select 1 from api_keys k where k.id = t.key_id and k.revoked_at is null))
@@ -42,6 +42,6 @@ export class Uploads {
   /** Gives the link back after an upload that was refused (bad file type, too large), so it can be retried. */
   async release(token: string): Promise<void> {
     // any-workspace: the link that was just claimed, by its secret.
-    await this.db`update upload_tokens set used_at = null where id = ${sha256(token)}`;
+    await this.db.any`update upload_tokens set used_at = null where id = ${sha256(token)}`;
   }
 }

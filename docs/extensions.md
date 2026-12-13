@@ -108,6 +108,9 @@ extension's tables a prefix of their own, and never change the app's tables.
 
 To run the app as a database user that can only read and write rows, set `MIGRATION_DATABASE_URL`
 to a user that may change tables; migrations, the app's and the extension's, run as that user.
+Then the database keeps each workspace's rows to that workspace (row-level security on the app's
+workspace tables, migration 0011). An extension's routes get the same `db` as the app: query
+workspace tables with `db.in(ws)`, and the extension's own tables as it likes (see `src/db.ts`).
 
 ## Keeping it working
 

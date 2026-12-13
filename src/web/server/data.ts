@@ -101,7 +101,7 @@ export const homeData = createServerFn({ method: "GET" })
     const [projects, recent, [totals]] = await Promise.all([
       artifacts.projects(ws),
       artifacts.search(ws, { limit: 4 }),
-      db`select count(*)::int as pages, count(distinct coalesce(created_by_key::text, 'u' || created_by_user::text))::int as agents from artifacts where workspace_id = ${ws}`,
+      db.in(ws)`select count(*)::int as pages, count(distinct coalesce(created_by_key::text, 'u' || created_by_user::text))::int as agents from artifacts where workspace_id = ${ws}`,
     ]);
     return {
       shell: shellOf(context),

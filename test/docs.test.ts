@@ -249,7 +249,7 @@ test("live: a person types while an agent edits; both are kept, saved, and becom
   // doc is quiet, the sweep makes one with their name.
   goals.insert(goals.length, "!");
   await until(async () => (await ctx.db`select dirty_since from doc_states where artifact_id = ${ctx.id}`)[0].dirty_since !== null);
-  const docs = new Docs(ctx.db, makeStorage(ctx.cfg.storage), new Artifacts(ctx.db, makeStorage(ctx.cfg.storage), 1e6), { autoVersionMs: 0 });
+  const docs = new Docs(ctx.appDb, makeStorage(ctx.cfg.storage), new Artifacts(ctx.appDb, makeStorage(ctx.cfg.storage), 1e6), { autoVersionMs: 0 });
   await ctx.app.docs.close(); // as after a restart: nothing in memory, the state saved
   person.ws.close();
   expect(await docs.sweep()).toBe(1);
@@ -373,7 +373,7 @@ test("comments: agents add, list, reply and resolve threads that people see in t
   expect(list.threads).toHaveLength(1);
 
   // Comments aren't content: the quiet-time sweep makes no version for them.
-  const docs = new Docs(ctx.db, makeStorage(ctx.cfg.storage), new Artifacts(ctx.db, makeStorage(ctx.cfg.storage), 1e6), { autoVersionMs: 0 });
+  const docs = new Docs(ctx.appDb, makeStorage(ctx.cfg.storage), new Artifacts(ctx.appDb, makeStorage(ctx.cfg.storage), 1e6), { autoVersionMs: 0 });
   await ctx.app.docs.close();
   expect(await docs.sweep()).toBe(0);
   const [{ n }] = await ctx.db`select count(*)::int as n from versions where artifact_id = ${ctx.id}`;

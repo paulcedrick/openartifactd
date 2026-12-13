@@ -70,7 +70,7 @@ export class Workspaces {
   ) {}
 
   async get(ws: WorkspaceId): Promise<Workspace | null> {
-    const [w] = await this.db`select id, slug, name, created_at from workspaces where id = ${ws}`;
+    const [w] = await this.db.in(ws)`select id, slug, name, created_at from workspaces where id = ${ws}`;
     return w ? { ...w, id: asWorkspace(w.id) } : null;
   }
 
@@ -80,7 +80,8 @@ export class Workspaces {
     const base = input.slug ?? slugFrom(name);
     for (let i = 1; ; i++) {
       const slug = i === 1 ? base : `${base.slice(0, 36)}-${i}`;
-      const rows = await this.db`
+      // any-workspace: a new workspace has no id to name until it is made.
+      const rows = await this.db.any`
         insert into workspaces (slug, name, created_by) values (${slug}, ${name}, ${by}) on conflict (slug) do nothing
         returning id, slug, name, created_at`;
       if (!rows.length) {
@@ -100,7 +101,7 @@ export class Workspaces {
     const slug = input.slug.trim().toLowerCase();
     if (slug.length < 2 || slug.length > 40 || !SLUG.test(slug)) throw new WorkspaceError("Use 2 to 40 lowercase letters, digits and dashes for the address, like design-team.");
     try {
-      const [w] = await this.db`update workspaces set name = ${name}, slug = ${slug} where id = ${ws} returning id, slug, name, created_at`;
+      const [w] = await this.db.in(ws)`update workspaces set name = ${name}, slug = ${slug} where id = ${ws} returning id, slug, name, created_at`;
       if (!w) throw new WorkspaceError("That workspace doesn't exist.");
       return { ...w, id: asWorkspace(w.id) };
     } catch (e) {
@@ -111,7 +112,8 @@ export class Workspaces {
 
   /** The workspaces someone belongs to, by name. */
   async mine(userId: number): Promise<MyWorkspace[]> {
-    const rows = await this.db`
+    // any-workspace: every workspace this person belongs to, for the switcher.
+    const rows = await this.db.any`
       select w.id, w.slug, w.name, m.role from memberships m join workspaces w on w.id = m.workspace_id
       where m.user_id = ${userId} and m.removed_at is null order by lower(w.name), w.id`;
     return rows.map((r: { id: number; slug: string; name: string; role: WorkspaceRole }) => ({ ...r, id: asWorkspace(r.id) }));
@@ -119,12 +121,12 @@ export class Workspaces {
 
   /** Adds someone to a workspace. Someone already in it keeps their role. */
   async join(ws: WorkspaceId, userId: number, role: WorkspaceRole = "member"): Promise<void> {
-    const added = await this.db`insert into memberships (workspace_id, user_id, role) values (${ws}, ${userId}, ${role}) on conflict do nothing returning user_id`;
+    const added = await this.db.in(ws)`insert into memberships (workspace_id, user_id, role) values (${ws}, ${userId}, ${role}) on conflict do nothing returning user_id`;
     if (added.length) this.seam.emit({ type: "member.added", ws, userId, role });
   }
 
   async isMember(ws: WorkspaceId, userId: number): Promise<boolean> {
-    const [m] = await this.db`select 1 from memberships where workspace_id = ${ws} and user_id = ${userId} and removed_at is null`;
+    const [m] = await this.db.in(ws)`select 1 from memberships where workspace_id = ${ws} and user_id = ${userId} and removed_at is null`;
     return !!m;
   }
 
@@ -135,7 +137,8 @@ export class Workspaces {
    * joins the first workspace, as everyone who may sign in is its member.
    */
   async forPerson(userId: number, active: number | null, joinFirst = true): Promise<{ ws: WorkspaceId; role: WorkspaceRole } | null> {
-    const rows = await this.db`
+    // any-workspace: the person's memberships, to pick the one they work in.
+    const rows = await this.db.any`
       select workspace_id, role, removed_at from memberships where user_id = ${userId}
       order by removed_at is not null, (workspace_id = ${active ?? 0}) desc, workspace_id limit 1`;
     const m = rows[0];
@@ -148,7 +151,7 @@ export class Workspaces {
   /** Whether someone was removed from every workspace they belonged to, so may not sign in. */
   async removedEverywhere(userId: number): Promise<boolean> {
     // any-workspace: about the person across all the workspaces they were in.
-    const [r] = await this.db`
+    const [r] = await this.db.any`
       select bool_and(removed_at is not null) as gone from memberships where user_id = ${userId}`;
     return r?.gone === true;
   }
@@ -159,7 +162,7 @@ export class Workspaces {
    */
   async forPage(userId: number, id: string): Promise<WorkspaceId | null> {
     // any-workspace: finds which workspace the page is in, then checks the person belongs to it.
-    const [row] = await this.db`
+    const [row] = await this.db.any`
       select a.workspace_id from artifacts a join memberships m on m.workspace_id = a.workspace_id and m.user_id = ${userId} and m.removed_at is null
       where a.id = ${id.toLowerCase()}`;
     return row ? asWorkspace(row.workspace_id) : null;

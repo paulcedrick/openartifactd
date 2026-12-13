@@ -20,6 +20,23 @@ export const APP = "http://localhost:8787";
 export const contentHost = (id: string) => `${id}-art.localhost:8787`;
 
 let shared: Db | null = null;
+let appDb: Db | null = null;
+
+/**
+ * The app under test connects as an ordinary database user, with the migrations run as the owner, as a cloud
+ * deployment does: so the database keeps workspaces apart (row-level security) in every test. The tests' own `db`
+ * is the owner's, which sees everything. TEST_AS_OWNER=1 runs the app as the owner instead, like the bundled database.
+ */
+export const APP_DB_USER = "oa_app_test";
+async function openAppDb(owner: Db): Promise<Db> {
+  if (process.env.TEST_AS_OWNER) return owner;
+  await owner.unsafe(`do $$ begin if not exists (select from pg_roles where rolname = '${APP_DB_USER}') then create role ${APP_DB_USER} login password 'app'; end if; end $$`);
+  await owner.unsafe(`grant select, insert, update, delete on all tables in schema public to ${APP_DB_USER}; grant usage, select on all sequences in schema public to ${APP_DB_USER}`);
+  const url = new URL(DB_URL!);
+  url.username = APP_DB_USER;
+  url.password = "app";
+  return openDb(url.toString(), { migrationUrl: DB_URL! });
+}
 
 // The UI's handler from the build, as in production. `bun run test` builds first.
 const built = new URL("../dist/server/server-entry.js", import.meta.url);
@@ -44,6 +61,7 @@ export async function setup(
     ...extraEnv,
   });
   shared ??= await openDb(DB_URL!);
+  appDb ??= await openAppDb(shared);
   const db = shared;
   await db`truncate upload_tokens, sessions, versions, artifacts, oauth_clients, api_keys, users restart identity cascade`;
   // Every server has workspace 1 (the truncate above empties workspaces too, through workspaces.created_by).
@@ -52,7 +70,7 @@ export async function setup(
   await db`select setval(pg_get_serial_sequence('workspaces', 'id'), 1)`;
   // The first-run setup code goes to the log; tests read it from app.accounts instead.
   const storage = makeStorage(cfg.storage);
-  const app = createApp(cfg, db, storage, { ui }, { log: () => {}, ...deps });
+  const app = createApp(cfg, appDb, storage, { ui }, { log: () => {}, ...deps });
   const auth = new Auth(db, cfg);
 
   const req = async (path: string, init: RequestInit & { host?: string } = {}): Promise<Response> => {
@@ -82,7 +100,7 @@ export async function setup(
     return cookie;
   }
 
-  return { cfg, db, app, auth, req, apiKey, session, storage };
+  return { cfg, db, appDb, app, auth, req, apiKey, session, storage };
 }
 
 export const json = (body: unknown, key?: string): RequestInit => ({

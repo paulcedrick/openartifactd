@@ -162,7 +162,7 @@ export class Auth {
   async switchWorkspace(cookie: (name: string) => string | undefined, ws: WorkspaceId): Promise<boolean> {
     const token = cookie(sessionCookie(this.cfg)) ?? cookie(LEGACY_SESSION_COOKIE);
     if (!token) return false;
-    const done = await this.db`
+    const done = await this.db.in(ws)`
       update sessions s set active_workspace_id = ${ws}
       from memberships m
       where s.id = ${sha256(token)} and m.user_id = s.user_id and m.workspace_id = ${ws} and m.removed_at is null
@@ -185,7 +185,7 @@ export class Auth {
     const one = this.cfg.workspaces === "one";
     if (one) {
       // any-workspace: whether this person already belongs to a workspace, before joining the first.
-      const [known] = await this.db`
+      const [known] = await this.db.any`
         select exists (select 1 from memberships m where m.user_id = u.id) as member from users u where u.provider = ${me.provider} and u.subject = ${me.subject}`;
       if (!known?.member) await this.seam.check(FIRST_WORKSPACE, { kind: "member.add" });
     }
@@ -200,7 +200,8 @@ export class Auth {
     // On a one-workspace server everyone who may sign in belongs to the first workspace; someone already in a
     // workspace stays where they are. With many, people join workspaces by invite or make their own.
     if (one) {
-      const joined = await this.db`insert into memberships (workspace_id, user_id)
+      // any-workspace: joins the first workspace only if the person belongs to none.
+      const joined = await this.db.any`insert into memberships (workspace_id, user_id)
                     select ${FIRST_WORKSPACE}, ${u.id} where not exists (select 1 from memberships where user_id = ${u.id}) returning user_id`;
       if (joined.length) this.seam.emit({ type: "member.added", ws: FIRST_WORKSPACE, userId: Number(u.id), role: "member" });
     }
@@ -229,7 +230,7 @@ export class Auth {
     // Access tokens from MCP sign-in act as the agent that signed in.
     if (m[1]!.startsWith("oat_")) return this.oauth.keyFromToken(m[1]!);
     // any-workspace: finds the key by its secret; the key then says which workspace the request is in.
-    const [k] = await this.db`
+    const [k] = await this.db.any`
       update api_keys set last_used_at = now()
       where key_hash = ${sha256(m[1]!)} and revoked_at is null
       returning id, label, workspace_id`;
@@ -241,7 +242,7 @@ export class Auth {
     if (!clean) throw new Error("Give the key a name, like claude-code-yuki.");
     const key = newApiKey();
     try {
-      await this.db`insert into api_keys (workspace_id, label, key_hash, prefix, created_by)
+      await this.db.in(ws)`insert into api_keys (workspace_id, label, key_hash, prefix, created_by)
                     values (${ws}, ${clean}, ${sha256(key)}, ${key.slice(0, 10)}, ${userId})`;
     } catch (e) {
       if (String((e as Error).message).includes("unique")) throw new Error(`A key named ${clean} already exists.`);
@@ -251,7 +252,7 @@ export class Auth {
   }
 
   listKeys(ws: WorkspaceId) {
-    return this.db`
+    return this.db.in(ws)`
       select k.id, k.label, k.prefix, k.created_at, k.last_used_at, k.revoked_at, u.login as created_by, k.created_by::int as created_by_id, k.signed_in_from
       from api_keys k left join users u on u.id = k.created_by where k.workspace_id = ${ws} order by k.revoked_at nulls first, k.label`;
   }
@@ -262,7 +263,7 @@ export class Auth {
    */
   async revokeKey(ws: WorkspaceId, id: number, by: { userId: number; role: WorkspaceRole }): Promise<boolean> {
     const anyKey = canManage(by.role);
-    const revoked = await this.db`
+    const revoked = await this.db.in(ws)`
       update api_keys set revoked_at = now()
       where id = ${id} and workspace_id = ${ws} and revoked_at is null and (${anyKey} or created_by = ${by.userId}) returning id`;
     if (!revoked.length) return false;
