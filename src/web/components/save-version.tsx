@@ -10,16 +10,18 @@ import { Label } from "@/components/ui/label";
 import { restoreDocVersion, saveDocVersion } from "@/server/data";
 
 /** Keeps the live doc as a version now, with a note, instead of waiting for 10 quiet minutes. */
-export function SaveVersion({ id, className }: { id: string; className?: string }) {
+export function SaveVersion({ id, className, size = "lg" }: { id: string; className?: string; size?: "lg" | "sm" | "icon" }) {
   const router = useRouter();
   const save = useServerFn(saveDocVersion);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="outline" size="lg" className={className ?? "h-9"} />}>
+      <DialogTrigger
+        render={<Button variant={size === "lg" ? "outline" : "ghost"} size={size === "icon" ? "icon-sm" : size} aria-label={size === "icon" ? "Save version" : undefined} className={className ?? "h-9"} />}
+      >
         <BookmarkPlusIcon />
-        Save version
+        {size !== "icon" && "Save version"}
       </DialogTrigger>
       <DialogContent>
         <form

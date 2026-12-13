@@ -241,6 +241,19 @@ describe("viewing", () => {
     expect(projects.projects.map((p) => p.name).sort()).toEqual(["infra", "metrics", null].sort());
   });
 
+  test("the title menu offers the six newest other pages of the page's project", async () => {
+    const { req, session, key, id } = await published();
+    await req(`/api/artifacts/${id}/versions`, json({ html: PAGE, project: "infra" }, key));
+    for (let i = 1; i <= 7; i++) await req("/api/artifacts", json({ title: `Infra runbook ${i}`, html: "<p>x</p>", project: "infra" }, key));
+    await req("/api/artifacts", json({ title: "Weekly metrics report", html: "<p>x</p>", project: "metrics" }, key));
+    // Updated last, so it is the project's newest page: were it listed, it would push runbook 2 out.
+    await req(`/api/artifacts/${id}/versions`, json({ html: PAGE, note: "Bump" }, key));
+    const html = await (await req(`/a/${id}`, { headers: { cookie: await session() } })).text();
+    for (let i = 2; i <= 7; i++) expect(html).toContain(`Infra runbook ${i}`);
+    expect(html).not.toContain("Infra runbook 1");
+    expect(html).not.toContain("Weekly metrics report");
+  });
+
   test("the grid or list choice comes back from its cookie", async () => {
     const { req, session } = await published();
     const cookie = await session();

@@ -144,9 +144,9 @@ export const viewerData = createServerFn({ method: "GET" })
     const a = await artifacts.get(ws, data.id);
     if (!a) throw notFound();
     const v = a.versions.find((x) => x.version === (data.v ?? a.latest_version)) ?? a.versions[0]!;
-    const more = (await artifacts.search(ws, a.project === null ? { noProject: true, limit: 4 } : { projects: [a.project], limit: 4 })).items
+    const more = (await artifacts.search(ws, a.project === null ? { noProject: true, limit: 7 } : { projects: [a.project], limit: 7 })).items
       .filter((x) => x.id !== a.id)
-      .slice(0, 3)
+      .slice(0, 6)
       .map((x) => ({ id: x.id, kind: x.kind, title: x.title, updated_at: x.updated_at }));
     // A doc: the latest version is the live doc, edited over /collab; an older one is its saved blocks.
     // An old version also brings the one before it, to show what changed.

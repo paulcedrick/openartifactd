@@ -1,7 +1,7 @@
 import { ClientOnly, Link, useRouter } from "@tanstack/react-router";
 import { PageLink, ProjectLink } from "@/components/links";
-import { lazy, Suspense, useCallback, useState } from "react";
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, DownloadIcon, ExternalLinkIcon, FileDownIcon, FileTextIcon, MessageSquareIcon, PrinterIcon, HomeIcon, LinkIcon, MonitorIcon, PanelRightIcon, SearchIcon, SmartphoneIcon, TabletIcon } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, DownloadIcon, EllipsisIcon, ExternalLinkIcon, FileDownIcon, FileTextIcon, HomeIcon, InfoIcon, LinkIcon, MessageSquareIcon, MonitorIcon, PrinterIcon, SearchIcon, SmartphoneIcon, TabletIcon, XIcon } from "lucide-react";
 import { DocLines } from "@/components/bits";
 import { RestoreVersion, SaveVersion } from "@/components/save-version";
 import type { Presence, Status } from "@/components/doc-editor";
@@ -10,7 +10,8 @@ import { CommandMenu } from "@/components/command-menu";
 import { AgentAvatar, PageThumb } from "@/components/bits";
 import { copyText } from "@/components/copy-button";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -35,6 +36,8 @@ export type ViewerProps = {
 
 type Width = "full" | "tablet" | "phone";
 const WIDTHS: Record<Width, string> = { full: "100%", tablet: "820px", phone: "390px" };
+const WIDTH_NAMES: Record<Width, string> = { full: "Desktop", tablet: "Tablet · 820px", phone: "Phone · 390px" };
+const WIDTH_ICONS = { full: MonitorIcon, tablet: TabletIcon, phone: SmartphoneIcon } satisfies Record<Width, unknown>;
 // The editor is only downloaded on a doc's screen, and only in the browser.
 const LiveDoc = lazy(() => import("@/components/doc-editor").then((m) => ({ default: m.LiveDoc })));
 const SavedDoc = lazy(() => import("@/components/doc-editor").then((m) => ({ default: m.SavedDoc })));
@@ -49,7 +52,8 @@ export default function Viewer(props: ViewerProps) {
   const v = a.versions.find((x) => x.version === props.version) ?? a.versions[0]!;
   const by = (x: Version) => x.agent ?? x.user_login ?? "unknown";
   const [width, setWidth] = useState<Width>("full");
-  const [details, setDetails] = useState(true);
+  // Doc comments: "auto" shows the panel beside a wide screen's doc and keeps it out of a phone's way.
+  const [comments, setComments] = useState<"auto" | "open" | "closed">("auto");
   const [cmd, setCmd] = useCommandMenu();
   const copy = () => copyText(link, `Link to v${v.version} copied`);
   const versionLabel = (x: Version) => (x.version === a.latest_version ? "latest" : ago(x.created_at, now));
@@ -65,69 +69,130 @@ export default function Viewer(props: ViewerProps) {
   const [commentsEl, setCommentsEl] = useState<HTMLElement | null>(null);
   const [commentFilter, setCommentFilter] = useState<"open" | "resolved">("open");
   const exportUrl = `/api/docs/${a.id}/export.md${doc?.live ? "" : `?v=${v.version}`}`;
+  const project = a.project ?? "No project";
+  const wide = useWide();
+  const commentsShown = comments === "open" || (comments === "auto" && wide);
+  const toggleComments = () => setComments(commentsShown ? "closed" : "open");
+  const WidthIcon = WIDTH_ICONS[width];
 
   return (
     <AppShell shell={shell} active={null} bare>
-      <div className="flex h-svh flex-col max-lg:h-auto max-lg:min-h-svh print:h-auto">
-        <header className="flex items-center gap-2 border-b bg-card px-2 py-1.5 sm:gap-3 sm:px-4 print:hidden">
-          <ProjectLink name={a.project} aria-label={`Back to ${a.project ?? "No project"}`} className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-muted lg:hidden">
+      <div className="flex h-svh flex-col print:h-auto">
+        <header className="flex h-12 shrink-0 items-center gap-1 border-b bg-card px-1.5 lg:h-10 lg:px-2 print:hidden">
+          <ProjectLink name={a.project} aria-label={`Back to ${project}`} className="grid size-10 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground lg:hidden">
             <ChevronLeftIcon className="size-5" />
           </ProjectLink>
-          <Link to="/" aria-label="All projects" className="hidden size-9 shrink-0 place-items-center rounded-lg hover:bg-muted lg:grid">
-            <HomeIcon className="size-[18px]" />
+          <Link to="/" aria-label="All projects" className="hidden size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground lg:grid">
+            <HomeIcon className="size-4" />
           </Link>
-          <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
-            <ol className="flex min-w-0 items-center gap-2 max-lg:flex-col max-lg:items-start max-lg:gap-0">
-              <li className="hidden text-muted-foreground lg:block">
-                <Link to="/" className="hover:text-foreground">
-                  Projects
-                </Link>
-              </li>
-              <li aria-hidden="true" className="hidden text-muted-foreground/60 lg:block">
-                /
-              </li>
-              <li className="max-lg:text-xs">
-                <ProjectLink name={a.project} className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground">
-                  <span style={projectVars(a.project)} className="size-2.5 rounded-full bg-(--ac) max-lg:hidden" aria-hidden="true" />
-                  {a.project ?? "No project"}
-                </ProjectLink>
-              </li>
-              <li aria-hidden="true" className="hidden text-muted-foreground/60 lg:block">
-                /
-              </li>
-              <li className="min-w-0 max-lg:w-full">
-                <strong className="flex min-w-0 items-center gap-1.5 font-semibold" aria-current="page">
-                  {doc && <FileTextIcon className="size-4 shrink-0 text-primary" aria-label="Doc" />}
-                  <span className="truncate">{title}</span>
+          <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-1">
+            <ProjectLink name={a.project} className="hidden shrink-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] text-muted-foreground hover:text-foreground lg:flex">
+              <span style={projectVars(a.project)} className="size-2 rounded-full bg-(--ac)" aria-hidden="true" />
+              {project}
+            </ProjectLink>
+            <span aria-hidden="true" className="hidden text-muted-foreground/60 lg:block">
+              /
+            </span>
+            <DropdownMenu>
+              <DropdownMenuTrigger aria-label={`${title}: more in ${project}`} className="flex h-9 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-muted aria-expanded:bg-muted lg:h-7">
+                {doc && <FileTextIcon className="size-4 shrink-0 text-primary max-sm:hidden" aria-label="Doc" />}
+                <strong className="truncate text-sm font-semibold" aria-current="page">
+                  {title}
                 </strong>
-              </li>
-            </ol>
+                <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-80">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>More in {project}</DropdownMenuLabel>
+                  {more.map((m) => (
+                    <DropdownMenuItem key={m.id} render={<PageLink id={m.id} />} className="gap-2.5">
+                      <PageThumb id={m.id} kind={m.kind} compact className="h-7 w-10 shrink-0 rounded-[5px] p-1!" />
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate font-medium">{m.title}</span>
+                        <span className="text-xs text-muted-foreground">{ago(m.updated_at, now)}</span>
+                      </span>
+                    </DropdownMenuItem>
+                  ))}
+                  {more.length === 0 && <p className="px-1.5 py-1 text-[13px] text-muted-foreground">Nothing else here yet.</p>}
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem render={<ProjectLink name={a.project} />} className="font-medium text-primary">
+                  See everything in {project}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </nav>
           {doc?.live && <LiveState status={status} people={people} />}
           <DropdownMenu>
-            <DropdownMenuTrigger aria-label="Version" className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-9 shrink-0 gap-2 font-mono")}>
+            <DropdownMenuTrigger aria-label="Version" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "h-9 shrink-0 gap-1.5 font-mono aria-expanded:bg-muted lg:h-7")}>
               v{v.version}
-              <span className="font-sans text-muted-foreground max-sm:hidden">{versionLabel(v)}</span>
+              <span className="font-sans font-normal text-muted-foreground max-sm:hidden">{versionLabel(v)}</span>
               <ChevronDownIcon className="text-muted-foreground" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-72">
-              {a.versions.map((x) => (
-                <DropdownMenuItem key={x.version} render={<PageLink id={a.id} version={x.version === a.latest_version ? undefined : x.version} />} className="items-start">
-                  <span className="w-8 font-mono font-semibold text-primary">v{x.version}</span>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate">{noteOf(x)}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {by(x)} · {ago(x.created_at, now)}
+            <DropdownMenuContent align="end" className="w-80">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Versions · {a.versions.length}</DropdownMenuLabel>
+                {a.versions.map((x) => (
+                  <DropdownMenuItem key={x.version} render={<PageLink id={a.id} version={x.version === a.latest_version ? undefined : x.version} />} className="items-start">
+                    <span className="w-8 font-mono font-semibold text-primary">v{x.version}</span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate">{noteOf(x)}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {by(x)} · {ago(x.created_at, now)}
+                      </span>
                     </span>
-                  </span>
-                  {x.version === v.version && <CheckIcon />}
-                </DropdownMenuItem>
-              ))}
+                    {x.version === v.version && <CheckIcon />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
+          <Popover>
+            <Tooltip>
+              <TooltipTrigger render={<PopoverTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Details" className="size-9 text-muted-foreground aria-expanded:bg-muted lg:size-7" />} />}>
+                <InfoIcon />
+              </TooltipTrigger>
+              <TooltipContent>Details</TooltipContent>
+            </Tooltip>
+            <PopoverContent align="end" className="w-80 gap-3 p-3">
+              <dl className="grid grid-cols-[100px_minmax(0,1fr)] gap-x-3 gap-y-2 text-[13px]">
+                <dt className="text-muted-foreground">{doc ? "Saved by" : "Published by"}</dt>
+                <dd className="flex min-w-0 items-center gap-1.5">
+                  <AgentAvatar name={by(v)} size={18} ring="" />
+                  <span className="truncate">{by(v)}</span>
+                </dd>
+                <dt className="text-muted-foreground">Created</dt>
+                <dd>{day(a.created_at)}</dd>
+                <dt className="text-muted-foreground">Project</dt>
+                <dd>
+                  <ProjectLink name={a.project} className="text-primary hover:underline">
+                    {project}
+                  </ProjectLink>
+                </dd>
+                <dt className="text-muted-foreground">{doc ? "Type" : "Files"}</dt>
+                <dd>{doc ? `Doc · ${bytes(v.total_bytes)}` : `${v.files.length} · ${bytes(v.total_bytes)}`}</dd>
+                <dt className="text-muted-foreground">ID</dt>
+                <dd className="font-mono">{a.id}</dd>
+              </dl>
+              {a.tags.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {a.tags.map((t) => (
+                    <Link key={t} to="/everything" search={{ tag: [t] }} className="inline-flex h-7 items-center rounded-full border px-2.5 text-[13px] hover:border-primary">
+                      #{t}
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </PopoverContent>
+          </Popover>
+          {doc?.live && (
+            <BarButton label={commentsShown ? "Hide comments" : "Show comments"} onClick={toggleComments} pressed={commentsShown} className="max-sm:hidden">
+              <MessageSquareIcon />
+            </BarButton>
+          )}
           {doc && (
             <DropdownMenu>
-              <DropdownMenuTrigger aria-label="Export" className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-9 shrink-0 max-sm:hidden")}>
+              <DropdownMenuTrigger aria-label="Export" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "h-7 shrink-0 aria-expanded:bg-muted max-sm:hidden")}>
                 <DownloadIcon />
                 Export
               </DropdownMenuTrigger>
@@ -143,44 +208,86 @@ export default function Viewer(props: ViewerProps) {
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          {doc?.live && <SaveVersion id={a.id} className="max-sm:hidden" />}
-          <div className="hidden items-center gap-2 lg:flex">
-            {!doc && (
-            <ToggleGroup aria-label="Frame width" value={[width]} onValueChange={(x) => x[0] && setWidth(x[0] as Width)} spacing={0} className="rounded-lg bg-secondary p-0.5">
-              {(
-                [
-                  ["full", "Desktop width", MonitorIcon],
-                  ["tablet", "Tablet width", TabletIcon],
-                  ["phone", "Phone width", SmartphoneIcon],
-                ] as const
-              ).map(([id, label, Icon]) => (
-                <ToggleGroupItem key={id} value={id} aria-label={label} className="size-8 rounded-md! border-0 text-muted-foreground hover:bg-transparent data-pressed:bg-card data-pressed:text-foreground data-pressed:shadow-xs">
-                  <Icon className="size-4" />
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-            )}
-            <IconButton label="Search (⌘K)" onClick={() => setCmd(true)}>
-              <SearchIcon />
-            </IconButton>
-            <IconButton label="Copy link" onClick={copy}>
-              <LinkIcon />
-            </IconButton>
-            {!doc && (
-              <a href={frameUrl} target="_blank" rel="noopener" className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-9")}>
-                Open full page
+          {doc?.live && <SaveVersion id={a.id} className="h-7 max-sm:hidden" size="sm" />}
+          <span aria-hidden="true" className="mx-1 hidden h-4 w-px bg-border sm:block" />
+          {!doc && (
+            <DropdownMenu>
+              <Tooltip>
+                <TooltipTrigger render={<DropdownMenuTrigger aria-label="Frame width" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "hidden h-7 gap-1 px-1.5 text-muted-foreground aria-expanded:bg-muted lg:inline-flex")} />}>
+                  <WidthIcon />
+                  <ChevronDownIcon className="size-3!" />
+                </TooltipTrigger>
+                <TooltipContent>Frame width</TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuRadioGroup value={width} onValueChange={(x) => setWidth(x as Width)}>
+                  {(Object.keys(WIDTHS) as Width[]).map((id) => {
+                    const Icon = WIDTH_ICONS[id];
+                    return (
+                      <DropdownMenuRadioItem key={id} value={id} closeOnClick>
+                        <Icon />
+                        {WIDTH_NAMES[id]}
+                      </DropdownMenuRadioItem>
+                    );
+                  })}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          <BarButton label="Search (⌘K)" onClick={() => setCmd(true)} className="max-lg:hidden">
+            <SearchIcon />
+          </BarButton>
+          <BarButton label="Copy link" onClick={copy} className="max-sm:hidden">
+            <LinkIcon />
+          </BarButton>
+          {!doc && (
+            <Tooltip>
+              <TooltipTrigger render={<a href={frameUrl} target="_blank" rel="noopener" aria-label="Open full page" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "ml-1 h-7 max-sm:hidden")} />}>
+                Open
                 <ExternalLinkIcon />
-              </a>
-            )}
-            <IconButton label={details ? "Hide details" : "Show details"} onClick={() => setDetails((d) => !d)} pressed={details}>
-              <PanelRightIcon />
-            </IconButton>
-          </div>
+              </TooltipTrigger>
+              <TooltipContent>Open full page in a new tab</TooltipContent>
+            </Tooltip>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger aria-label="More actions" className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "size-10 shrink-0 text-muted-foreground sm:hidden")}>
+              <EllipsisIcon className="size-5" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              {doc?.live && (
+                <DropdownMenuItem onClick={toggleComments}>
+                  <MessageSquareIcon />
+                  {commentsShown ? "Hide comments" : "Show comments"}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onClick={copy}>
+                <LinkIcon />
+                Copy link
+              </DropdownMenuItem>
+              {!doc && (
+                <DropdownMenuItem render={<a href={frameUrl} target="_blank" rel="noopener" />}>
+                  <ExternalLinkIcon />
+                  Open full page
+                </DropdownMenuItem>
+              )}
+              {doc && (
+                <DropdownMenuItem render={<a href={exportUrl} download />}>
+                  <FileDownIcon />
+                  Export Markdown (.md)
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onClick={() => setCmd(true)}>
+                <SearchIcon />
+                Search
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {doc?.live && <SaveVersion id={a.id} className="size-10 sm:hidden" size="icon" />}
         </header>
 
-        <div className="flex min-h-0 flex-1 max-lg:flex-col">
+        <div className="relative flex min-h-0 flex-1">
           {doc ? (
-            <div className="min-w-0 flex-1 overflow-auto bg-card max-lg:min-h-[72svh] max-lg:flex-none print:overflow-visible">
+            <div className="min-w-0 flex-1 overflow-auto bg-card print:overflow-visible">
               {!doc.live && (
                 <div role="status" className="sticky top-0 z-10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 border-b bg-amber-50 px-4 py-2 text-[13px] text-amber-950 print:hidden dark:bg-amber-950/60 dark:text-amber-100">
                   <span>
@@ -220,7 +327,7 @@ export default function Viewer(props: ViewerProps) {
                         onPresence={setPeople}
                         onTitle={onTitle}
                         onVersion={onVersion}
-                        comments={details ? commentsEl : null}
+                        comments={comments === "closed" ? null : commentsEl}
                         commentFilter={commentFilter}
                       />
                     ) : (
@@ -231,45 +338,35 @@ export default function Viewer(props: ViewerProps) {
               </article>
             </div>
           ) : (
-          <div className="flex min-w-0 flex-1 justify-center overflow-auto bg-muted/60 p-2.5 max-lg:h-[72svh] max-lg:flex-none lg:p-4">
-            <iframe
-              src={frameUrl}
-              title={a.title}
-              sandbox={props.sealed ? SANDBOX : SANDBOX_OWN_ORIGIN}
-              referrerPolicy="no-referrer"
-              allow="clipboard-write; fullscreen"
-              style={{ width: WIDTHS[width] }}
-              className="h-full max-w-full rounded-[10px] border-0 bg-white shadow-[0_1px_3px_rgba(0,0,0,.08)] transition-[width] duration-200"
-            />
-          </div>
-          )}
-          <aside
-            aria-label="Details"
-            className={cn(
-              "flex flex-col gap-6 overflow-y-auto bg-card p-5 print:hidden max-lg:rounded-t-[20px] max-lg:shadow-[0_-10px_30px_rgba(0,0,0,.08)] lg:w-[340px] lg:shrink-0 lg:border-l",
-              !details && "lg:hidden",
-            )}
-          >
-            <div className="grid grid-cols-2 gap-2 lg:hidden">
-              <Button variant="outline" size="lg" className="h-11" onClick={copy}>
-                <LinkIcon />
-                Copy link
-              </Button>
-              {doc ? (
-                doc.live && <SaveVersion id={a.id} className="h-11" />
-              ) : (
-                <a href={frameUrl} target="_blank" rel="noopener" className={cn(buttonVariants({ size: "lg" }), "h-11")}>
-                  Open full page
-                </a>
-              )}
+            <div className={cn("flex min-w-0 flex-1 justify-center", width !== "full" && "overflow-auto bg-muted/60 p-2.5 lg:p-4")}>
+              <iframe
+                src={frameUrl}
+                title={a.title}
+                sandbox={props.sealed ? SANDBOX : SANDBOX_OWN_ORIGIN}
+                referrerPolicy="no-referrer"
+                allow="clipboard-write; fullscreen"
+                style={{ width: WIDTHS[width] }}
+                className={cn("h-full max-w-full border-0 bg-white", width !== "full" && "rounded-[10px] shadow-[0_1px_3px_rgba(0,0,0,.08)]")}
+              />
             </div>
-            {doc?.live && (
-              <section className="flex flex-col gap-2 print:hidden" aria-labelledby="comments-h">
-                <div className="flex items-center justify-between">
-                  <h2 id="comments-h" className="flex items-center gap-1.5 font-semibold">
-                    <MessageSquareIcon className="size-4 text-primary" />
-                    Comments
-                  </h2>
+          )}
+          {doc?.live && (
+            <aside
+              aria-label="Comments"
+              className={cn(
+                "flex flex-col gap-2 overflow-y-auto bg-card p-4 print:hidden",
+                "max-lg:absolute max-lg:inset-x-0 max-lg:bottom-0 max-lg:max-h-[60%] max-lg:rounded-t-[20px] max-lg:shadow-[0_-10px_30px_rgba(0,0,0,.12)]",
+                "lg:w-[320px] lg:shrink-0 lg:border-l",
+                comments === "closed" && "hidden",
+                comments === "auto" && "max-lg:hidden",
+              )}
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="flex items-center gap-1.5 font-semibold">
+                  <MessageSquareIcon className="size-4 text-primary" />
+                  Comments
+                </h2>
+                <div className="flex items-center gap-1">
                   <ToggleGroup aria-label="Which comments" value={[commentFilter]} onValueChange={(x) => x[0] && setCommentFilter(x[0] as "open" | "resolved")} spacing={0} className="rounded-lg bg-secondary p-0.5">
                     {(["open", "resolved"] as const).map((f) => (
                       <ToggleGroupItem key={f} value={f} className="h-7 rounded-md! border-0 px-2.5 text-xs text-muted-foreground capitalize hover:bg-transparent data-pressed:bg-card data-pressed:text-foreground data-pressed:shadow-xs">
@@ -277,88 +374,15 @@ export default function Viewer(props: ViewerProps) {
                       </ToggleGroupItem>
                     ))}
                   </ToggleGroup>
+                  <Button variant="ghost" size="icon-sm" aria-label="Close comments" onClick={() => setComments("closed")} className="lg:hidden">
+                    <XIcon />
+                  </Button>
                 </div>
-                <div ref={setCommentsEl} className="doc-comments" />
-                <p className="text-[13px] text-muted-foreground">Select text and press the comment button to start a thread. Agents comment with add_comment.</p>
-              </section>
-            )}
-            <section className="flex flex-col gap-3">
-              <h2 className="font-semibold">About</h2>
-              <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-[13px]">
-                <dt className="text-muted-foreground">{doc ? "Saved by" : "Published by"}</dt>
-                <dd className="flex min-w-0 items-center gap-1.5">
-                  <AgentAvatar name={by(v)} size={18} ring="" />
-                  <span className="truncate">{by(v)}</span>
-                </dd>
-                <dt className="text-muted-foreground">Created</dt>
-                <dd>{day(a.created_at)}</dd>
-                <dt className="text-muted-foreground">Project</dt>
-                <dd>
-                  <ProjectLink name={a.project} className="text-primary hover:underline">
-                    {a.project ?? "No project"}
-                  </ProjectLink>
-                </dd>
-                <dt className="text-muted-foreground">{doc ? "Type" : "Files"}</dt>
-                <dd>{doc ? `Doc · ${bytes(v.total_bytes)}` : `${v.files.length} · ${bytes(v.total_bytes)}`}</dd>
-                <dt className="text-muted-foreground">ID</dt>
-                <dd className="font-mono">{a.id}</dd>
-              </dl>
-              {a.tags.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {a.tags.map((t) => (
-                    <Link key={t} to="/everything" search={{ tag: [t] }} className="inline-flex h-7 items-center rounded-full border px-2.5 text-[13px] hover:border-primary">
-                      #{t}
-                    </Link>
-                  ))}
-                </div>
-              )}
-            </section>
-            <section className="flex flex-col gap-2">
-              <h2 className="font-semibold">Versions · {a.versions.length}</h2>
-              <ol className="flex flex-col gap-1.5">
-                {a.versions.map((x) => {
-                  const on = x.version === v.version;
-                  return (
-                    <li key={x.version}>
-                      <PageLink
-                        id={a.id} version={x.version === a.latest_version ? undefined : x.version}
-                        aria-current={on ? "page" : undefined}
-                        className={cn(
-                          "grid grid-cols-[34px_minmax(0,1fr)] gap-2 rounded-[10px] border p-2.5 transition-colors hover:border-primary",
-                          on && "border-primary bg-primary/5 dark:bg-primary/10",
-                        )}
-                      >
-                        <span className="font-mono text-[13px] font-semibold text-primary">v{x.version}</span>
-                        <span className="flex min-w-0 flex-col">
-                          <span className="truncate">{noteOf(x)}</span>
-                          <span className="text-[13px] text-muted-foreground">
-                            {by(x)} · {ago(x.created_at, now)}
-                          </span>
-                        </span>
-                      </PageLink>
-                    </li>
-                  );
-                })}
-              </ol>
-            </section>
-            {more.length > 0 && (
-              <section className="flex flex-col gap-1">
-                <h2 className="mb-1 font-semibold">More in {a.project ?? "No project"}</h2>
-                {more.map((m) => (
-                  <PageLink key={m.id} id={m.id} className="flex items-center gap-2.5 rounded-lg py-1.5 hover:text-primary">
-                    <PageThumb id={m.id} kind={m.kind} compact className="h-8 w-11 shrink-0 rounded-[5px] p-1!" />
-                    <span className="flex min-w-0 flex-col">
-                      <span className="truncate font-medium">{m.title}</span>
-                      <span className="text-[13px] text-muted-foreground">{ago(m.updated_at, now)}</span>
-                    </span>
-                  </PageLink>
-                ))}
-                <ProjectLink name={a.project} className="mt-1 self-start text-[13px] font-medium text-primary hover:underline">
-                  See everything in {a.project ?? "No project"}
-                </ProjectLink>
-              </section>
-            )}
-          </aside>
+              </div>
+              <div ref={setCommentsEl} className="doc-comments" />
+              <p className="text-[13px] text-muted-foreground">Select text and press the comment button to start a thread. Agents comment with add_comment.</p>
+            </aside>
+          )}
         </div>
       </div>
       <CommandMenu open={cmd} onOpenChange={setCmd} />
@@ -397,12 +421,12 @@ function LiveState({ status, people }: { status: Status; people: Presence }) {
         <TooltipTrigger
           render={<span role="status" />}
           className={cn(
-            "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium",
+            "inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-xs font-medium sm:px-2.5",
             status === "live" ? "bg-primary/10 text-primary" : status === "connecting" ? "bg-muted text-muted-foreground" : "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-100",
           )}
         >
           <span className={cn("size-1.5 rounded-full bg-current", status === "connecting" && "animate-pulse")} aria-hidden="true" />
-          {label}
+          <span className="max-sm:sr-only">{label}</span>
         </TooltipTrigger>
         <TooltipContent className="max-w-64">{tip}</TooltipContent>
       </Tooltip>
@@ -410,10 +434,23 @@ function LiveState({ status, people }: { status: Status; people: Presence }) {
   );
 }
 
-function IconButton({ label, onClick, children, pressed }: { label: string; onClick: () => void; children: React.ReactNode; pressed?: boolean }) {
+/** Whether the screen is wide enough for panels beside the page (Tailwind's lg). Wide until the browser says otherwise. */
+function useWide() {
+  const [wide, setWide] = useState(true);
+  useEffect(() => {
+    const q = window.matchMedia("(min-width: 1024px)");
+    const on = () => setWide(q.matches);
+    on();
+    q.addEventListener("change", on);
+    return () => q.removeEventListener("change", on);
+  }, []);
+  return wide;
+}
+
+function BarButton({ label, onClick, children, pressed, className }: { label: string; onClick: () => void; children: React.ReactNode; pressed?: boolean; className?: string }) {
   return (
     <Tooltip>
-      <TooltipTrigger render={<Button variant="outline" size="icon-lg" aria-label={label} aria-pressed={pressed} onClick={onClick} />}>{children}</TooltipTrigger>
+      <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label={label} aria-pressed={pressed} onClick={onClick} className={cn("shrink-0 text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground", className)} />}>{children}</TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
   );
