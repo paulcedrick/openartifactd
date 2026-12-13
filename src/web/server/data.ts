@@ -12,7 +12,8 @@ import type { Shell } from "../types";
 import type { KeyRow } from "../pages/keys";
 import { isAccountError, type Role } from "../../accounts.ts";
 import { runChecks } from "../../setup-check.ts";
-import { canManage, isWorkspaceError, type WorkspaceId, type WorkspaceRole } from "../../workspaces.ts";
+import { canManage, effectiveRole, FIRST_WORKSPACE, isWorkspaceError, type WorkspaceId, type WorkspaceRole } from "../../workspaces.ts";
+import { isPublishError } from "../../artifacts.ts";
 
 /**
  * Data for each screen. Every call goes through the Hono app first (src/app.tsx), which puts the
@@ -62,6 +63,13 @@ const manyWorkspaces = createMiddleware({ type: "function" }).server(({ next, co
 const wsOf = (c: UiContext): WorkspaceId => c.ws!;
 /** The signed-in person's role in that workspace. */
 const roleOf = (c: UiContext): WorkspaceRole => c.role ?? "member";
+
+/** The person's role in a workspace they belong to: the session's, or looked up for another of theirs. */
+const roleIn = async (c: UiContext, ws: WorkspaceId): Promise<WorkspaceRole> => {
+  if (ws === c.ws) return roleOf(c);
+  const m = (await c.svc.workspaces.mine(c.user!.id)).find((w) => w.id === ws);
+  return effectiveRole(ws, m?.role ?? "member", c.user!.admin);
+};
 
 /** A page opened by id is read in its own workspace, if this person is in it; otherwise it doesn't exist for them. */
 const pageWs = async (c: UiContext, id: string): Promise<WorkspaceId> => {
@@ -163,7 +171,7 @@ export const viewerData = createServerFn({ method: "GET" })
     const a = await artifacts.get(ws, data.id);
     if (!a) throw notFound();
     // A page from another of the person's workspaces: the session moves there, so the header and lists follow.
-    if (ws !== context.ws && (await context.svc.auth.switchWorkspace(cookie, ws))) context = { ...context, ws, role: (await context.svc.workspaces.mine(context.user!.id)).find((w) => w.id === ws)?.role ?? "member" };
+    if (ws !== context.ws && (await context.svc.auth.switchWorkspace(cookie, ws))) context = { ...context, ws, role: await roleIn(context, ws) };
     const v = a.versions.find((x) => x.version === (data.v ?? a.latest_version)) ?? a.versions[0]!;
     const more = (await artifacts.search(ws, a.project === null ? { noProject: true, limit: 7 } : { projects: [a.project], limit: 7 })).items
       .filter((x) => x.id !== a.id)
@@ -189,7 +197,40 @@ export const viewerData = createServerFn({ method: "GET" })
       sealed: cfg.contentMode === "single",
       link: `${cfg.appUrl}/a/${a.id}${v.version === a.latest_version ? "" : `?v=${v.version}`}`,
       more,
+      canDelete: (await artifacts.mayDelete(ws, a.id, { userId: context.user!.id, manage: canManage(await roleIn(context, ws)) })) === true,
     };
+  });
+
+const NOT_YOURS = "Only the workspace's owners and admins, and whoever published it, can delete it.";
+
+/** Deletes a page or doc, or with `version` one old version of it. */
+export const deletePage = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .validator((input: { id: string; version?: number }) => ({ id: String(input.id), version: input.version === undefined ? undefined : Number(input.version) }))
+  .handler(async ({ context, data }) => {
+    const { artifacts } = context.svc;
+    const ws = await pageWs(context, data.id);
+    const may = await artifacts.mayDelete(ws, data.id, { userId: context.user!.id, manage: canManage(await roleIn(context, ws)) });
+    if (may === null) throw notFound();
+    if (!may) return { error: NOT_YOURS };
+    try {
+      if (data.version === undefined) await artifacts.remove(ws, data.id);
+      else await artifacts.removeVersion(ws, data.id, data.version);
+    } catch (e) {
+      if (isPublishError(e)) return { error: e.message };
+      throw e;
+    }
+    return { ok: true as const };
+  });
+
+// ---------- usage ----------
+
+export const usageData = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .handler(async ({ context }) => {
+    const ws = wsOf(context);
+    const [usage, w] = await Promise.all([context.svc.artifacts.usage(ws), context.svc.workspaces.get(ws)]);
+    return { shell: shellOf(context), usage, workspace: context.svc.cfg.workspaces === "many" ? (w?.name ?? null) : null };
   });
 
 /** "Save version" on a doc: the live doc as the next version, with the person's note. */
@@ -446,7 +487,12 @@ export const workspaceData = createServerFn({ method: "GET" })
   .middleware([manyWorkspaces, signedIn])
   .handler(async ({ context }) => {
     const w = (await context.svc.workspaces.get(wsOf(context)))!;
-    return { shell: shellOf(context), workspace: { name: w.name, slug: w.slug }, canEdit: canManage(roleOf(context)) };
+    return {
+      shell: shellOf(context),
+      workspace: { name: w.name, slug: w.slug },
+      canEdit: canManage(roleOf(context)),
+      canDelete: roleOf(context) === "owner" && wsOf(context) !== FIRST_WORKSPACE,
+    };
   });
 
 /** Renames the workspace and changes its address: its owners and admins. */
@@ -457,4 +503,18 @@ export const saveWorkspace = createServerFn({ method: "POST" })
     if (!canManage(roleOf(context))) return { error: "Only the workspace's owners and admins can change it." };
     const r = await workspaceCall(() => context.svc.workspaces.rename(wsOf(context), data));
     return "error" in r ? r : { ok: true as const };
+  });
+
+/** Deletes the workspace with everything in it: its owners, typing its name to confirm. Not the first workspace. */
+export const deleteWorkspace = createServerFn({ method: "POST" })
+  .middleware([manyWorkspaces, signedIn])
+  .validator((input: { name: string }) => ({ name: String(input.name ?? "") }))
+  .handler(async ({ context, data }) => {
+    const ws = wsOf(context);
+    if (roleOf(context) !== "owner") return { error: "Only the workspace's owners can delete it." };
+    if (ws === FIRST_WORKSPACE) return { error: "This is the server's first workspace, which can't be deleted." };
+    const w = (await context.svc.workspaces.get(ws))!;
+    if (data.name.trim() !== w.name) return { error: `Type the workspace's name, ${w.name}, to delete it.` };
+    await context.svc.artifacts.removeWorkspace(ws);
+    return { ok: true as const };
   });

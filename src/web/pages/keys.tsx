@@ -238,8 +238,8 @@ export default function Keys({ shell, keys }: KeysProps) {
           <p className="text-muted-foreground">
             Any MCP client with remote (Streamable HTTP) servers can connect to <code className="font-mono text-[13px] text-foreground">{app}/mcp</code>. Your agent gets{" "}
             <code className="font-mono text-[13px] text-foreground">publish_artifact</code>, <code className="font-mono text-[13px] text-foreground">start_upload</code>,{" "}
-            <code className="font-mono text-[13px] text-foreground">read_artifact</code>, <code className="font-mono text-[13px] text-foreground">list_artifacts</code> and{" "}
-            <code className="font-mono text-[13px] text-foreground">get_artifact</code>.
+            <code className="font-mono text-[13px] text-foreground">read_artifact</code>, <code className="font-mono text-[13px] text-foreground">list_artifacts</code>,{" "}
+            <code className="font-mono text-[13px] text-foreground">get_artifact</code> and <code className="font-mono text-[13px] text-foreground">delete_artifact</code>, plus tools for docs.
           </p>
           <Tabs defaultValue="claude">
             <TabsList aria-label="Client">

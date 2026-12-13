@@ -2,8 +2,8 @@ import { Hono, type Context } from "hono";
 import { contentBase, contentRequest, type Config } from "./config.ts";
 import type { Db } from "./db.ts";
 import type { Storage } from "./storage.ts";
-import { fileKey } from "./storage.ts";
-import { Artifacts, PublishError, typeFor, type Actor } from "./artifacts.ts";
+import { docFileKey, fileKey } from "./storage.ts";
+import { Artifacts, PublishError, typeFor, type Actor, type Deleter } from "./artifacts.ts";
 import { Auth, safeNext, type ProviderId, type User } from "./auth.ts";
 import { AccountError, Accounts } from "./accounts.ts";
 import { checkViewToken, makeViewToken, randomString } from "./crypto.ts";
@@ -17,7 +17,7 @@ import { DocEditError, Docs, type Op, type SocketData } from "./docs.ts";
 import { fromForm, fromJson } from "./publish-input.ts";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AccountPage, Ui, UiContext } from "./web/context.ts";
-import type { WorkspaceId, WorkspaceRole } from "./workspaces.ts";
+import { canManage, type WorkspaceId, type WorkspaceRole } from "./workspaces.ts";
 
 /** The signed-in person, and the workspace their session works in (null when nobody is signed in). */
 type Env = { Variables: { user: User | null; ws: WorkspaceId | null; role: WorkspaceRole | null } };
@@ -444,6 +444,43 @@ export function createApp(
     });
   });
 
+  // ----- deleting (API key or session) -----
+  /** Who asks: an agent by its key, or a signed-in person with whether they manage the workspace. */
+  async function deleterFor(c: Context<Env>): Promise<{ ws: WorkspaceId; who: Deleter } | null> {
+    const key = await auth.keyFromRequest(c);
+    if (key) return { ws: key.ws, who: { keyId: key.id } };
+    if (c.req.header("authorization")) return null;
+    const user = c.get("user");
+    const ws = c.get("ws");
+    return user && ws !== null ? { ws, who: { userId: user.id, manage: canManage(c.get("role") ?? "member") } } : null;
+  }
+  const NOT_YOURS = "Only the workspace's owners and admins, and whoever published it, can delete it. An agent can delete only what it published.";
+  app.delete("/api/artifacts/:id", async (c) => {
+    const d = await deleterFor(c);
+    if (!d) return unauthorized(c);
+    const id = c.req.param("id").toLowerCase();
+    const may = await artifacts.mayDelete(d.ws, id, d.who);
+    if (may === null) return c.json({ error: `No artifact with id ${id}.` }, 404);
+    if (!may) return c.json({ error: NOT_YOURS }, 403);
+    await artifacts.remove(d.ws, id);
+    return c.json({ deleted: id });
+  });
+  app.delete("/api/artifacts/:id/versions/:version", async (c) => {
+    const d = await deleterFor(c);
+    if (!d) return unauthorized(c);
+    const id = c.req.param("id").toLowerCase();
+    const version = Number(c.req.param("version"));
+    const may = await artifacts.mayDelete(d.ws, id, d.who);
+    if (may === null) return c.json({ error: `No artifact with id ${id}.` }, 404);
+    if (!may) return c.json({ error: NOT_YOURS }, 403);
+    try {
+      await artifacts.removeVersion(d.ws, id, version);
+    } catch (e) {
+      return publishError(c, e);
+    }
+    return c.json({ deleted: id, version });
+  });
+
   // ----- docs (API key or session) -----
   const docError = (c: Context, e: unknown) => {
     if (e instanceof DocEditError) return c.json({ error: e.message, ...(e.block ? { block: e.block } : {}) }, e.block ? 409 : 400);
@@ -583,7 +620,7 @@ export function createApp(
     if (!type) return c.json({ error: "Images only: PNG, JPEG, GIF or WebP." }, 400);
     if (file.size > cfg.maxUploadBytes) return c.json({ error: `Too large (limit ${cfg.maxUploadBytes / 1048576} MB).` }, 413);
     const name = `${randomName()}.${ext === "jpeg" ? "jpg" : ext}`;
-    await storage.put(`a/${id}/files/${name}`, new Uint8Array(await file.arrayBuffer()), type);
+    await artifacts.addDocFile(ws, id, name, new Uint8Array(await file.arrayBuffer()), type);
     return c.json({ url: `${cfg.appUrl}/docs/${id}/files/${name}` }, 201);
   });
   app.get("/docs/:id/files/:name", async (c) => {
@@ -594,7 +631,7 @@ export function createApp(
     if (!m || !/^[a-z][a-z0-9]{0,62}$/.test(id)) return c.text("Not found", 404);
     // Only for people in the doc's workspace; to anyone else the image doesn't exist.
     if ((await workspaces.forPage(user.id, id)) === null) return c.text("Not found", 404);
-    const data = await storage.get(`a/${id}/files/${name}`);
+    const data = await storage.get(docFileKey(id, name));
     if (!data) return c.text("Not found", 404);
     return c.body(data as Uint8Array<ArrayBuffer>, 200, {
       "content-type": IMAGE_TYPES[m[1]!]!,

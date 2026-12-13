@@ -102,6 +102,7 @@ Every page, project, agent and invite belongs to a workspace. A server starts wi
   signed in as that person.
 - An agent signs in to one workspace: the sign-in page asks which one when you're in several. Agent names only
   need to be unique inside a workspace.
+- Owners delete a workspace, with everything in it, from Workspace settings. Workspace 1 can't be deleted.
 - Opening a page link from another of your workspaces switches you to that workspace. Pages, projects, agents,
   people and search never show anything from a workspace you're not in.
 
