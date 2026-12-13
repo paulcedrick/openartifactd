@@ -8,6 +8,7 @@ import type { Updates } from "../updates.ts";
 import type { Installer } from "../installer.ts";
 import type { Storage } from "../storage.ts";
 import type { MyWorkspace, WorkspaceId, WorkspaceRole, Workspaces } from "../workspaces.ts";
+import type { Seam } from "../extension.ts";
 
 /**
  * What the Hono app (src/app.tsx) hands to every UI request after its own middleware ran:
@@ -21,7 +22,7 @@ export type UiContext = {
   role: WorkspaceRole | null;
   /** With many workspaces: every workspace the signed-in person belongs to, for the header's switcher. */
   workspaces?: MyWorkspace[];
-  svc: { cfg: Config; db: Db; storage: Storage; artifacts: Artifacts; docs: Docs; auth: Auth; accounts: Accounts; workspaces: Workspaces; updates: Updates; installer: Installer };
+  svc: { cfg: Config; db: Db; storage: Storage; artifacts: Artifacts; docs: Docs; auth: Auth; accounts: Accounts; workspaces: Workspaces; updates: Updates; installer: Installer; seam: Seam };
   /** A refused sign-in, shown once on the sign-in page. */
   loginError?: string;
   /** First-run setup, an invite or a password reset: forms that work before anyone is signed in. */
@@ -44,7 +45,13 @@ export type UiContext = {
 
 export type AccountPage =
   | { page: "setup"; code: string; name?: string; email?: string; error?: string }
-  | { page: "invite" | "reset"; token: string; link: OpenLink | null; name?: string; error?: string; /** Who is signed in, if anyone. */ you?: string | null };
+  | { page: "invite" | "reset"; token: string; link: OpenLink | null; name?: string; error?: string; /** Who is signed in, if anyone. */ you?: string | null }
+  /** With a mailer: asking for a reset link, and having sent it (`sent`, said the same whether or not the account exists). */
+  | { page: "forgot"; email?: string; sent?: boolean; error?: string }
+  /** Sign-up opened by the extension: the email, then "check your email". */
+  | { page: "signup"; email?: string; sent?: boolean; error?: string }
+  /** The emailed sign-up link: a name and a password. `email` is null when the link is unknown, used or expired. */
+  | { page: "finish-signup"; token: string; email: string | null; name?: string; error?: string };
 
 /** Renders one UI request: a page or a server function call. */
 export type Ui = (request: Request, context: UiContext) => Response | Promise<Response>;

@@ -12,6 +12,7 @@
 // - one-time links (uploads, invites): the workspace stored on the link.
 
 import type { Db } from "./db.ts";
+import { Seam } from "./extension.ts";
 
 declare const brand: unique symbol;
 /** A workspace's id. Only made from a database row or a constant, never from a request. */
@@ -63,7 +64,10 @@ function cleanName(name: string): string {
 }
 
 export class Workspaces {
-  constructor(private db: Db) {}
+  constructor(
+    private db: Db,
+    readonly seam: Seam = new Seam(),
+  ) {}
 
   async get(ws: WorkspaceId): Promise<Workspace | null> {
     const [w] = await this.db`select id, slug, name, created_at from workspaces where id = ${ws}`;
@@ -84,6 +88,7 @@ export class Workspaces {
         continue;
       }
       const ws = asWorkspace(rows[0].id);
+      this.seam.emit({ type: "workspace.created", ws, by });
       if (by !== null) await this.join(ws, by, "owner");
       return { ...rows[0], id: ws };
     }
@@ -114,7 +119,8 @@ export class Workspaces {
 
   /** Adds someone to a workspace. Someone already in it keeps their role. */
   async join(ws: WorkspaceId, userId: number, role: WorkspaceRole = "member"): Promise<void> {
-    await this.db`insert into memberships (workspace_id, user_id, role) values (${ws}, ${userId}, ${role}) on conflict do nothing`;
+    const added = await this.db`insert into memberships (workspace_id, user_id, role) values (${ws}, ${userId}, ${role}) on conflict do nothing returning user_id`;
+    if (added.length) this.seam.emit({ type: "member.added", ws, userId, role });
   }
 
   async isMember(ws: WorkspaceId, userId: number): Promise<boolean> {

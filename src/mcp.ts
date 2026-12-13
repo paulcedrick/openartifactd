@@ -3,6 +3,7 @@
 
 import type { Artifacts, Actor, FileInfo } from "./artifacts.ts";
 import { PublishError } from "./artifacts.ts";
+import { isLimitError } from "./extension.ts";
 import { fromJson } from "./publish-input.ts";
 import { fileKey, type Storage } from "./storage.ts";
 import { DocEditError, type Docs, type Op } from "./docs.ts";
@@ -455,6 +456,8 @@ export class McpServer {
         return text(e.block ? `${e.message}\n\n[${e.block.id} · ${e.block.hash}] ${e.block.markdown}` : e.message, e.block ? { block: e.block } : undefined, true);
       }
       if (e instanceof PublishError) return text(e.message, undefined, true);
+      // Over a limit the server's extension sets: say so, and where to raise it.
+      if (isLimitError(e)) return text(e.upgrade ? `${e.message} The workspace's admins can raise the limit at ${e.upgrade}` : e.message, e.upgrade ? { upgrade_url: e.upgrade } : undefined, true);
       throw e;
     }
   }

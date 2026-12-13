@@ -48,6 +48,8 @@ export type Config = {
   contentHost: string;
   contentMode: "wildcard" | "single";
   databaseUrl: string;
+  /** Optional: a database user that runs the migrations, so DATABASE_URL's user only needs to read and write rows. */
+  migrationDatabaseUrl: string | null;
   /** Signs view tokens. Long random string. */
   secret: string;
   github: GitHubConfig | null;
@@ -259,6 +261,7 @@ export function loadConfig(env: Env = process.env): Config {
     contentHost,
     contentMode,
     databaseUrl,
+    migrationDatabaseUrl: env.MIGRATION_DATABASE_URL?.trim() || null,
     secret,
     github,
     oidc,

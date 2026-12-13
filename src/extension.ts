@@ -1,0 +1,197 @@
+// The extension: how a deployment adds rules and services to the app without changing it.
+//
+// Every part is optional, and without an extension the app behaves exactly as it does on its own: nothing is limited,
+// sign-in follows the server's settings, nothing is emailed, and no extra routes or buttons appear. A deployment that
+// wants more starts the app from its own entry file with `start({ extension })` (src/start.ts). See docs/extensions.md.
+
+import type { Hono } from "hono";
+import type { Identity, User } from "./auth.ts";
+import type { WorkspaceId, WorkspaceRole } from "./workspaces.ts";
+import type { UiContext } from "./web/context.ts";
+
+/** Yes, or no with a reason the person reads: say what the limit is. */
+export type Decision = { ok: true } | { ok: false; reason: string };
+
+/** Something that adds to a workspace, asked about before it happens. */
+export type LimitAction =
+  /** Someone joins the workspace: an invite made or accepted, a person added back, a first sign-in. */
+  | { kind: "member.add" }
+  /** Files are stored for the workspace: a page version, a doc version, an image in a doc. */
+  | { kind: "storage.add"; bytes: number };
+
+/** A line on the usage screen: what is used of what is allowed. A null limit reads "no limit". */
+export type LimitLine = { label: string; used: number; limit: number | null; unit?: "bytes" };
+export type LimitSummary = { title?: string; lines: LimitLine[] };
+
+export type Limits = {
+  /** May this workspace do this now? Asked before the change; a refusal stops it with the reason. */
+  check(ws: WorkspaceId, action: LimitAction): Promise<Decision>;
+  /** Versions older than this many days are hidden, not deleted. The latest version always shows. Null: all of them. */
+  historyDays?(ws: WorkspaceId): Promise<number | null>;
+  /** Shown on the usage screen. */
+  describe?(ws: WorkspaceId): Promise<LimitSummary | null>;
+};
+
+/** Someone who would get an account: from GitHub or OIDC, or the sign-up screen. */
+export type Applicant = { provider: Identity["provider"]; login: string; name: string | null; email: string | null; emailVerified: boolean };
+
+export type Signup = {
+  /**
+   * Asked when the server's own sign-in settings don't let someone in: GitHub or OIDC sign-in with no allow-list
+   * match, and the sign-up screen. Someone who already has an account here is let in without asking.
+   */
+  mayCreateAccount(who: Applicant): Promise<Decision>;
+  /** Shows a sign-up screen for email and password accounts. Needs a mailer: the email is checked with a link. */
+  openSignUp?: boolean;
+  /** Asked before someone makes a workspace (WORKSPACES=many). Default: anyone signed in may. */
+  mayCreateWorkspace?(user: User): Promise<Decision>;
+};
+
+/** An email the app sends. `link` is the one thing to click; `text` says the rest, ready to send as it is. */
+export type Mail = {
+  kind: "invite" | "reset" | "signup" | "account-exists";
+  subject: string;
+  text: string;
+  link: string;
+  /** The workspace an invite is to. */
+  workspace?: string;
+};
+export type Mailer = { send(to: string, mail: Mail): Promise<void> };
+
+/** Told after something happened. Never asked: what it returns or throws doesn't change anything. */
+export type CoreEvent =
+  | { type: "account.created"; userId: number; email: string | null; provider: Identity["provider"] }
+  | { type: "workspace.created"; ws: WorkspaceId; by: number | null }
+  | { type: "workspace.deleted"; ws: WorkspaceId }
+  | { type: "member.added"; ws: WorkspaceId; userId: number; role: WorkspaceRole }
+  | { type: "member.removed"; ws: WorkspaceId; userId: number }
+  /** Pages, versions or files were added or deleted. */
+  | { type: "usage.changed"; ws: WorkspaceId };
+
+/** The app's services, for extra routes. */
+export type Services = UiContext["svc"];
+
+/** What an extra route's context holds: the signed-in person, their workspace and role, as the app's own routes see them. */
+export type AppEnv = { Variables: { user: User | null; ws: WorkspaceId | null; role: WorkspaceRole | null } };
+
+export type Links = {
+  /** Where "Upgrade" leads, on the usage screen and next to a refusal. Without it the button doesn't show. */
+  upgrade?: (ws: WorkspaceId) => string;
+  /** Where "Billing" leads, for the workspace's owners and admins. */
+  billing?: (ws: WorkspaceId) => string;
+  /** Shown under the sign-in and sign-up forms. */
+  terms?: string;
+  privacy?: string;
+};
+
+export type Extension = {
+  /** For the log. */
+  name?: string;
+  limits?: Limits;
+  signup?: Signup;
+  mailer?: Mailer;
+  onEvent?: (e: CoreEvent) => void | Promise<void>;
+  /** Extra routes, mounted after the app's own and before the screens, so they can't replace an app route. */
+  routes?: (app: Hono<AppEnv>, services: Services) => void;
+  links?: Links;
+  /**
+   * A folder of the extension's own migrations, named and numbered like the app's (0001_what.sql), applied after the
+   * app's and recorded in extension_migrations. Same rules: only add, so the release before still runs.
+   */
+  migrations?: URL;
+};
+
+/** A refused action, with the reason and where to raise the limit. Matched by name: the screens' build has its own copy. */
+export class LimitError extends Error {
+  override name = "LimitError";
+  readonly status = 403;
+  constructor(
+    message: string,
+    readonly upgrade: string | null,
+  ) {
+    super(message);
+  }
+}
+export const isLimitError = (e: unknown): e is LimitError => e instanceof Error && e.name === "LimitError";
+
+/** The extension as the app uses it: each part with its default when it's missing. */
+export class Seam {
+  constructor(
+    readonly ext: Extension = {},
+    private log: (msg: string, e: unknown) => void = (msg, e) => console.error(msg, e),
+  ) {}
+
+  /** Throws a LimitError when the extension refuses. Without limits, always allowed. */
+  async check(ws: WorkspaceId, action: LimitAction): Promise<void> {
+    const limits = this.ext.limits;
+    if (!limits) return;
+    const d = await limits.check(ws, action);
+    if (!d.ok) throw new LimitError(d.reason, this.upgrade(ws));
+  }
+
+  /** Versions created before this are hidden. Null: none are. */
+  async historyCutoff(ws: WorkspaceId): Promise<Date | null> {
+    const days = (await this.ext.limits?.historyDays?.(ws)) ?? null;
+    return days === null ? null : new Date(Date.now() - days * 86_400_000);
+  }
+
+  async describe(ws: WorkspaceId): Promise<LimitSummary | null> {
+    return (await this.ext.limits?.describe?.(ws)) ?? null;
+  }
+
+  upgrade(ws: WorkspaceId): string | null {
+    return this.ext.links?.upgrade?.(ws) ?? null;
+  }
+
+  billing(ws: WorkspaceId): string | null {
+    return this.ext.links?.billing?.(ws) ?? null;
+  }
+
+  /** Tells the extension, without waiting for it or letting its errors reach the caller. */
+  emit(e: CoreEvent): void {
+    const on = this.ext.onEvent;
+    if (!on) return;
+    try {
+      void Promise.resolve(on(e)).catch((err) => this.log(`Extension: onEvent failed for ${e.type}:`, err));
+    } catch (err) {
+      this.log(`Extension: onEvent failed for ${e.type}:`, err);
+    }
+  }
+
+  get mailer(): Mailer | null {
+    return this.ext.mailer ?? null;
+  }
+
+  /** Sends an email; false when there is no mailer or it failed (logged), so the caller falls back to showing the link. */
+  async mail(to: string, mail: Mail): Promise<boolean> {
+    if (!this.ext.mailer) return false;
+    try {
+      await this.ext.mailer.send(to, mail);
+      return true;
+    } catch (e) {
+      this.log(`Extension: couldn't send the ${mail.kind} email:`, e);
+      return false;
+    }
+  }
+
+  /** Whether someone the sign-in settings refused may make an account anyway. */
+  async mayCreateAccount(who: Applicant): Promise<Decision | null> {
+    return this.ext.signup ? this.ext.signup.mayCreateAccount(who) : null;
+  }
+
+  async mayCreateWorkspace(user: User): Promise<Decision> {
+    return (await this.ext.signup?.mayCreateWorkspace?.(user)) ?? { ok: true };
+  }
+
+  /** The sign-up screen shows when the extension opens it, email and password accounts are on, and mail can check the email. */
+  signUpOpen(localAccounts: boolean): boolean {
+    return localAccounts && !!this.ext.signup?.openSignUp && !!this.ext.mailer;
+  }
+
+  get terms(): string | null {
+    return this.ext.links?.terms ?? null;
+  }
+  get privacy(): string | null {
+    return this.ext.links?.privacy ?? null;
+  }
+}

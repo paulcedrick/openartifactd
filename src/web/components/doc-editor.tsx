@@ -1,4 +1,5 @@
 import "@blocknote/shadcn/style.css";
+import { refusedToast } from "@/lib/refused";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import * as Y from "yjs";
@@ -50,8 +51,13 @@ async function upload(id: string, file: File): Promise<string> {
   const body = new FormData();
   body.set("file", file);
   const r = await fetch(`/api/docs/${id}/files`, { method: "POST", body });
-  const j = (await r.json().catch(() => ({}))) as { url?: string; error?: string };
-  if (!r.ok || !j.url) throw new Error(j.error ?? `Upload failed (${r.status})`);
+  const j = (await r.json().catch(() => ({}))) as { url?: string; error?: string; upgrade_url?: string };
+  if (!r.ok || !j.url) {
+    // Said out loud: the editor only drops a failed image. Over a limit, with the way to raise it.
+    const error = j.error ?? `Upload failed (${r.status})`;
+    refusedToast({ error, upgrade: j.upgrade_url });
+    throw new Error(error);
+  }
   return j.url;
 }
 

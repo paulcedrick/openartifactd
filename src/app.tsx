@@ -18,9 +18,10 @@ import { fromForm, fromJson } from "./publish-input.ts";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AccountPage, Ui, UiContext } from "./web/context.ts";
 import { canManage, type WorkspaceId, type WorkspaceRole } from "./workspaces.ts";
+import { isLimitError, Seam, type AppEnv, type Extension } from "./extension.ts";
 
 /** The signed-in person, and the workspace their session works in (null when nobody is signed in). */
-type Env = { Variables: { user: User | null; ws: WorkspaceId | null; role: WorkspaceRole | null } };
+type Env = AppEnv;
 
 const randomName = () => randomString(20);
 
@@ -36,11 +37,13 @@ export function createApp(
   db: Db,
   storage: Storage,
   web?: Web,
-  deps: { updates?: Updates; installer?: Installer; docs?: Docs; log?: (line: string) => void } = {},
+  deps: { updates?: Updates; installer?: Installer; docs?: Docs; log?: (line: string) => void; extension?: Extension } = {},
 ) {
-  const artifacts = new Artifacts(db, storage, cfg.maxUploadBytes);
+  // The deployment's extension (src/extension.ts). Without one every part keeps the app's own behaviour.
+  const seam = new Seam(deps.extension);
+  const artifacts = new Artifacts(db, storage, cfg.maxUploadBytes, seam);
   const docs = deps.docs ?? new Docs(db, storage, artifacts);
-  const auth = new Auth(db, cfg);
+  const auth = new Auth(db, cfg, seam);
   const workspaces = auth.workspaces;
   const accounts = new Accounts(db, cfg, auth, deps.log);
   const uploads = new Uploads(db);
@@ -74,7 +77,7 @@ export function createApp(
   const updates = deps.updates ?? new Updates(cfg.updates, cfg.version);
   // Asks the updater service to install a release. Tests pass one that talks to a pretend updater.
   const installer = deps.installer ?? new Installer(cfg.updater, updates);
-  const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, auth, accounts, workspaces, updates, installer };
+  const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, auth, accounts, workspaces, updates, installer, seam };
   const LOGIN_ERROR = "oa_login_error";
 
   // ---------- content host: CONTENT_HOST ----------
@@ -156,7 +159,8 @@ export function createApp(
   }
 
   /** Forms that sign someone in or make an account. They come before any session, so they get their own check. */
-  const accountForm = (path: string) => path === "/setup" || path === "/auth/password" || path.startsWith("/invite/") || path.startsWith("/reset/");
+  const accountForm = (path: string) =>
+    path === "/setup" || path === "/auth/password" || path === "/forgot" || path === "/signup" || path.startsWith("/invite/") || path.startsWith("/reset/") || path.startsWith("/signup/");
   app.use("*", async (c, next) => {
     // Cookies only count for the app's own pages and for navigations. A request a page on another host sent in the
     // background (same-site included, e.g. from a sibling subdomain) gets no session, whatever the browser attached.
@@ -277,11 +281,61 @@ export function createApp(
         else await auth.createSession(c, user.id);
         return c.redirect("/");
       } catch (e) {
-        if (!(e instanceof AccountError)) throw e;
-        return accountPage(c, { page: kind, token, link: await accounts.readLink(token, kind), you: c.get("user")?.login ?? null, name: f.name, error: e.message }, 400);
+        if (!(e instanceof AccountError) && !isLimitError(e)) throw e;
+        return accountPage(c, { page: kind, token, link: await accounts.readLink(token, kind), you: c.get("user")?.login ?? null, name: f.name, error: (e as Error).message }, 400);
       }
     });
   }
+
+  // With a mailer (src/extension.ts): "Forgot your password?" emails a reset link.
+  app.get("/forgot", async (c) => (accounts.canSendResets() ? accountPage(c, { page: "forgot" }) : c.redirect("/login")));
+  app.post("/forgot", async (c) => {
+    if (!accounts.canSendResets()) return c.redirect("/login");
+    const f = await form(c);
+    try {
+      await accounts.forgotPassword(f.email ?? "");
+      return accountPage(c, { page: "forgot", email: f.email, sent: true });
+    } catch (e) {
+      if (!(e instanceof AccountError)) throw e;
+      return accountPage(c, { page: "forgot", email: f.email, error: e.message }, 400);
+    }
+  });
+
+  // Sign-up, when the extension opens it: an email, then a link sent to it to choose a password.
+  app.get("/signup", async (c) => {
+    if (!accounts.signUpOpen()) return c.redirect("/login");
+    if (c.get("user")) return c.redirect("/");
+    return accountPage(c, { page: "signup" });
+  });
+  app.post("/signup", async (c) => {
+    if (!accounts.signUpOpen()) return c.redirect("/login");
+    const f = await form(c);
+    try {
+      await accounts.startSignUp(f.email ?? "");
+      return accountPage(c, { page: "signup", email: f.email, sent: true });
+    } catch (e) {
+      if (!(e instanceof AccountError)) throw e;
+      return accountPage(c, { page: "signup", email: f.email, error: e.message }, 400);
+    }
+  });
+  app.get("/signup/:token", async (c) => {
+    const token = c.req.param("token");
+    const link = await accounts.readLink(token, "signup");
+    return accountPage(c, { page: "finish-signup", token, email: link?.email ?? null }, link ? undefined : 404);
+  });
+  app.post("/signup/:token", async (c) => {
+    const token = c.req.param("token");
+    const f = await form(c);
+    try {
+      const user = await accounts.finishSignUp(token, { name: f.name ?? "", password: f.password ?? "" });
+      await auth.createSession(c, user.id);
+      return c.redirect("/");
+    } catch (e) {
+      if (!(e instanceof AccountError) && !isLimitError(e)) throw e;
+      const link = await accounts.readLink(token, "signup");
+      return accountPage(c, { page: "finish-signup", token, email: link?.email ?? null, name: f.name, error: (e as Error).message }, 400);
+    }
+  });
 
   app.post("/logout", async (c) => {
     await auth.logout(c);
@@ -343,6 +397,8 @@ export function createApp(
     (c.req.header("content-type") ?? "").includes("multipart/form-data") ? fromForm(await c.req.formData()) : fromJson(await c.req.json());
   const publishError = (c: Context, e: unknown) => {
     if (e instanceof PublishError) return c.json({ error: e.message }, e.status);
+    // Over a limit the extension sets: the reason, and where to raise it when there is such a place.
+    if (isLimitError(e)) return c.json({ error: e.message, ...(e.upgrade ? { upgrade_url: e.upgrade } : {}) }, 403);
     if (e instanceof SyntaxError) return c.json({ error: "Body must be JSON or multipart/form-data." }, 400);
     throw e;
   };
@@ -593,8 +649,9 @@ export function createApp(
     "/api/docs/:id/export.md",
     docRoute(async (c, ws, id) => {
       const q = Number(c.req.query("v"));
-      const [a] = await db`select title, latest_version from artifacts where id = ${id} and workspace_id = ${ws}`;
-      const v = Number.isInteger(q) && q >= 1 && q <= a.latest_version ? q : null;
+      const a = (await artifacts.get(ws, id))!;
+      // Only versions the history limit shows; anything else is the live doc.
+      const v = Number.isInteger(q) && a.versions.some((x) => x.version === q) ? q : null;
       const md = v ? new TextDecoder().decode((await storage.get(fileKey(id, v, "index.md"))) ?? new Uint8Array()) : (await docs.read(ws, id)).markdown + "\n";
       const name = (String(a.title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "doc") + (v ? `-v${v}` : "") + ".md";
       return c.body(md, 200, { "content-type": "text/markdown; charset=utf-8", "content-disposition": `attachment; filename="${name}"` });
@@ -620,7 +677,11 @@ export function createApp(
     if (!type) return c.json({ error: "Images only: PNG, JPEG, GIF or WebP." }, 400);
     if (file.size > cfg.maxUploadBytes) return c.json({ error: `Too large (limit ${cfg.maxUploadBytes / 1048576} MB).` }, 413);
     const name = `${randomName()}.${ext === "jpeg" ? "jpg" : ext}`;
-    await artifacts.addDocFile(ws, id, name, new Uint8Array(await file.arrayBuffer()), type);
+    try {
+      await artifacts.addDocFile(ws, id, name, new Uint8Array(await file.arrayBuffer()), type);
+    } catch (e) {
+      return publishError(c, e);
+    }
     return c.json({ url: `${cfg.appUrl}/docs/${id}/files/${name}` }, 201);
   });
   app.get("/docs/:id/files/:name", async (c) => {
@@ -777,6 +838,9 @@ export function createApp(
     return out === null ? c.body(null, 202) : c.json(out);
   });
   app.on(["GET", "DELETE"], "/mcp", (c) => c.body(null, 405, { allow: "POST" }));
+
+  // ----- the extension's own routes: after the app's, so they can't replace one -----
+  deps.extension?.routes?.(app, svc);
 
   // ----- everything else is the UI -----
   /** Hands the request to the UI with the user and services; `status` overrides the page's own. */

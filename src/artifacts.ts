@@ -2,6 +2,7 @@ import type { Db } from "./db.ts";
 import { newArtifactId } from "./crypto.ts";
 import { docFileKey, fileKey, pagePrefix, versionPrefix, type Storage } from "./storage.ts";
 import type { WorkspaceId } from "./workspaces.ts";
+import { Seam } from "./extension.ts";
 
 export type Actor = { keyId?: number; userId?: number };
 
@@ -277,6 +278,8 @@ export class Artifacts {
     private db: Db,
     private storage: Storage,
     private maxBytes: number,
+    /** The deployment's extension: limits on storage, hidden history, usage events. */
+    readonly seam: Seam = new Seam(),
   ) {}
 
   validate(files: UploadFile[]): { entry: string; infos: FileInfo[]; total: number } {
@@ -325,6 +328,7 @@ export class Artifacts {
       input.title = title;
     }
 
+    await this.seam.check(ws, { kind: "storage.add", bytes: total });
     // Upload first: a failed upload leaves no row pointing at missing files.
     for (const f of input.files) await this.storage.put(fileKey(id, version, f.path), f.data, typeFor(f.path)!);
 
@@ -352,6 +356,7 @@ export class Artifacts {
                        ${actor.keyId ?? null}, ${actor.userId ?? null})`;
     });
     this.clearCache(ws);
+    this.seam.emit({ type: "usage.changed", ws });
 
     return { id: id!, version, created };
   }
@@ -526,6 +531,7 @@ export class Artifacts {
     if (!gone.length) return false;
     this.clearCache(ws);
     this.onRemove?.(id);
+    this.seam.emit({ type: "usage.changed", ws });
     // Rows first: a file left behind by a failed delete is wasted space, while a row without its files is a broken page.
     await this.storage.deleteAll(pagePrefix(id)).catch((e) => console.error(`Storage: couldn't delete the files of ${id}:`, e));
     return true;
@@ -542,6 +548,7 @@ export class Artifacts {
       if (!gone.length) throw new PublishError(`${id} has no version ${version}.`, 404);
     });
     this.clearCache(ws);
+    this.seam.emit({ type: "usage.changed", ws });
     await this.storage.deleteAll(versionPrefix(id, version)).catch((e) => console.error(`Storage: couldn't delete the files of ${id} v${version}:`, e));
   }
 
@@ -551,6 +558,7 @@ export class Artifacts {
     // The workspace's rows go with it (foreign keys on delete cascade); sessions in it fall back to another workspace.
     await this.db`delete from workspaces where id = ${ws}`;
     this.clearCache(ws);
+    this.seam.emit({ type: "workspace.deleted", ws });
     for (const id of ids) {
       this.onRemove?.(id);
       await this.storage.deleteAll(pagePrefix(id)).catch((e) => console.error(`Storage: couldn't delete the files of ${id}:`, e));
@@ -561,8 +569,10 @@ export class Artifacts {
 
   /** Records an image added to a doc, so it counts toward the workspace's storage. */
   async addDocFile(ws: WorkspaceId, id: string, name: string, data: Uint8Array, type: string): Promise<void> {
+    await this.seam.check(ws, { kind: "storage.add", bytes: data.byteLength });
     await this.storage.put(docFileKey(id, name), data, type);
     await this.db`insert into doc_files (workspace_id, artifact_id, name, size) values (${ws}, ${id}, ${name}, ${data.byteLength}) on conflict do nothing`;
+    this.seam.emit({ type: "usage.changed", ws });
   }
 
   /**
@@ -784,16 +794,22 @@ export class Artifacts {
     }));
   }
 
-  async get(ws: WorkspaceId, id: string): Promise<(Artifact & { versions: Version[] }) | null> {
+  /**
+   * A page with its versions, newest first. Versions older than the extension's history limit are left out (the
+   * latest always stays); `hidden` counts them.
+   */
+  async get(ws: WorkspaceId, id: string): Promise<(Artifact & { versions: Version[]; hidden: number }) | null> {
     const [a] = await this.db`
       select a.id, a.kind, a.title, a.summary, a.project, a.tags, a.latest_version, k.label as agent, a.created_at, a.updated_at
       from artifacts a left join api_keys k on k.id = a.created_by_key where a.id = ${id.toLowerCase()} and a.workspace_id = ${ws}`;
     if (!a) return null;
-    const versions = await this.db`
+    const all: Version[] = await this.db`
       select v.version, v.entry, v.files, v.total_bytes, v.note, k.label as agent, u.login as user_login, v.created_at
       from versions v left join api_keys k on k.id = v.published_by_key left join users u on u.id = v.published_by_user
       where v.artifact_id = ${a.id} and v.workspace_id = ${ws} order by v.version desc`;
-    return { ...a, versions };
+    const cutoff = await this.seam.historyCutoff(ws);
+    const versions = cutoff ? all.filter((v, i) => i === 0 || new Date(v.created_at) >= cutoff) : all;
+    return { ...a, versions, hidden: all.length - versions.length };
   }
 
   /** Counts for filter lists. With a project (null: no project), agents and tags are counted inside it. */

@@ -15,6 +15,11 @@ import { isAccountError, type Role } from "../../accounts.ts";
 import { runChecks } from "../../setup-check.ts";
 import { canManage, effectiveRole, FIRST_WORKSPACE, isWorkspaceError, type WorkspaceId, type WorkspaceRole } from "../../workspaces.ts";
 import { isPublishError } from "../../artifacts.ts";
+import { isLimitError } from "../../extension.ts";
+
+/** A refusal for the screen: the reason, and where to raise the limit when the server's extension says. */
+type Refusal = { error: string; upgrade?: string | null };
+const refusal = (e: unknown): Refusal | null => (isLimitError(e) ? { error: e.message, upgrade: e.upgrade } : isAccountError(e) || isWorkspaceError(e) || isPublishError(e) ? { error: e.message } : null);
 
 /**
  * Data for each screen. Every call goes through the Hono app first (src/app.tsx), which puts the
@@ -29,7 +34,8 @@ const updateFor = (c: UiContext): Shell["update"] => {
 };
 
 const shellOf = (c: UiContext): Shell => ({
-  site: { name: c.svc.cfg.siteName, appUrl: c.svc.cfg.appUrl, version: c.svc.cfg.version },
+  site: { name: c.svc.cfg.siteName, appUrl: c.svc.cfg.appUrl, version: c.svc.cfg.version, terms: c.svc.seam.terms, privacy: c.svc.seam.privacy },
+  billing: c.ws !== null && c.role && canManage(c.role) ? c.svc.seam.billing(c.ws) : null,
   user: c.user ? { login: c.user.login, name: c.user.name, avatar_url: c.user.avatar_url, admin: c.user.admin, manage: !!c.role && canManage(c.role) } : null,
   // The switcher in the header: only with many workspaces, the only time the app loads the person's list.
   workspace:
@@ -260,6 +266,7 @@ export const viewerData = createServerFn({ method: "GET" })
       link: `${cfg.appUrl}/a/${a.id}${v.version === a.latest_version ? "" : `?v=${v.version}`}`,
       more,
       canDelete: (await artifacts.mayDelete(ws, a.id, { userId: context.user!.id, manage: canManage(await roleIn(context, ws)) })) === true,
+      upgrade: a.hidden ? context.svc.seam.upgrade(ws) : null,
     };
   });
 
@@ -291,8 +298,18 @@ export const usageData = createServerFn({ method: "GET" })
   .middleware([signedIn])
   .handler(async ({ context }) => {
     const ws = wsOf(context);
-    const [usage, w] = await Promise.all([context.svc.artifacts.usage(ws), context.svc.workspaces.get(ws)]);
-    return { shell: shellOf(context), usage, workspace: context.svc.cfg.workspaces === "many" ? (w?.name ?? null) : null };
+    const { seam } = context.svc;
+    const [usage, w, limits] = await Promise.all([context.svc.artifacts.usage(ws), context.svc.workspaces.get(ws), seam.describe(ws)]);
+    const manage = canManage(roleOf(context));
+    return {
+      shell: shellOf(context),
+      usage,
+      workspace: context.svc.cfg.workspaces === "many" ? (w?.name ?? null) : null,
+      // From the server's extension, when it has any: the workspace's limits, and where to raise them.
+      limits,
+      upgrade: manage ? seam.upgrade(ws) : null,
+      billing: manage ? seam.billing(ws) : null,
+    };
   });
 
 /** "Save version" on a doc: the live doc as the next version, with the person's note. */
@@ -304,7 +321,12 @@ export const saveDocVersion = createServerFn({ method: "POST" })
     const ws = await pageWs(context, data.id);
     const a = await artifacts.get(ws, data.id);
     if (!a || a.kind !== "doc") throw notFound();
-    return docs.saveVersion(ws, a.id, { userId: context.user!.id }, data.note);
+    try {
+      return await docs.saveVersion(ws, a.id, { userId: context.user!.id }, data.note);
+    } catch (e) {
+      if (isLimitError(e)) return { error: e.message, upgrade: e.upgrade };
+      throw e;
+    }
   });
 
 /** "Restore": an old version back as the live doc, saved as a new version. */
@@ -316,7 +338,12 @@ export const restoreDocVersion = createServerFn({ method: "POST" })
     const ws = await pageWs(context, data.id);
     const a = await artifacts.get(ws, data.id);
     if (!a || a.kind !== "doc") throw notFound();
-    return docs.restore(ws, a.id, data.version, { userId: context.user!.id });
+    try {
+      return await docs.restore(ws, a.id, data.version, { userId: context.user!.id });
+    } catch (e) {
+      if (isLimitError(e)) return { error: e.message, upgrade: e.upgrade };
+      throw e;
+    }
   });
 
 /** "New doc": an empty doc in a project, made by the person. */
@@ -410,6 +437,8 @@ export const loginData = createServerFn({ method: "GET" })
       access: accessNote(cfg),
       devLogin: cfg.devLogin,
       error: context.loginError,
+      forgot: context.svc.accounts.canSendResets(),
+      signUp: context.svc.accounts.signUpOpen(),
     };
   });
 
@@ -440,6 +469,7 @@ export const peopleData = createServerFn({ method: "GET" })
       admin: true as const,
       me: { id: context.user!.id, role: roleOf(context) },
       localAccounts: cfg.localAccounts,
+      mailer: !!context.svc.seam.mailer,
       people: await accounts.people(ws),
       removed: await accounts.removedPeople(ws),
       invites: await accounts.pendingInvites(ws),
@@ -447,12 +477,13 @@ export const peopleData = createServerFn({ method: "GET" })
   });
 
 /** A change to someone in the workspace: nothing, or why it was refused. */
-const personCall = async (run: () => Promise<unknown>): Promise<{ ok: true } | { error: string }> => {
+const personCall = async (run: () => Promise<unknown>): Promise<{ ok: true } | Refusal> => {
   try {
     await run();
     return { ok: true };
   } catch (e) {
-    if (isAccountError(e)) return { error: e.message };
+    const r = refusal(e);
+    if (r) return r;
     throw e;
   }
 };
@@ -472,13 +503,14 @@ export const addPersonBack = createServerFn({ method: "POST" })
   .validator((input: { id: number }) => ({ id: Number(input.id) }))
   .handler(({ context, data }) => personCall(() => context.svc.accounts.addBack(wsOf(context), { user: context.user!, role: roleOf(context) }, data.id)));
 
-/** An invite or reset link, returned once: only its hash is kept. */
-type LinkResult = { link: { link: string; email: string; expires_at: Date; kind: "invite" | "reset" } } | { error: string };
-const accountCall = async (run: () => Promise<{ link: string; email: string; expires_at: Date }>, kind: "invite" | "reset"): Promise<LinkResult> => {
+/** An invite or reset link, returned once: only its hash is kept. `sent`: it was emailed too. */
+type LinkResult = { link: { link: string; email: string; expires_at: Date; kind: "invite" | "reset"; sent: boolean } } | Refusal;
+const accountCall = async (run: () => Promise<{ link: string; email: string; expires_at: Date; sent: boolean }>, kind: "invite" | "reset"): Promise<LinkResult> => {
   try {
     return { link: { ...(await run()), kind } };
   } catch (e) {
-    if (isAccountError(e)) return { error: e.message };
+    const r = refusal(e);
+    if (r) return r;
     throw e;
   }
 };
@@ -530,6 +562,8 @@ export const createWorkspace = createServerFn({ method: "POST" })
   .middleware([manyWorkspaces])
   .validator((input: { name: string }) => ({ name: String(input.name ?? "").slice(0, 200) }))
   .handler(async ({ context, data }) => {
+    const may = await context.svc.seam.mayCreateWorkspace(context.user!);
+    if (!may.ok) return { error: may.reason };
     const r = await workspaceCall(() => context.svc.workspaces.create({ name: data.name }, context.user!.id));
     if ("error" in r) return r;
     await context.svc.auth.switchWorkspace(cookie, r.value.id);
