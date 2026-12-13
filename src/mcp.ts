@@ -65,7 +65,11 @@ export const tools = (site: string) => [
         files: { type: "array", items: fileSchema, description: "Several files instead of `html`." },
         id: { type: "string", description: "Existing artifact id, to publish a new version of it." },
         project: { type: "string", description: "Project it belongs to, usually the repo or product name." },
-        tags: { type: "array", items: { type: "string" } },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "A few lowercase tags, like managed-cloud. Reuse tags that exist (list_tags): usually one for the feature or ticket and one for the kind of page (plan, design-options, walkthrough, research).",
+        },
         note: { type: "string", description: "What changed in this version." },
       },
     },
@@ -84,7 +88,11 @@ export const tools = (site: string) => [
         title: { type: "string", description: "Short name shown in the index. Defaults to the page's <title>." },
         id: { type: "string", description: "Existing artifact id, to publish a new version of it." },
         project: { type: "string", description: "Project it belongs to, usually the repo or product name." },
-        tags: { type: "array", items: { type: "string" } },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "A few lowercase tags, like managed-cloud. Reuse tags that exist (list_tags): usually one for the feature or ticket and one for the kind of page (plan, design-options, walkthrough, research).",
+        },
         note: { type: "string", description: "What changed in this version." },
       },
     },
@@ -121,9 +129,32 @@ export const tools = (site: string) => [
         sort: { type: "string", enum: ["updated", "relevance"], description: "updated (default): newest first. relevance: best match first." },
         project: { type: "string" },
         tag: { type: "string" },
+        tags: { type: "array", items: { type: "string" }, description: "Only artifacts that have every one of these tags." },
         kind: { type: "string", enum: ["page", "doc"], description: "Only pages (HTML) or only docs (live documents)." },
         limit: { type: "number", description: "Default 20, at most 100." },
       },
+    },
+  },
+  {
+    name: "list_tags",
+    description:
+      "The tags in use, most used first, with how many artifacts have each and in which projects. Call it before you tag a new artifact, and reuse a tag that fits rather than spelling a new one.",
+    inputSchema: { type: "object", properties: { project: { type: "string", description: "Only count artifacts in this project." } } },
+  },
+  {
+    name: "update_artifact",
+    description:
+      "Change an artifact's tags, project or title without publishing a new version. `tags` replaces the whole list: pass every tag it should keep. " +
+      "Works for pages and docs; a doc's title follows its first heading, so change that with edit_doc.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        tags: { type: "array", items: { type: "string" } },
+        project: { type: "string", description: "Empty to leave it in no project." },
+        title: { type: "string", description: "Pages only." },
+      },
+      required: ["id"],
     },
   },
   {
@@ -157,7 +188,11 @@ export const tools = (site: string) => [
         title: { type: "string", description: "Only for a doc that doesn't start with a heading: a doc that does is titled by it." },
         markdown: { type: "string", description: "The doc's content. Start it with a # heading: that is the doc's title, and stays in step as people edit it." },
         project: { type: "string", description: "Project it belongs to, usually the repo or product name." },
-        tags: { type: "array", items: { type: "string" } },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "A few lowercase tags, like managed-cloud. Reuse tags that exist (list_tags): usually one for the feature or ticket and one for the kind of page (plan, design-options, walkthrough, research).",
+        },
         note: { type: "string", description: "Note for the first version." },
       },
       required: ["markdown"],
@@ -308,6 +343,7 @@ export class McpServer {
             "the colours to use, and how to check the page before publishing. " +
             "For writing people will keep editing (plans, specs, notes), make a doc with create_doc and change it with read_doc and edit_doc. " +
             "Reuse an artifact's id to publish a new version instead of creating duplicates. " +
+            "Tag what you publish with tags that already exist (list_tags), and fix an artifact's tags with update_artifact. " +
             "When the page is already saved as files, use start_upload and curl instead of publish_artifact. " +
             "To change an existing page, read_artifact it to disk, edit, and upload a new version.",
         });
@@ -352,7 +388,8 @@ export class McpServer {
           q: typeof args.query === "string" ? args.query : undefined,
           sort: args.sort === "relevance" ? "relevance" : undefined,
           project: typeof args.project === "string" ? args.project : undefined,
-          tag: typeof args.tag === "string" ? args.tag.toLowerCase() : undefined,
+          tag: typeof args.tag === "string" ? args.tag : undefined,
+          tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
           kind: args.kind === "doc" || args.kind === "page" ? args.kind : undefined,
           limit: Math.min(Number(args.limit ?? 20) || 20, 100),
         });
@@ -368,6 +405,21 @@ export class McpServer {
         }));
         const lines = items.map((a) => `- ${a.title} (${a.kind === "doc" ? "doc, " : ""}id ${a.id}, v${a.version}${a.project ? `, ${a.project}` : ""}): ${a.url}`);
         return text(lines.length ? lines.join("\n") : "No artifacts match.", { artifacts: items });
+      }
+      if (name === "list_tags") {
+        const tags = await this.artifacts.tags(ws, str(args.project));
+        const lines = tags.map((t) => `- ${t.tag}: ${t.artifacts}${t.projects.length ? ` (${t.projects.join(", ")})` : ""}`);
+        return text(lines.length ? lines.join("\n") : "No tags yet.", { tags: tags.map((t) => ({ tag: t.tag, artifacts: t.artifacts, projects: t.projects })) });
+      }
+      if (name === "update_artifact") {
+        const a = await this.artifacts.describe(ws, String(args.id ?? ""), {
+          title: typeof args.title === "string" ? args.title : undefined,
+          project: typeof args.project === "string" ? args.project : undefined,
+          tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
+        });
+        if (!a) return text(`No artifact with id ${args.id}.`, undefined, true);
+        const info = { id: a.id, title: a.title, project: a.project, tags: a.tags, url: `${this.appUrl}/a/${a.id}` };
+        return text(`Updated ${info.url}: ${a.tags.length ? a.tags.map((t) => `#${t}`).join(" ") : "no tags"}${a.project ? `, in ${a.project}` : ""}.`, info);
       }
       if (name === "get_artifact") {
         const a = await this.artifacts.get(ws, String(args.id ?? ""));

@@ -216,6 +216,17 @@ export const tagData = createServerFn({ method: "GET" })
     };
   });
 
+/** An artifact's tags, from its details: anyone in the workspace, as agents can. No new version. */
+export const saveTags = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .validator((input: { id: string; tags: string[] }) => ({ id: String(input.id), tags: (Array.isArray(input.tags) ? input.tags : []).map(String).slice(0, 50) }))
+  .handler(async ({ context, data }) => {
+    const ws = await pageWs(context, data.id);
+    const a = await context.svc.artifacts.describe(ws, data.id, { tags: data.tags });
+    if (!a) throw notFound();
+    return { tags: a.tags };
+  });
+
 /** Renames a tag on every artifact that has it, or merges it into a tag that exists. Owners and admins only. */
 export const renameTag = createServerFn({ method: "POST" })
   .middleware([signedIn])

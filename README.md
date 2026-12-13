@@ -49,7 +49,7 @@ no wildcard: [self-hosting](#self-hosting) has the details.
 ## Features
 
 - **Publish from anything.** An MCP server with tools for pages (`publish_artifact`,
-  `start_upload`, `read_artifact`, `list_artifacts`, `get_artifact`, `delete_artifact`) and docs (`create_doc`,
+  `start_upload`, `read_artifact`, `list_artifacts`, `get_artifact`, `delete_artifact`, `list_tags`, `update_artifact`) and docs (`create_doc`,
   `read_doc`, `edit_doc`, and `list_comments`, `add_comment`, `reply_comment`, `resolve_comment`), plus a small HTTP API for scripts and CI.
 - **Better pages from every agent.** The MCP server's `guide` tool gives agents design rules before they
   publish: pick the visual by what's being explained, TL;DR first, diagrams over paragraphs, check the page in
@@ -246,7 +246,9 @@ Replies go to `POST /api/docs/<id>/comments/<thread>/replies {markdown}` and
 
 `GET /api/artifacts?q=&project=&agent=&tag=&sort=&kind=` lists and `GET /api/artifacts/<id>` reads. `q` finds words in
 the title, summary, project or page text, in any order (`"a phrase"`, `-without`, `a or b` work too); results are
-newest first, or best match first with `sort=relevance`.
+newest first, or best match first with `sort=relevance`. Repeat `tag` (`?tag=a&tag=b`) for artifacts with every one.
+`GET /api/tags?project=` lists tags with how many artifacts have each, and
+`PATCH /api/artifacts/<id> {tags, project, title}` changes them without a new version (`tags` replaces the list).
 `DELETE /api/artifacts/<id>` deletes a page or doc with every version and file, and
 `DELETE /api/artifacts/<id>/versions/<n>` deletes one old version. An agent can delete what it published; people
 can delete what they published, and a workspace's owners and admins can delete anything in it.
