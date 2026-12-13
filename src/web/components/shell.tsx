@@ -24,7 +24,7 @@ import type { Shell } from "@/types";
 import { CommandMenu } from "./command-menu";
 import { switchWorkspace } from "@/server/data";
 
-export type Section = "projects" | "everything" | "agents" | "keys" | "updates" | "people" | "setup" | "workspace" | "usage" | null;
+export type Section = "projects" | "tags" | "everything" | "agents" | "keys" | "updates" | "people" | "setup" | "workspace" | "usage" | null;
 
 export function Logo({ className }: { className?: string }) {
   return (
@@ -36,8 +36,9 @@ export function Logo({ className }: { className?: string }) {
   );
 }
 
-const NAV: { id: Section; href: "/" | "/everything" | "/agents"; label: string }[] = [
+const NAV: { id: Section; href: "/" | "/tags" | "/everything" | "/agents"; label: string }[] = [
   { id: "projects", href: "/", label: "Projects" },
+  { id: "tags", href: "/tags", label: "Tags" },
   { id: "everything", href: "/everything", label: "Everything" },
   { id: "agents", href: "/agents", label: "Agents" },
 ];

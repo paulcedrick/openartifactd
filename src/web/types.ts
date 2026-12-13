@@ -49,4 +49,4 @@ export type Change = { id: string; title: string; project: string | null; versio
 
 export type Facets = { total: number; noProject: number; projects: [string, number][]; agents: [string, number][]; tags: [string, number][]; kinds: ["page" | "doc", number][] };
 
-export type Sort = "updated" | "created" | "title" | "relevance";
+export type Sort = "updated" | "created" | "oldest" | "title" | "relevance";

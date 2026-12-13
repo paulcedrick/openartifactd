@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
-import { BotIcon, FolderIcon, KeyRoundIcon, LayersIcon, MoonIcon, SearchIcon, SunIcon } from "lucide-react";
+import { BotIcon, FolderIcon, HashIcon, KeyRoundIcon, LayersIcon, MoonIcon, SearchIcon, SunIcon } from "lucide-react";
 import { CommandDialog, Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command";
 import { pageVars, projectVars } from "@/lib/colors";
 import { applyTheme } from "@/lib/theme";
@@ -101,6 +101,10 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
                 Everything matching “{q.trim()}”
               </CommandItem>
             )}
+            <CommandItem value="go-tags" onSelect={() => go("/tags")}>
+              <HashIcon />
+              Tags
+            </CommandItem>
             <CommandItem value="go-everything" onSelect={() => go("/everything")}>
               <LayersIcon />
               Everything

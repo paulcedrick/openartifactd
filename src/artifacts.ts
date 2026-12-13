@@ -67,9 +67,11 @@ export type SearchFilter = {
   noProject?: boolean;
   agents?: string[];
   tags?: string[];
+  /** Every one of these tags (a tag page, narrowed by more tags), where `tags` means any of them. */
+  allTags?: string[];
   kinds?: Kind[];
-  /** relevance: best match first, the default when there is a search (`q`). Without one it means updated. */
-  sort?: "updated" | "created" | "title" | "relevance";
+  /** relevance: best match first, the default when there is a search (`q`). Without one it means updated. oldest: first made first. */
+  sort?: "updated" | "created" | "oldest" | "title" | "relevance";
   limit?: number;
   offset?: number;
   /** Also count the matches, up to COUNT_CAP. */
@@ -138,6 +140,31 @@ export type Usage = {
 
 /** Who asks to delete: a person (with whether they manage the workspace), or an agent. */
 export type Deleter = { userId: number; manage: boolean } | { keyId: number };
+
+/** A tag across the workspace: how many artifacts carry it, in which projects, and when one of them last changed. */
+export type TagSummary = { tag: string; artifacts: number; projects: string[]; updated_at: Date };
+
+/** One tag's page header and filters. `projects` has null for artifacts with no project. */
+export type TagDetail = {
+  artifacts: number;
+  versions: number;
+  updated_at: Date;
+  agents: string[];
+  projects: [string | null, number][];
+  /** Other tags on the same artifacts, most shared first. */
+  related: [string, number][];
+};
+
+/**
+ * Tags that look like another spelling of `tag`: the same letters and digits once punctuation and a plural "s" are
+ * dropped (deploy, deploys, de-ploy), or one is a whole hyphenated part of the other (cloud, managed-cloud).
+ */
+export function similarTags(tag: string, all: string[]): string[] {
+  const stem = (t: string) => t.replace(/[^\p{L}\p{N}]/gu, "").replace(/s$/, "");
+  const parts = (t: string) => t.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const mine = parts(tag);
+  return all.filter((t) => t !== tag && (stem(t) === stem(tag) || (mine.length > 1 && mine.includes(t)) || (parts(t).length > 1 && parts(t).includes(tag))));
+}
 
 export type Facets = {
   total: number;
@@ -369,7 +396,9 @@ export class Artifacts {
           ? db`lower(a.title) asc, a.updated_at desc, a.id`
           : sort === "created"
             ? db`a.created_at desc, a.updated_at desc, a.id`
-            : db`a.updated_at desc, a.id`;
+            : sort === "oldest"
+              ? db`a.created_at asc, a.id`
+              : db`a.updated_at desc, a.id`;
     const page = db`
       with a as (
         select a.id, a.kind, a.title, a.summary, a.project, a.tags, a.latest_version, a.created_by_key, a.created_by_user,
@@ -437,6 +466,7 @@ export class Artifacts {
                or (a.created_by_key is null and a.created_by_user in (select id from users where login = any(${agents}::text[]))))`);
     }
     if (f.tags?.length) conds.push(db`a.tags && ${db.array(f.tags, "text")}::text[]`);
+    if (f.allTags?.length) conds.push(db`a.tags @> ${db.array(f.allTags, "text")}::text[]`);
     if (f.kinds?.length) conds.push(db`a.kind = any(${db.array(f.kinds, "text")}::text[])`);
     return conds.reduce((all, c) => db`${all} and ${c}`);
   }
@@ -662,16 +692,67 @@ export class Artifacts {
       group by a.project order by max(a.updated_at) desc`;
   }
 
-  /** Newest versions first, across everything or within one project (null: pages with no project). */
-  async changes(ws: WorkspaceId, f: { project?: string | null; limit?: number } = {}): Promise<Change[]> {
+  /** Newest versions first, across everything, within one project (null: pages with no project) or with one tag. */
+  async changes(ws: WorkspaceId, f: { project?: string | null; tag?: string; limit?: number } = {}): Promise<Change[]> {
     const scoped = f.project !== undefined;
     return this.db`
       select v.artifact_id as id, a.title, a.project, v.version, v.note, coalesce(k.label, u.login) as by, v.created_at
       from versions v join artifacts a on a.id = v.artifact_id
         left join api_keys k on k.id = v.published_by_key left join users u on u.id = v.published_by_user
       where v.workspace_id = ${ws} and (${!scoped} or a.project is not distinct from ${f.project ?? null}::text)
+        and ${f.tag ? this.db`a.tags @> ${this.db.array([f.tag], "text")}::text[]` : this.db`true`}
       order by v.created_at desc, v.version desc
       limit ${Math.min(Math.max(f.limit ?? 20, 1), 200)}`;
+  }
+
+  /** Every tag in the workspace, most used first. */
+  tags(ws: WorkspaceId): Promise<TagSummary[]> {
+    return this.cached(ws, "tags", () =>
+      this.db`
+        select t as tag, count(*)::int as artifacts,
+               coalesce(array_agg(distinct a.project) filter (where a.project is not null), '{}') as projects,
+               max(a.updated_at) as updated_at
+        from artifacts a, unnest(a.tags) t
+        where a.workspace_id = ${ws}
+        group by t order by count(*) desc, t`,
+    );
+  }
+
+  /** One tag's counts, projects, agents and related tags; null when no artifact carries it. */
+  async tag(ws: WorkspaceId, tag: string): Promise<TagDetail | null> {
+    const has = this.db`a.tags @> ${this.db.array([tag], "text")}::text[]`;
+    const [[head], projects, related] = await Promise.all([
+      this.db`
+        select count(*)::int as artifacts, coalesce(sum(a.latest_version), 0)::int as versions, max(a.updated_at) as updated_at,
+               coalesce(array_agg(distinct coalesce(k.label, u.login)) filter (where coalesce(k.label, u.login) is not null), '{}') as agents
+        from artifacts a left join api_keys k on k.id = a.created_by_key left join users u on u.id = a.created_by_user
+        where a.workspace_id = ${ws} and ${has}`,
+      this.db`select a.project as k, count(*)::int as n from artifacts a where a.workspace_id = ${ws} and ${has} group by 1 order by 2 desc, 1 nulls last`,
+      this.db`
+        select t as k, count(*)::int as n from artifacts a, unnest(a.tags) t
+        where a.workspace_id = ${ws} and ${has} and t <> ${tag}
+        group by 1 order by 2 desc, 1 limit 30`,
+    ]);
+    if (!head?.artifacts) return null;
+    const pairs = <T,>(rows: { k: T; n: number }[]) => rows.map((r) => [r.k, r.n] as [T, number]);
+    return { ...(head as Omit<TagDetail, "projects" | "related">), projects: pairs<string | null>(projects), related: pairs<string>(related) };
+  }
+
+  /**
+   * Renames a tag on every artifact in the workspace that has it. Renaming to a tag that exists merges the two: an
+   * artifact with both keeps one. No new versions; returns how many artifacts changed.
+   */
+  async renameTag(ws: WorkspaceId, from: string, to: string): Promise<{ tag: string; artifacts: number }> {
+    const [name] = normalizeTags([to]);
+    if (!name) throw new PublishError("A tag needs a name.");
+    if (name === from) return { tag: name, artifacts: 0 };
+    const rows = await this.db`
+      update artifacts set tags = array(
+        select x from unnest(array_replace(tags, ${from}::text, ${name}::text)) with ordinality u(x, i) group by x order by min(i))
+      where workspace_id = ${ws} and tags @> ${this.db.array([from], "text")}::text[]
+      returning id`;
+    this.clearCache(ws);
+    return { tag: name, artifacts: rows.length };
   }
 
   /** Per API key: what it published. Revoked keys come last. */
