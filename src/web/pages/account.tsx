@@ -91,6 +91,30 @@ function FromLink({ shell, account }: { shell: Shell; account: Extract<AccountPa
       </AuthFrame>
     );
   }
+  if (invite && link.existing) {
+    // The email already has an account: joining adds this workspace to it, once its owner is signed in.
+    const role = link.role === "admin" ? "an admin" : "a member";
+    return (
+      <AuthFrame shell={shell}>
+        <div>
+          <h1 className="text-2xl font-semibold tracking-[-0.01em]">{`Join ${link.workspace}`}</h1>
+          <p className="mt-1.5 text-muted-foreground">{`You're invited as ${role}, with your account ${link.email}.`}</p>
+        </div>
+        <FormError error={account.error} />
+        {account.you ? (
+          <form method="post" action={`/invite/${account.token}`} className="flex flex-col gap-3">
+            <Button type="submit" size="lg" className="h-11 text-[15px]">
+              {`Join ${link.workspace}`}
+            </Button>
+          </form>
+        ) : (
+          <a href={`/login?next=${encodeURIComponent(`/invite/${account.token}`)}`} className={cn(buttonVariants({ size: "lg" }), "h-11 text-[15px]")}>
+            {`Sign in as ${link.email}`}
+          </a>
+        )}
+      </AuthFrame>
+    );
+  }
   return (
     <AuthFrame shell={shell}>
       <div>

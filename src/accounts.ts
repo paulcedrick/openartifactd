@@ -20,7 +20,16 @@ export type Role = "admin" | "member";
 export type LinkKind = "invite" | "reset";
 
 /** An open invite or reset link: what the page shows before someone sets a password. */
-export type OpenLink = { kind: LinkKind; email: string; role: Role; name: string | null };
+export type OpenLink = {
+  kind: LinkKind;
+  email: string;
+  role: Role;
+  name: string | null;
+  /** The workspace an invite adds someone to. */
+  workspace: string;
+  /** An invite for an email that already has an account: accepting it adds the workspace to that account. */
+  existing: boolean;
+};
 
 export type Person = {
   id: number;
@@ -202,7 +211,7 @@ export class Accounts {
       throw new AccountError("That email and password don't match an account here.");
     }
     this.failures.delete(email);
-    if (await this.auth.workspaces.removedEverywhere(Number(row.id))) throw new AccountError(REMOVED);
+    if (this.cfg.workspaces === "one" && (await this.auth.workspaces.removedEverywhere(Number(row.id)))) throw new AccountError(REMOVED);
     await this.db`update users set last_login_at = now() where id = ${row.id}`;
     const { password_hash: _, ...user } = row;
     return this.auth.withAdmin(user as UserRow);
@@ -220,16 +229,21 @@ export class Accounts {
 
   /** A one-time link for `email` to make an account. Shown once: only its hash is kept. */
   async invite(ws: WorkspaceId, emailIn: string, role: Role, by: User): Promise<{ link: string; email: string; expires_at: Date }> {
-    if (!this.cfg.localAccounts) throw new AccountError("Email and password accounts are turned off on this server (LOCAL_ACCOUNTS=off).");
     const email = normalEmail(emailIn);
     if (!isEmail(email)) throw new AccountError("Enter an email address, like sam@example.com.");
     if (role !== "admin" && role !== "member") throw new AccountError("The role must be admin or member.");
-    // any-workspace: accounts are global, and an email has at most one.
     const [taken] = await this.db`
-      select m.removed_at from users u left join memberships m on m.user_id = u.id and m.workspace_id = ${ws}
-      where u.provider = 'local' and u.subject = ${email}`;
+      select u.id, m.user_id as member, m.removed_at from users u left join memberships m on m.user_id = u.id and m.workspace_id = ${ws}
+      where (u.provider = 'local' and u.subject = ${email}) or lower(u.email) = ${email}
+      order by m.user_id is null, u.provider = 'local' desc limit 1`;
     if (taken?.removed_at) throw new AccountError(`${email} was removed from this workspace. Add them back from the list of removed people.`);
-    if (taken) throw new AccountError(`${email} already has an account. Make a reset link if they forgot the password.`);
+    if (taken && (this.cfg.workspaces === "one" || taken.member)) {
+      throw new AccountError(
+        this.cfg.workspaces === "one" ? `${email} already has an account. Make a reset link if they forgot the password.` : `${email} is already in this workspace.`,
+      );
+    }
+    // A new account needs email and password accounts on; someone who already has one joins with it.
+    if (!taken && !this.cfg.localAccounts) throw new AccountError("Email and password accounts are turned off on this server (LOCAL_ACCOUNTS=off).");
     // A new invite for the same email replaces the old one, so only one link works.
     await this.db`update account_links set used_at = now() where workspace_id = ${ws} and kind = 'invite' and email = ${email} and used_at is null`;
     return this.makeLink(ws, "invite", email, role, null, by);
@@ -272,22 +286,40 @@ export class Accounts {
     if (!/^[A-Za-z0-9]{20,64}$/.test(token)) return null;
     // any-workspace: the link's token is the credential, and the link carries its workspace.
     const [l] = await this.db`
-      select l.id, l.workspace_id, l.kind, l.email, l.role, l.user_id, u.name from account_links l left join users u on u.id = l.user_id
+      select l.id, l.workspace_id, l.kind, l.email, l.role, l.user_id, u.name, w.name as workspace,
+        exists (select 1 from users x where (x.provider = 'local' and x.subject = l.email) or lower(x.email) = l.email) as existing
+      from account_links l join workspaces w on w.id = l.workspace_id left join users u on u.id = l.user_id
       where l.token_hash = ${sha256(token)} and l.kind = ${kind} and l.used_at is null and l.expires_at > now()`;
-    return l ? { id: Number(l.id), ws: asWorkspace(l.workspace_id), kind: l.kind as LinkKind, email: l.email as string, role: l.role as Role, userId: l.user_id ? Number(l.user_id) : null, name: (l.name as string | null) ?? null } : null;
+    return l
+      ? {
+          id: Number(l.id),
+          ws: asWorkspace(l.workspace_id),
+          kind: l.kind as LinkKind,
+          email: l.email as string,
+          role: l.role as Role,
+          userId: l.user_id ? Number(l.user_id) : null,
+          name: (l.name as string | null) ?? null,
+          workspace: l.workspace as string,
+          existing: !!l.existing,
+        }
+      : null;
   }
 
   /** What an open invite or reset link is for, or null if it's unknown, used or expired. */
   async readLink(token: string, kind: LinkKind): Promise<OpenLink | null> {
     const l = await this.findLink(token, kind);
-    return l && { kind: l.kind, email: l.email, role: l.role, name: l.name };
+    return l && { kind: l.kind, email: l.email, role: l.role, name: l.name, workspace: l.workspace, existing: l.existing };
   }
 
-  /** Uses an invite: makes the account and returns the user to sign in. */
-  async acceptInvite(token: string, input: { name: string; password: string }): Promise<User> {
-    if (!this.cfg.localAccounts) throw new AccountError("Email and password accounts are turned off on this server (LOCAL_ACCOUNTS=off).");
+  /**
+   * Uses an invite. For a new email it makes the account; for an email that already has one, the signed-in person
+   * must be that account, and the invite adds its workspace to it. Returns the user to sign in.
+   */
+  async acceptInvite(token: string, input: { name: string; password: string }, signedIn: User | null = null): Promise<User & { joined?: WorkspaceId }> {
     const l = await this.findLink(token, "invite");
     if (!l) throw new AccountError("This invite link is unknown, used or expired. Ask for a new one.");
+    if (l.existing) return this.joinWithAccount(l, signedIn);
+    if (!this.cfg.localAccounts) throw new AccountError("Email and password accounts are turned off on this server (LOCAL_ACCOUNTS=off).");
     const { name, password } = this.cleanInput({ ...input, email: l.email });
     const hash = await Bun.password.hash(password, HASH);
     const user = await this.db.begin(async (tx) => {
@@ -305,6 +337,25 @@ export class Accounts {
     if (!user) throw new AccountError("This invite link was just used. Sign in instead.");
     this.empty = false;
     return this.auth.withAdmin(user);
+  }
+
+  /** An invite for an email that has an account: the signed-in person, if it's theirs, joins the workspace. */
+  private async joinWithAccount(l: NonNullable<Awaited<ReturnType<Accounts["findLink"]>>>, signedIn: User | null): Promise<User & { joined: WorkspaceId }> {
+    if (!signedIn) throw new AccountError(`Sign in as ${l.email} to join ${l.workspace}.`);
+    // any-workspace: whether the signed-in account is the one the invite is for, by its email.
+    const [mine] = await this.db`
+      select 1 from users where id = ${signedIn.id} and ((provider = 'local' and subject = ${l.email}) or lower(email) = ${l.email})`;
+    if (!mine) throw new AccountError(`This invite is for ${l.email}. Sign out, then sign in as ${l.email} to join ${l.workspace}.`);
+    const joined = await this.db.begin(async (tx) => {
+      const used = await tx`update account_links set used_at = now() where id = ${l.id} and workspace_id = ${l.ws} and used_at is null returning id`;
+      if (!used.length) return false;
+      await tx`
+        insert into memberships (workspace_id, user_id, role) values (${l.ws}, ${signedIn.id}, ${l.role})
+        on conflict (workspace_id, user_id) do update set role = excluded.role, removed_at = null`;
+      return true;
+    });
+    if (!joined) throw new AccountError("This invite link was just used.");
+    return { ...signedIn, joined: l.ws };
   }
 
   /** Uses a reset link: sets the new password and ends the account's other sessions. */

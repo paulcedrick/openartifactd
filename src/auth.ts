@@ -122,10 +122,11 @@ export class Auth {
   }
 
   /**
-   * The signed-in person, the workspace they're working in and their role there. Null without a session, and for
-   * someone removed from every workspace they were in: they are signed out at their next request.
+   * The signed-in person, the workspace they're working in and their role there. Null without a session. With many
+   * workspaces, someone who belongs to none has a session with no workspace: they can make one. On a one-workspace
+   * server, someone removed from it is signed out at their next request.
    */
-  async sessionFromRequest(c: Context): Promise<{ user: User; ws: WorkspaceId; role: WorkspaceRole } | null> {
+  async sessionFromRequest(c: Context): Promise<{ user: User; ws: WorkspaceId | null; role: WorkspaceRole | null } | null> {
     const name = sessionCookie(this.cfg);
     let token = getCookie(c, name);
     // Sessions from before 0.7.0 used the plain name over https too. Move them to the new cookie, once, so nobody
@@ -142,10 +143,26 @@ export class Auth {
     }
     if (!u) return null;
     const { expires_at: _, active_workspace_id: active, ...user } = u;
-    const m = await this.workspaces.forPerson(Number(u.id), active === null ? null : Number(active));
-    if (!m) return null;
+    const many = this.cfg.workspaces === "many";
+    const m = await this.workspaces.forPerson(Number(u.id), active === null ? null : Number(active), !many);
+    if (!m && !many) return null;
     const me = await this.withAdmin(user as UserRow);
-    return { user: me, ws: m.ws, role: effectiveRole(m.ws, m.role, me.admin) };
+    return { user: me, ws: m?.ws ?? null, role: m ? effectiveRole(m.ws, m.role, me.admin) : null };
+  }
+
+  /**
+   * Makes `ws` the workspace of the session whose cookie is `token`, if the session's person belongs to it. False
+   * otherwise. `cookie` reads a cookie by name, so both the app and the screens can call it.
+   */
+  async switchWorkspace(cookie: (name: string) => string | undefined, ws: WorkspaceId): Promise<boolean> {
+    const token = cookie(sessionCookie(this.cfg)) ?? cookie(LEGACY_SESSION_COOKIE);
+    if (!token) return false;
+    const done = await this.db`
+      update sessions s set active_workspace_id = ${ws}
+      from memberships m
+      where s.id = ${sha256(token)} and m.user_id = s.user_id and m.workspace_id = ${ws} and m.removed_at is null
+      returning s.id`;
+    return done.length > 0;
   }
 
   async logout(c: Context): Promise<void> {
@@ -162,9 +179,11 @@ export class Auth {
       on conflict (provider, subject) do update set login = excluded.login, name = excluded.name,
         email = excluded.email, avatar_url = excluded.avatar_url, last_login_at = now()
       returning id, login, name, avatar_url, provider, email, role`;
-    // Everyone who may sign in belongs to the first workspace; someone already in a workspace stays where they are.
-    await this.db`insert into memberships (workspace_id, user_id)
-                  select ${FIRST_WORKSPACE}, ${u.id} where not exists (select 1 from memberships where user_id = ${u.id})`;
+    // On a one-workspace server everyone who may sign in belongs to the first workspace; someone already in a
+    // workspace stays where they are. With many, people join workspaces by invite or make their own.
+    if (this.cfg.workspaces === "one")
+      await this.db`insert into memberships (workspace_id, user_id)
+                    select ${FIRST_WORKSPACE}, ${u.id} where not exists (select 1 from memberships where user_id = ${u.id})`;
     return this.withAdmin(u as UserRow);
   }
 
@@ -282,7 +301,7 @@ export class Auth {
     const who = p === "github" ? await this.githubIdentity(st.code) : await this.oidcIdentity(st.code, st.verifier);
     if ("error" in who) return who;
     const user = await this.upsertUser(who);
-    if (await this.workspaces.removedEverywhere(user.id)) return { error: REMOVED };
+    if (this.cfg.workspaces === "one" && (await this.workspaces.removedEverywhere(user.id))) return { error: REMOVED };
     await this.createSession(c, user.id);
     return { user, next: st.next };
   }

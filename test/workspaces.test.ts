@@ -1,7 +1,8 @@
 // Two workspaces on one server never see or change each other's data.
 //
 // Workspace 1 holds pages, a doc with a comment and an image, an agent, a pending invite and a second person, all
-// named with the word "zebra". Mallory is an admin of workspace 2 with her own session and agent. Every route, MCP
+// named with the word "zebra", workspace 1's own name included. The server runs with many workspaces, the way a
+// shared server does. Mallory owns workspace 2 and has a session and an agent there. Every route, MCP
 // tool and screen function is called as Mallory with workspace 1's ids: no answer may contain "zebra", and
 // afterwards workspace 1's data must be exactly as it was. Read calls are also made as workspace 1's own person, who
 // must see "zebra", so a call that reaches nothing can't pass for a safe one.
@@ -31,14 +32,16 @@ afterEach(async () => {
 });
 
 async function world() {
-  const ctx = await setup();
+  const ctx = await setup({ WORKSPACES: "many" });
   cleanups.push(() => ctx.app.docs.close());
   const { auth, db, req, app } = ctx;
   const workspaces = new Workspaces(db);
 
-  // Workspace 1: Yuki (the first person, so a server admin) and her data.
+  // Workspace 1: Yuki (the first person, so a server admin) and Yuki's data.
+  await db`update workspaces set name = ${`${MARK} team`} where id = ${W1}`;
   const yukiCookie = await ctx.session("yuki");
   const yuki = await auth.upsertUser({ provider: "github", subject: "42", login: "yuki", name: "Yuki", avatar_url: null });
+  await workspaces.join(W1, yuki.id);
   const yukiKey = (await auth.createKey(W1, `${MARK}-agent`, yuki.id)).key;
   const [member] = await db`insert into users (provider, subject, login, email) values ('local', ${`${MARK}-member@example.com`}, ${`${MARK}-member@example.com`}, ${`${MARK}-member@example.com`}) returning id`;
   await workspaces.join(W1, Number(member.id));
@@ -88,6 +91,7 @@ async function snapshot(ctx: Ctx) {
     links: await db`select kind, email, used_at from account_links where workspace_id = ${W1} order by id`,
     resetLinks: await db`select count(*)::int as n from account_links where user_id = ${ids.member}`,
     members: await db`select user_id, role, removed_at from memberships where workspace_id = ${W1} order by user_id`,
+    workspace: await db`select name, slug from workspaces where id = ${W1}`,
     image: (await ctx.req(ctx.imagePath, { headers: { cookie: ctx.yuki.cookie } })).status,
   };
 }
@@ -225,6 +229,12 @@ const SCREENS: Record<string, Row> = {
   setPersonRole: [{ call: screen("setPersonRole", (c) => ({ id: c.ids.member, role: "admin" })) }],
   removePerson: [{ call: screen("removePerson", (c) => ({ id: c.ids.member })) }],
   addPersonBack: [{ call: screen("addPersonBack", (c) => ({ id: c.ids.removed })) }],
+  newWorkspaceData: [{ call: screen("newWorkspaceData"), reads: true }],
+  workspaceData: [{ call: screen("workspaceData"), reads: true }],
+  saveWorkspace: [{ call: screen("saveWorkspace", () => ({ name: "Renamed", slug: "renamed" })) }],
+  switchWorkspace: [{ call: screen("switchWorkspace", () => ({ id: W1 })) }],
+  // Last: from here on Mallory works in a workspace of Mallory's own making, which is still not workspace 1.
+  createWorkspace: [{ call: screen("createWorkspace", () => ({ name: "Mallory's second" })) }],
   setupCheckData: { reason: "The server's own setup (domains, sign-in settings): no workspace data." },
 };
 

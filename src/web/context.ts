@@ -7,7 +7,7 @@ import type { Db } from "../db.ts";
 import type { Updates } from "../updates.ts";
 import type { Installer } from "../installer.ts";
 import type { Storage } from "../storage.ts";
-import type { WorkspaceId, WorkspaceRole, Workspaces } from "../workspaces.ts";
+import type { MyWorkspace, WorkspaceId, WorkspaceRole, Workspaces } from "../workspaces.ts";
 
 /**
  * What the Hono app (src/app.tsx) hands to every UI request after its own middleware ran:
@@ -19,6 +19,8 @@ export type UiContext = {
   ws: WorkspaceId | null;
   /** Their role in that workspace. */
   role: WorkspaceRole | null;
+  /** With many workspaces: every workspace the signed-in person belongs to, for the header's switcher. */
+  workspaces?: MyWorkspace[];
   svc: { cfg: Config; db: Db; storage: Storage; artifacts: Artifacts; docs: Docs; auth: Auth; accounts: Accounts; workspaces: Workspaces; updates: Updates; installer: Installer };
   /** A refused sign-in, shown once on the sign-in page. */
   loginError?: string;
@@ -33,6 +35,8 @@ export type UiContext = {
     redirectHost: string | null;
     /** Suggested agent name. */
     agent: string;
+    /** With many workspaces and more than one to pick: which the agent works in, the session's first. */
+    workspaces?: { id: number; name: string }[];
     /** Hidden fields the form posts back. */
     fields: Record<string, string>;
   };
@@ -40,7 +44,7 @@ export type UiContext = {
 
 export type AccountPage =
   | { page: "setup"; code: string; name?: string; email?: string; error?: string }
-  | { page: "invite" | "reset"; token: string; link: OpenLink | null; name?: string; error?: string };
+  | { page: "invite" | "reset"; token: string; link: OpenLink | null; name?: string; error?: string; /** Who is signed in, if anyone. */ you?: string | null };
 
 /** Renders one UI request: a page or a server function call. */
 export type Ui = (request: Request, context: UiContext) => Response | Promise<Response>;

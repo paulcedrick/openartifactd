@@ -12,7 +12,7 @@ import type { Shell } from "../types";
 import type { KeyRow } from "../pages/keys";
 import { isAccountError, type Role } from "../../accounts.ts";
 import { runChecks } from "../../setup-check.ts";
-import { canManage, type WorkspaceId, type WorkspaceRole } from "../../workspaces.ts";
+import { canManage, isWorkspaceError, type WorkspaceId, type WorkspaceRole } from "../../workspaces.ts";
 
 /**
  * Data for each screen. Every call goes through the Hono app first (src/app.tsx), which puts the
@@ -29,13 +29,32 @@ const updateFor = (c: UiContext): Shell["update"] => {
 const shellOf = (c: UiContext): Shell => ({
   site: { name: c.svc.cfg.siteName, appUrl: c.svc.cfg.appUrl, version: c.svc.cfg.version },
   user: c.user ? { login: c.user.login, name: c.user.name, avatar_url: c.user.avatar_url, admin: c.user.admin, manage: !!c.role && canManage(c.role) } : null,
+  // The switcher in the header: only with many workspaces, the only time the app loads the person's list.
+  workspace:
+    c.user && c.workspaces
+      ? { current: c.workspaces.find((w) => w.id === c.ws)?.name ?? null, list: c.workspaces.map((w) => ({ id: Number(w.id), name: w.name })) }
+      : null,
   update: updateFor(c),
   now: Date.now(),
 });
 
-/** Screens behind sign-in. A call without a session sends the browser to the sign-in page. */
+/** Reads a cookie of this request, for switching the session's workspace. */
+const cookie = (name: string) => getCookie(name);
+
+/**
+ * Screens behind sign-in. A call without a session sends the browser to the sign-in page; someone signed in who
+ * belongs to no workspace yet (only with many workspaces) goes to make one.
+ */
 const signedIn = createMiddleware({ type: "function" }).server(({ next, context }) => {
-  if (!context.user || context.ws === null) throw redirect({ to: "/login" });
+  if (!context.user) throw redirect({ to: "/login" });
+  if (context.ws === null) throw redirect({ to: "/workspaces/new" });
+  return next();
+});
+
+/** Screens that only exist with many workspaces (WORKSPACES=many), for anyone signed in. */
+const manyWorkspaces = createMiddleware({ type: "function" }).server(({ next, context }) => {
+  if (context.svc.cfg.workspaces !== "many") throw notFound();
+  if (!context.user) throw redirect({ to: "/login" });
   return next();
 });
 
@@ -143,6 +162,8 @@ export const viewerData = createServerFn({ method: "GET" })
     const ws = await pageWs(context, data.id);
     const a = await artifacts.get(ws, data.id);
     if (!a) throw notFound();
+    // A page from another of the person's workspaces: the session moves there, so the header and lists follow.
+    if (ws !== context.ws && (await context.svc.auth.switchWorkspace(cookie, ws))) context = { ...context, ws, role: (await context.svc.workspaces.mine(context.user!.id)).find((w) => w.id === ws)?.role ?? "member" };
     const v = a.versions.find((x) => x.version === (data.v ?? a.latest_version)) ?? a.versions[0]!;
     const more = (await artifacts.search(ws, a.project === null ? { noProject: true, limit: 7 } : { projects: [a.project], limit: 7 })).items
       .filter((x) => x.id !== a.id)
@@ -383,4 +404,57 @@ export const setupCheckData = createServerFn({ method: "GET" })
     const shell = shellOf(context);
     if (!context.user!.admin) return { shell, admin: false as const };
     return { shell, admin: true as const, report: await runChecks(context.svc) };
+  });
+
+// ---------- many workspaces: make one, switch, settings ----------
+
+/** A change to a workspace: done, or why it was refused. */
+const workspaceCall = async <T,>(run: () => Promise<T>): Promise<{ ok: true; value: T } | { error: string }> => {
+  try {
+    return { ok: true, value: await run() };
+  } catch (e) {
+    if (isWorkspaceError(e)) return { error: e.message };
+    throw e;
+  }
+};
+
+export const newWorkspaceData = createServerFn({ method: "GET" })
+  .middleware([manyWorkspaces])
+  .handler(({ context }) => ({ shell: shellOf(context), first: context.ws === null }));
+
+/** Makes a workspace with the person as its owner, and works in it from now on. */
+export const createWorkspace = createServerFn({ method: "POST" })
+  .middleware([manyWorkspaces])
+  .validator((input: { name: string }) => ({ name: String(input.name ?? "").slice(0, 200) }))
+  .handler(async ({ context, data }) => {
+    const r = await workspaceCall(() => context.svc.workspaces.create({ name: data.name }, context.user!.id));
+    if ("error" in r) return r;
+    await context.svc.auth.switchWorkspace(cookie, r.value.id);
+    return { ok: true as const };
+  });
+
+/** The header's switcher: works in another of the person's workspaces. */
+export const switchWorkspace = createServerFn({ method: "POST" })
+  .middleware([manyWorkspaces])
+  .validator((input: { id: number }) => ({ id: Number(input.id) }))
+  .handler(async ({ context, data }) => {
+    const ok = await context.svc.auth.switchWorkspace(cookie, data.id as WorkspaceId);
+    return ok ? { ok: true as const } : { error: "You aren't in that workspace." };
+  });
+
+export const workspaceData = createServerFn({ method: "GET" })
+  .middleware([manyWorkspaces, signedIn])
+  .handler(async ({ context }) => {
+    const w = (await context.svc.workspaces.get(wsOf(context)))!;
+    return { shell: shellOf(context), workspace: { name: w.name, slug: w.slug }, canEdit: canManage(roleOf(context)) };
+  });
+
+/** Renames the workspace and changes its address: its owners and admins. */
+export const saveWorkspace = createServerFn({ method: "POST" })
+  .middleware([manyWorkspaces, signedIn])
+  .validator((input: { name: string; slug: string }) => ({ name: String(input.name ?? "").slice(0, 200), slug: String(input.slug ?? "").slice(0, 100) }))
+  .handler(async ({ context, data }) => {
+    if (!canManage(roleOf(context))) return { error: "Only the workspace's owners and admins can change it." };
+    const r = await workspaceCall(() => context.svc.workspaces.rename(wsOf(context), data));
+    return "error" in r ? r : { ok: true as const };
   });

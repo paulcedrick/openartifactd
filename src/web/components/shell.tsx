@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link } from "@tanstack/react-router";
-import { ArrowUpCircleIcon, DownloadIcon, KeyRoundIcon, ListChecksIcon, LogOutIcon, MonitorIcon, MoonIcon, SearchIcon, SunIcon, UsersIcon } from "lucide-react";
+import { Link, useRouter } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
+import { ArrowUpCircleIcon, CheckIcon, ChevronsUpDownIcon, DownloadIcon, KeyRoundIcon, ListChecksIcon, LogOutIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, Settings2Icon, SunIcon, UsersIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -21,8 +22,9 @@ import { applyTheme, getChoice, type ThemeChoice } from "@/lib/theme";
 import { initials } from "@/lib/format";
 import type { Shell } from "@/types";
 import { CommandMenu } from "./command-menu";
+import { switchWorkspace } from "@/server/data";
 
-export type Section = "projects" | "everything" | "agents" | "keys" | "updates" | "people" | "setup" | null;
+export type Section = "projects" | "everything" | "agents" | "keys" | "updates" | "people" | "setup" | "workspace" | null;
 
 export function Logo({ className }: { className?: string }) {
   return (
@@ -139,6 +141,53 @@ function AccountMenu({ user, version }: { user: NonNullable<Shell["user"]>; vers
   );
 }
 
+/** With many workspaces: the one in use, and a menu to switch, make a new one or change this one. */
+function WorkspaceMenu({ workspace }: { workspace: NonNullable<Shell["workspace"]> }) {
+  const router = useRouter();
+  const go = useServerFn(switchWorkspace);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label="Switch workspace"
+        className="flex h-8 max-w-[220px] items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        <span className="truncate">{workspace.current ?? "No workspace"}</span>
+        <ChevronsUpDownIcon className="size-3.5 shrink-0" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-60">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
+          {workspace.list.map((w) => (
+            <DropdownMenuItem
+              key={w.id}
+              onClick={async () => {
+                if (w.name === workspace.current) return;
+                await go({ data: { id: w.id } });
+                await router.navigate({ to: "/" });
+                await router.invalidate();
+              }}
+            >
+              <span className="flex-1 truncate">{w.name}</span>
+              {w.name === workspace.current && <CheckIcon />}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem render={<Link to="/workspaces/new" />}>
+          <PlusIcon />
+          New workspace
+        </DropdownMenuItem>
+        {workspace.current && (
+          <DropdownMenuItem render={<Link to="/settings/workspace" />}>
+            <Settings2Icon />
+            Workspace settings
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 /** ⌘K / Ctrl+K opens the search palette from anywhere. */
 export function useCommandMenu(): [boolean, (o: boolean) => void] {
   const [open, setOpen] = useState(false);
@@ -157,27 +206,38 @@ export function useCommandMenu(): [boolean, (o: boolean) => void] {
 
 export function TopBar({ shell, active }: { shell: Shell; active: Section }) {
   const [open, setOpen] = useCommandMenu();
+  // Someone in no workspace yet has nowhere to go but making one: no sections, search or keys.
+  const away = shell.workspace?.current === null;
   return (
     <header className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3.5 sm:px-8">
       <Link to="/" className="flex items-center gap-2.5 text-[15px] font-semibold">
         <Logo />
         {shell.site.name}
       </Link>
-      <MainNav active={active} className="order-last w-full sm:order-none sm:w-auto" />
+      {shell.workspace && <WorkspaceMenu workspace={shell.workspace} />}
+      {!away && <MainNav active={active} className="order-last w-full sm:order-none sm:w-auto" />}
       <div className="ml-auto flex items-center gap-2.5">
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          aria-label="Search pages"
-          className="flex h-9 items-center gap-2 rounded-lg border border-input bg-card px-2.5 text-muted-foreground transition-colors hover:text-foreground max-md:w-9 max-md:justify-center md:w-60"
-        >
-          <SearchIcon className="size-4 shrink-0" />
-          <span className="flex-1 text-left max-md:hidden">Search pages…</span>
-          <Kbd className="max-md:hidden">⌘K</Kbd>
-        </button>
-        <Link to="/settings/keys" aria-current={active === "keys" ? "page" : undefined} className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-9 bg-card px-3 max-sm:hidden", active === "keys" && "border-primary text-primary")}>
-          API keys
-        </Link>
+        {!away && (
+          <>
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              aria-label="Search pages"
+              className="flex h-9 items-center gap-2 rounded-lg border border-input bg-card px-2.5 text-muted-foreground transition-colors hover:text-foreground max-md:w-9 max-md:justify-center md:w-60"
+            >
+              <SearchIcon className="size-4 shrink-0" />
+              <span className="flex-1 text-left max-md:hidden">Search pages…</span>
+              <Kbd className="max-md:hidden">⌘K</Kbd>
+            </button>
+            <Link
+              to="/settings/keys"
+              aria-current={active === "keys" ? "page" : undefined}
+              className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-9 bg-card px-3 max-sm:hidden", active === "keys" && "border-primary text-primary")}
+            >
+              API keys
+            </Link>
+          </>
+        )}
         {shell.update && (
           // Admins only: opens the update screen, with the notes and the Update button.
           <Link

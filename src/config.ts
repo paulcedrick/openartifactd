@@ -68,6 +68,11 @@ export type Config = {
    * sign-in provider. Empty: the first person who signed in.
    */
   adminUsers: string[];
+  /**
+   * One workspace (the default): everyone who may sign in is a member of workspace 1, and nothing about workspaces
+   * shows. Many (WORKSPACES=many): signed-in people create workspaces, switch between them and invite into them.
+   */
+  workspaces: "one" | "many";
   updates: UpdateConfig;
   updater: UpdaterConfig;
 };
@@ -228,6 +233,8 @@ export function loadConfig(env: Env = process.env): Config {
   const github = loadGitHub(env, p);
   const oidc = loadOidc(env, p);
   const localAccounts = (env.LOCAL_ACCOUNTS ?? "on").toLowerCase() !== "off";
+  const workspaces = (env.WORKSPACES ?? "one").trim().toLowerCase();
+  if (workspaces !== "one" && workspaces !== "many") p.add(`WORKSPACES must be one or many, not ${env.WORKSPACES}`);
   // With email and password accounts on (the default), a new server needs no sign-in provider: the first visitor
   // creates the admin account with the setup code from the log.
   if (!github && !oidc && !devLogin && !localAccounts) {
@@ -260,6 +267,7 @@ export function loadConfig(env: Env = process.env): Config {
     devLogin,
     localAccounts,
     adminUsers: list(env.ADMIN_USERS),
+    workspaces: workspaces === "many" ? "many" : "one",
     updates: {
       enabled: (env.UPDATE_CHECK ?? "on").toLowerCase() !== "off",
       channel: updateChannel(env),
