@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { PageLink } from "@/components/links";
 import { PlusIcon } from "lucide-react";
 import { AppShell } from "@/components/shell";
-import { AgentAvatar, PageThumb } from "@/components/bits";
+import { AgentAvatar, PageHead } from "@/components/bits";
 import { buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { cn } from "@/lib/utils";
@@ -34,42 +34,38 @@ export default function Agents({ shell, agents }: AgentsProps) {
   const revoked = agents.filter((a) => a.revoked_at);
   return (
     <AppShell shell={shell} active="agents">
-      <main className="mx-auto flex max-w-[1280px] flex-col gap-7 px-4 pt-7 pb-14 sm:px-8">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-[34px] leading-[1.05] font-semibold tracking-[-0.02em] sm:text-[40px]">Agents</h1>
-            <p className="mt-2 max-w-2xl text-base text-muted-foreground">Each agent publishes with its own API key, so you can see and revoke them one at a time.</p>
-          </div>
-          <Link to="/settings/keys" className={cn(buttonVariants({ size: "lg" }), "h-9 px-3")}>
+      <main className="mx-auto flex max-w-[1200px] flex-col gap-6 px-4 pt-6 pb-14 sm:px-8">
+        <PageHead title="Agents" sub="Each agent publishes with its own API key, so you can see and revoke them one at a time.">
+          <Link to="/settings/keys" className={buttonVariants()}>
             <PlusIcon />
             Connect an agent
           </Link>
-        </div>
+        </PageHead>
 
         {agents.length === 0 ? (
-          <Empty className="rounded-2xl bg-card">
+          <Empty className="rounded-lg border bg-card">
             <EmptyHeader>
               <EmptyTitle>No agents yet</EmptyTitle>
               <EmptyDescription>Create an API key for each agent that publishes here.</EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
-              <Link to="/settings/keys" className={cn(buttonVariants(), "h-9 px-3")}>
+              <Link to="/settings/keys" className={buttonVariants()}>
                 Create a key
               </Link>
             </EmptyContent>
           </Empty>
         ) : (
-          <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,360px),1fr))] gap-5">
+          <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-4">
             {active.map((g) => {
               const recent = g.last_used_at && now - +new Date(g.last_used_at) < 86400_000;
               return (
                 <li key={g.id}>
-                  <article className="flex h-full flex-col gap-5 rounded-[18px] bg-card p-5">
+                  <article className="flex h-full flex-col gap-4 rounded-lg border bg-card p-4 shadow-xs">
                     <div className="flex items-start gap-3">
-                      <AgentAvatar name={g.label} size={44} ring="" />
+                      <AgentAvatar name={g.label} size={36} ring="" />
                       <div className="min-w-0 flex-1">
-                        <h2 className="truncate text-lg font-semibold">{g.label}</h2>
-                        <span className="text-[13px] text-muted-foreground">
+                        <h2 className="truncate text-[15px] font-semibold">{g.label}</h2>
+                        <span className="text-xs text-muted-foreground">
                           {g.signed_in_from ? (
                             `Signed in from ${g.signed_in_from}`
                           ) : (
@@ -80,12 +76,12 @@ export default function Agents({ shell, agents }: AgentsProps) {
                           {g.created_by && ` · created by ${g.created_by}`}
                         </span>
                       </div>
-                      <span className="flex items-center gap-1.5 text-[13px] whitespace-nowrap text-muted-foreground">
-                        <span className={cn("size-2 rounded-full", recent ? "bg-emerald-500" : "bg-muted-foreground/40")} aria-hidden="true" />
+                      <span className="flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
+                        <span className={cn("size-2 rounded-full", recent ? "bg-primary" : "bg-input")} aria-hidden="true" />
                         {g.last_used_at ? `used ${ago(g.last_used_at, now)}` : "never used"}
                       </span>
                     </div>
-                    <dl className="grid grid-cols-3 gap-2">
+                    <dl className="grid grid-cols-3 divide-x rounded-md border">
                       {(
                         [
                           [g.pages, "pages"],
@@ -93,24 +89,23 @@ export default function Agents({ shell, agents }: AgentsProps) {
                           [g.projects.length, "projects"],
                         ] as const
                       ).map(([n, l]) => (
-                        <div key={l} className="rounded-xl bg-muted/60 px-3 py-2.5">
-                          <dd className="text-2xl font-semibold tabular-nums">{n}</dd>
-                          <dt className="text-[13px] text-muted-foreground">{l}</dt>
+                        <div key={l} className="flex flex-col-reverse px-3 py-2">
+                          <dt className="text-xs text-muted-foreground">{l}</dt>
+                          <dd className="font-mono text-lg font-medium tabular-nums">{n}</dd>
                         </div>
                       ))}
                     </dl>
                     <div className="flex flex-col gap-1">
-                      <span className="text-[13px] font-medium text-muted-foreground">Latest</span>
+                      <span className="text-xs font-semibold text-muted-foreground">Latest</span>
                       {g.latest.length === 0 && <span className="py-1 text-muted-foreground">Nothing published yet.</span>}
                       {g.latest.map((l) => (
-                        <PageLink key={l.id} id={l.id} className="flex items-center gap-2.5 rounded-lg py-1.5 hover:text-primary">
-                          <PageThumb id={l.id} compact className="h-7 w-10 shrink-0 rounded-[5px] p-1!" />
-                          <span className="min-w-0 flex-1 truncate font-medium">{l.title}</span>
-                          <span className="text-[13px] whitespace-nowrap text-muted-foreground">{ago(l.created_at, now)}</span>
+                        <PageLink key={l.id} id={l.id} className="flex h-8 items-center gap-2.5 border-t first-of-type:border-t-0 hover:text-primary">
+                          <span className="min-w-0 flex-1 truncate">{l.title}</span>
+                          <span className="text-xs whitespace-nowrap text-muted-foreground">{ago(l.created_at, now)}</span>
                         </PageLink>
                       ))}
                     </div>
-                    <div className="mt-auto flex gap-2 border-t pt-4">
+                    <div className="mt-auto flex gap-2 border-t pt-3">
                       <Link to="/everything" search={{ agent: [g.label] }} className={cn(buttonVariants({ variant: "outline" }), "flex-1")}>
                         See all pages
                       </Link>
@@ -124,12 +119,12 @@ export default function Agents({ shell, agents }: AgentsProps) {
             })}
             {revoked.map((g) => (
               <li key={g.id}>
-                <article className="flex h-full flex-col gap-3 rounded-[18px] border-2 border-dashed border-input p-5">
+                <article className="flex h-full flex-col gap-3 rounded-lg border border-dashed border-input p-4">
                   <div className="flex items-center gap-3 opacity-70">
-                    <AgentAvatar name={g.label} size={44} ring="" className="grayscale" />
+                    <AgentAvatar name={g.label} size={36} ring="" />
                     <div className="min-w-0">
-                      <h2 className="truncate text-lg font-semibold">{g.label}</h2>
-                      <span className="text-[13px] text-muted-foreground">
+                      <h2 className="truncate text-[15px] font-semibold">{g.label}</h2>
+                      <span className="text-xs text-muted-foreground">
                         Key revoked {day(g.revoked_at!)} · {plural(g.pages, "page")} kept
                       </span>
                     </div>

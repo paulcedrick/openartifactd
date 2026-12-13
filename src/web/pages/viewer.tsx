@@ -7,12 +7,11 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { deletePage } from "@/server/data";
-import { DocLines } from "@/components/bits";
+import { AgentAvatar, DocLines, PageThumb, ProjectSwatch } from "@/components/bits";
 import { RestoreVersion, SaveVersion } from "@/components/save-version";
 import type { Presence, Status } from "@/components/doc-editor";
 import { AppShell, useCommandMenu } from "@/components/shell";
 import { CommandMenu } from "@/components/command-menu";
-import { AgentAvatar, PageThumb } from "@/components/bits";
 import { copyText } from "@/components/copy-button";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -20,7 +19,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { projectVars } from "@/lib/colors";
 import { ago, bytes, day, type When } from "@/lib/format";
 import type { Kind, Shell } from "@/types";
 import { DeckBody, DeckControls, SANDBOX, SANDBOX_OWN_ORIGIN, useDeck } from "@/components/deck-view";
@@ -100,7 +98,7 @@ export default function Viewer(props: ViewerProps) {
           </Link>
           <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-1">
             <ProjectLink name={a.project} className="hidden shrink-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] text-muted-foreground hover:text-foreground lg:flex">
-              <span style={projectVars(a.project)} className="size-2 rounded-full bg-(--ac)" aria-hidden="true" />
+              <ProjectSwatch name={a.project} />
               {project}
             </ProjectLink>
             <span aria-hidden="true" className="hidden text-muted-foreground/60 lg:block">
@@ -119,7 +117,7 @@ export default function Viewer(props: ViewerProps) {
                   <DropdownMenuLabel>More in {project}</DropdownMenuLabel>
                   {more.map((m) => (
                     <DropdownMenuItem key={m.id} render={<PageLink id={m.id} />} className="gap-2.5">
-                      <PageThumb id={m.id} kind={m.kind} compact className="h-7 w-10 shrink-0 rounded-[5px] p-1!" />
+                      <PageThumb id={m.id} kind={m.kind} compact className="h-7 w-10 shrink-0 overflow-hidden rounded-[4px] border px-1! pt-1! [&>span]:p-1!" />
                       <span className="flex min-w-0 flex-col">
                         <span className="truncate font-medium">{m.title}</span>
                         <span className="text-xs text-muted-foreground">{ago(m.updated_at, now)}</span>

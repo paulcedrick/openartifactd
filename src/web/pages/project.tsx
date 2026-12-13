@@ -2,11 +2,10 @@ import { Link } from "@tanstack/react-router";
 import { SearchLink } from "@/components/links";
 import { RecentChanges } from "@/components/changes";
 import { AppShell } from "@/components/shell";
-import { AvatarStack, LayoutToggle, PageGrid, PageRows, Pager, Panel, SortMenu, sortIn, sortParam, sortsFor, useLayout } from "@/components/bits";
+import { AvatarStack, LayoutToggle, PageGrid, PageHead, PageRows, Pager, ProjectSwatch, SortMenu, sortIn, sortParam, sortsFor, useLayout } from "@/components/bits";
 import { CheckList, SearchBox, TagChips, toggle } from "@/components/filters";
 import { NewDocButton } from "@/components/new-doc";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { projectVars } from "@/lib/colors";
 import { ago, atLeast, list, plural } from "@/lib/format";
 import type { Layout } from "@/lib/urls";
 import type { ProjectSearch } from "@/lib/search";
@@ -46,39 +45,35 @@ export default function ProjectPage(props: ProjectProps) {
   const scope = [tags.length ? tags.map((t) => `#${t}`).join(", ") : "all tags", agents.length ? list(agents) : "any agent"].join(", ");
 
   return (
-    <AppShell shell={shell} active="projects">
-      <section style={projectVars(p.name)} className="bg-(--field) px-4 pt-4 pb-8 text-(--ink) sm:px-8 dark:bg-(--field-d) dark:text-(--ink-d)">
-        <div className="mx-auto flex max-w-[1216px] flex-wrap items-end justify-between gap-6">
-          <div className="flex flex-col gap-2.5">
-            <nav aria-label="Breadcrumb" className="opacity-80">
-              <Link to="/" className="hover:underline">
-                Projects
-              </Link>{" "}
-              <span className="opacity-50">/</span> {label}
-            </nav>
-            <h1 className="text-[40px] leading-[1.05] font-semibold tracking-[-0.02em] sm:text-[52px]">{label}</h1>
-            <p className="text-base opacity-85">
-              {plural(p.pages, "page")} · {plural(p.versions, "version")}
-              {p.updated_at && ` · last update ${ago(p.updated_at, now)}${p.by ? ` by ${p.by}` : ""}`}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+    <AppShell shell={shell} active="projects" project={p.name}>
+      <div className="mx-auto flex max-w-[1200px] flex-col gap-5 px-4 pt-5 pb-14 sm:px-8">
+        <div className="flex flex-col gap-2">
+          <nav aria-label="Breadcrumb" className="text-[13px] text-muted-foreground">
+            <Link to="/" className="hover:text-foreground">
+              Projects
+            </Link>{" "}
+            <span className="text-input">/</span> <span className="text-foreground">{label}</span>
+          </nav>
+          <PageHead
+            icon={<ProjectSwatch name={p.name} className="size-2.5" />}
+            title={label}
+            sub={`${plural(p.pages, "page")} · ${plural(p.versions, "version")}${p.updated_at ? ` · last update ${ago(p.updated_at, now)}${p.by ? ` by ${p.by}` : ""}` : ""}`}
+          >
             {p.agents.length > 0 && (
-              <div className="flex items-center gap-2.5">
-                <AvatarStack names={p.agents} size={32} ring="border-2 border-(--field) dark:border-(--field-d)" />
-                <span>{p.agents.join(", ")}</span>
-              </div>
+              <span className="mr-2 flex items-center gap-2 text-[13px] text-muted-foreground">
+                <AvatarStack names={p.agents} size={20} />
+                <span className="max-w-60 truncate">{p.agents.join(", ")}</span>
+              </span>
             )}
-            <NewDocButton project={p.name} className="h-10 border-transparent bg-card/90 px-4 text-foreground hover:bg-card" />
-          </div>
+            <NewDocButton project={p.name} />
+          </PageHead>
         </div>
-      </section>
 
-      <div className="mx-auto flex max-w-[1280px] flex-wrap items-start gap-7 px-4 pt-6 pb-14 sm:px-8">
-        <aside aria-label="Filters and recent changes" className="flex w-full flex-col gap-4 max-lg:order-last lg:w-80 lg:shrink-0">
-          <Panel>
+        <div className="flex flex-wrap items-start gap-6">
+        <aside aria-label="Filters and recent changes" className="flex w-full flex-col gap-5 max-lg:order-last lg:w-72 lg:shrink-0">
+          <div className="flex flex-col gap-5 max-lg:rounded-lg max-lg:border max-lg:bg-card max-lg:p-4">
             <div className="max-lg:hidden">
-            <SearchBox value={f.q} label={`Search in ${label}`} placeholder={`Search in ${label}`} base={search({ q: undefined })} />
+              <SearchBox value={f.q} label={`Search in ${label}`} placeholder={`Search in ${label}`} base={search({ q: undefined })} />
             </div>
             <CheckList
               title="Agent"
@@ -88,17 +83,17 @@ export default function ProjectPage(props: ProjectProps) {
               searchFor={(a) => search({ agent: toggle(agents, a) })}
             />
             <TagChips tags={facets.tags} selected={tags} searchFor={(t) => search({ tag: toggle(tags, t) })} allSearch={search({ tag: undefined })} />
-          </Panel>
+          </div>
 
           <RecentChanges changes={changes} now={now} more={props.moreChanges ? search({ changes: Math.min((f.changes ?? 8) * 3, 200), offset: offset || undefined }) : undefined} />
         </aside>
 
-        <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-4">
+        <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-3">
           <div className="lg:hidden">
             <SearchBox value={f.q} label={`Search in ${label}`} placeholder={`Search in ${label}`} base={search({ q: undefined })} />
           </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-3">
-            <span className="text-lg font-semibold">{capped ? `${atLeast(total, true)} pages` : plural(total, "page")}</span>
+            <span className="font-semibold">{capped ? `${atLeast(total, true)} pages` : plural(total, "page")}</span>
             <span className="text-muted-foreground">· {f.q ? `matching “${f.q}”, ` : ""}{scope}</span>
             <div className="ml-auto flex items-center gap-2">
               <SortMenu value={sort} options={sortsFor(!!f.q)} searchFor={(s) => search({ sort: sortParam(s, !!f.q) })} />
@@ -106,7 +101,7 @@ export default function ProjectPage(props: ProjectProps) {
             </div>
           </div>
           {items.length === 0 ? (
-            <Empty className="rounded-2xl bg-card">
+            <Empty className="rounded-lg border bg-card">
               <EmptyHeader>
                 <EmptyTitle>Nothing matches</EmptyTitle>
                 <EmptyDescription>
@@ -134,6 +129,7 @@ export default function ProjectPage(props: ProjectProps) {
             next={more ? search({ offset: offset + pageSize }) : undefined}
           />
         </main>
+        </div>
       </div>
     </AppShell>
   );

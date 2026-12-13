@@ -46,7 +46,7 @@ export default function Updates(props: UpdatesProps) {
     <AppShell shell={shell} active="updates">
       <main className="mx-auto flex max-w-[960px] flex-col gap-7 px-4 pt-7 pb-14 sm:px-8">
         <div>
-          <h1 className="text-[34px] leading-[1.05] font-semibold tracking-[-0.02em] sm:text-[40px]">Updates</h1>
+          <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.01em]">Updates</h1>
           <p className="mt-2 max-w-2xl text-base text-muted-foreground">
             {`You run openartifactd ${shell.site.version}.`}
             {props.admin && ` ${channelText(props.channel)}`}
@@ -143,7 +143,7 @@ function Admin({ shell, check, progress: first }: { shell: Shell; check: UpdateS
       {(running || restarting) && <Running job={running} restarting={restarting} />}
       {last && <LastJob job={last} now={shell.now} canGoBack={status!.can_go_back} disabled={!canAct} onGoBack={() => start(() => goBack())} />}
 
-      <section className="flex flex-col gap-4 rounded-2xl bg-card p-5" aria-label="Release">
+      <section className="flex flex-col gap-4 rounded-lg border bg-card p-5" aria-label="Release">
         <Offer
           check={checked}
           now={shell.now}
@@ -338,7 +338,7 @@ function Running({ job, restarting }: { job: Job | null; restarting: boolean }) 
   const steps = job ? [...STEPS[job.kind], ...(job.step === "rollback" ? (["rollback"] as Step[]) : [])] : [];
   const at = job?.step ? steps.indexOf(job.step) : -1;
   return (
-    <section className="flex flex-col gap-4 rounded-2xl bg-card p-5 ring-1 ring-primary/30" aria-live="polite" aria-label="Update in progress">
+    <section className="flex flex-col gap-4 rounded-lg border bg-card p-5 ring-1 ring-primary/30" aria-live="polite" aria-label="Update in progress">
       <h2 className="flex items-center gap-2 text-lg font-semibold">
         <LoaderCircleIcon className="size-5 animate-spin text-primary" />
         {job ? (job.kind === "update" ? `Updating to ${job.to}` : `Going back to ${job.to}`) : "Updating"}
@@ -367,7 +367,7 @@ function Running({ job, restarting }: { job: Job | null; restarting: boolean }) 
       {job && job.log.length > 0 && (
         <details>
           <summary className="cursor-pointer text-[13px] text-muted-foreground">Details</summary>
-          <pre className="mt-2 max-h-72 overflow-auto rounded-xl bg-stone-900 p-4 font-mono text-[12px] leading-relaxed text-stone-100 dark:bg-black/40">{job.log.join("\n")}</pre>
+          <pre className="mt-2 max-h-72 overflow-auto rounded-md bg-sidebar p-4 font-mono text-[12px] leading-relaxed text-[#e2ece9]">{job.log.join("\n")}</pre>
         </details>
       )}
     </section>
@@ -425,7 +425,7 @@ const RESULT: Record<Job["state"], string> = { running: "Running", done: "Done",
 
 function History({ jobs, now }: { jobs: UpdaterStatus["history"]; now: number }) {
   return (
-    <section className="overflow-hidden rounded-2xl bg-card" aria-label="History">
+    <section className="overflow-hidden rounded-lg border bg-card" aria-label="History">
       <h2 className="px-5 pt-4 text-lg font-semibold">History</h2>
       <Table>
         <TableHeader>
@@ -458,7 +458,7 @@ function History({ jobs, now }: { jobs: UpdaterStatus["history"]; now: number })
 function Backups({ backups }: { backups: UpdaterStatus["backups"] }) {
   const sorted = [...backups].sort((a, b) => b.created_at.localeCompare(a.created_at));
   return (
-    <section className="flex flex-col gap-3 rounded-2xl bg-card p-5" aria-label="Backups">
+    <section className="flex flex-col gap-3 rounded-lg border bg-card p-5" aria-label="Backups">
       <h2 className="text-lg font-semibold">Backups</h2>
       <p className="text-muted-foreground">
         A copy of the database is taken before every update, in the <code className="font-mono text-[13px] text-foreground">backups</code> volume; the last 5 are kept. Restoring one
@@ -484,13 +484,13 @@ function Unreachable({ reason, latest }: { reason: string; latest: string | null
     <Alert className="border-amber-500/50 bg-amber-50/60 dark:bg-amber-500/10">
       <ServerCrashIcon className="text-amber-600" />
       <AlertTitle>{reason}</AlertTitle>
-      <AlertDescription className="flex flex-col gap-2">
+      <AlertDescription className="flex min-w-0 flex-col gap-2">
         <span>
           The updater is a second service in compose.yml, added in 0.2.0. A server set up with an older compose.yml needs it once: get compose.yml from 0.2.0 or later
           (a git pull in your clone), then run <code className="font-mono text-[13px]">docker compose up -d</code> on the server.
         </span>
         <span>Until then, update by hand:</span>
-        <pre className="w-full overflow-x-auto rounded-xl bg-stone-900 p-3 font-mono text-[12px] text-stone-100 dark:bg-black/40">{manual}</pre>
+        <pre className="w-full overflow-x-auto rounded-md bg-sidebar p-3 font-mono text-[12px] text-[#e2ece9]">{manual}</pre>
         <a href="https://github.com/paulcedrick/openartifactd/blob/main/docs/updater.md" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline-offset-4 hover:underline">
           How the updater works <ExternalLinkIcon className="size-3.5" />
         </a>

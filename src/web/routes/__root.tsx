@@ -7,7 +7,7 @@ import { shellData } from "@/server/data";
 import css from "../app.css?url";
 
 const FAVICON =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f766e'/%3E%3Cpath d='M10 24V8h7a5 5 0 010 10h-7' stroke='white' stroke-width='3.2' fill='none'/%3E%3C/svg%3E";
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b5d55'/%3E%3Cpath d='M10 24V8h7a5 5 0 010 10h-7' stroke='white' stroke-width='3.2' fill='none'/%3E%3C/svg%3E";
 
 export const Route = createRootRoute({
   // Who is signed in, for the not-found and error screens. Each page loads its own copy with the rest of its data.
@@ -16,9 +16,6 @@ export const Route = createRootRoute({
   head: () => ({
     meta: [{ charSet: "utf-8" }, { name: "viewport", content: "width=device-width, initial-scale=1, interactive-widget=resizes-content" }],
     links: [
-      { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..600&display=swap" },
       { rel: "stylesheet", href: css },
       { rel: "icon", href: FAVICON },
     ],
