@@ -24,6 +24,7 @@ import { Route as SettingsKeysRouteImport } from './routes/settings.keys'
 import { Route as SettingsPeopleRouteImport } from './routes/settings.people'
 import { Route as SettingsSetupRouteImport } from './routes/settings.setup'
 import { Route as SettingsUpdatesRouteImport } from './routes/settings.updates'
+import { Route as SettingsUsageRouteImport } from './routes/settings.usage'
 import { Route as SettingsWorkspaceRouteImport } from './routes/settings.workspace'
 import { Route as WorkspacesNewRouteImport } from './routes/workspaces.new'
 
@@ -102,6 +103,11 @@ const SettingsUpdatesRoute = SettingsUpdatesRouteImport.update({
   path: '/settings/updates',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SettingsUsageRoute = SettingsUsageRouteImport.update({
+  id: '/settings/usage',
+  path: '/settings/usage',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsWorkspaceRoute = SettingsWorkspaceRouteImport.update({
   id: '/settings/workspace',
   path: '/settings/workspace',
@@ -129,6 +135,7 @@ export interface FileRoutesByFullPath {
   '/settings/people': typeof SettingsPeopleRoute
   '/settings/setup': typeof SettingsSetupRoute
   '/settings/updates': typeof SettingsUpdatesRoute
+  '/settings/usage': typeof SettingsUsageRoute
   '/settings/workspace': typeof SettingsWorkspaceRoute
   '/workspaces/new': typeof WorkspacesNewRoute
 }
@@ -148,6 +155,7 @@ export interface FileRoutesByTo {
   '/settings/people': typeof SettingsPeopleRoute
   '/settings/setup': typeof SettingsSetupRoute
   '/settings/updates': typeof SettingsUpdatesRoute
+  '/settings/usage': typeof SettingsUsageRoute
   '/settings/workspace': typeof SettingsWorkspaceRoute
   '/workspaces/new': typeof WorkspacesNewRoute
 }
@@ -168,6 +176,7 @@ export interface FileRoutesById {
   '/settings/people': typeof SettingsPeopleRoute
   '/settings/setup': typeof SettingsSetupRoute
   '/settings/updates': typeof SettingsUpdatesRoute
+  '/settings/usage': typeof SettingsUsageRoute
   '/settings/workspace': typeof SettingsWorkspaceRoute
   '/workspaces/new': typeof WorkspacesNewRoute
 }
@@ -189,6 +198,7 @@ export interface FileRouteTypes {
     | '/settings/people'
     | '/settings/setup'
     | '/settings/updates'
+    | '/settings/usage'
     | '/settings/workspace'
     | '/workspaces/new'
   fileRoutesByTo: FileRoutesByTo
@@ -208,6 +218,7 @@ export interface FileRouteTypes {
     | '/settings/people'
     | '/settings/setup'
     | '/settings/updates'
+    | '/settings/usage'
     | '/settings/workspace'
     | '/workspaces/new'
   id:
@@ -227,6 +238,7 @@ export interface FileRouteTypes {
     | '/settings/people'
     | '/settings/setup'
     | '/settings/updates'
+    | '/settings/usage'
     | '/settings/workspace'
     | '/workspaces/new'
   fileRoutesById: FileRoutesById
@@ -247,6 +259,7 @@ export interface RootRouteChildren {
   SettingsPeopleRoute: typeof SettingsPeopleRoute
   SettingsSetupRoute: typeof SettingsSetupRoute
   SettingsUpdatesRoute: typeof SettingsUpdatesRoute
+  SettingsUsageRoute: typeof SettingsUsageRoute
   SettingsWorkspaceRoute: typeof SettingsWorkspaceRoute
   WorkspacesNewRoute: typeof WorkspacesNewRoute
 }
@@ -358,6 +371,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsUpdatesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/settings/usage': {
+      id: '/settings/usage'
+      path: '/settings/usage'
+      fullPath: '/settings/usage'
+      preLoaderRoute: typeof SettingsUsageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings/workspace': {
       id: '/settings/workspace'
       path: '/settings/workspace'
@@ -391,6 +411,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsPeopleRoute: SettingsPeopleRoute,
   SettingsSetupRoute: SettingsSetupRoute,
   SettingsUpdatesRoute: SettingsUpdatesRoute,
+  SettingsUsageRoute: SettingsUsageRoute,
   SettingsWorkspaceRoute: SettingsWorkspaceRoute,
   WorkspacesNewRoute: WorkspacesNewRoute,
 }

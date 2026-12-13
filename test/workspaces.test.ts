@@ -14,6 +14,7 @@ import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { APP, callScreen, json, screenFunctions, setup } from "./helpers.ts";
 import { tools } from "../src/mcp.ts";
+import { makeStorage } from "../src/storage.ts";
 import { FIRST_WORKSPACE as W1, Workspaces } from "../src/workspaces.ts";
 
 const MARK = "zebra";
@@ -49,6 +50,8 @@ async function world() {
   await db`insert into memberships (workspace_id, user_id, removed_at) values (${W1}, ${removed.id}, now())`;
   const invite = await app.accounts.invite(W1, `${MARK}-invitee@example.com`, "member", yuki);
   const page = (await (await req("/api/artifacts", json({ title: `${MARK} roadmap`, html: "<h1>kiwi</h1>", project: `${MARK}-proj`, tags: [`${MARK}tag`] }, yukiKey))).json()) as { id: string };
+  // A second version, so there is an old one to try deleting.
+  await req(`/api/artifacts/${page.id}/versions`, json({ html: "<h1>kiwi two</h1>" }, yukiKey));
   const doc = (await (await req("/api/docs", json({ markdown: `# ${MARK} notes\n\nkiwi ${MARK} paragraph`, project: `${MARK}-proj` }, yukiKey))).json()) as { id: string };
   const read = (await (await req(`/api/docs/${doc.id}`, { headers: { authorization: `Bearer ${yukiKey}` } })).json()) as { blocks: { id: string; hash: string }[] };
   const block = read.blocks[1]!;
@@ -93,12 +96,14 @@ async function snapshot(ctx: Ctx) {
     members: await db`select user_id, role, removed_at from memberships where workspace_id = ${W1} order by user_id`,
     workspace: await db`select name, slug from workspaces where id = ${W1}`,
     image: (await ctx.req(ctx.imagePath, { headers: { cookie: ctx.yuki.cookie } })).status,
+    files: [...(await makeStorage(ctx.cfg.storage).list(`a/${ids.page}/`)), ...(await makeStorage(ctx.cfg.storage).list(`a/${ids.doc}/`))],
   };
 }
 
 const bearer = (key: string) => ({ authorization: `Bearer ${key}` });
 const get = (path: (c: Ctx) => string): Call => (who, c) => c.req(path(c), { headers: bearer(who.key) });
 const post = (path: (c: Ctx) => string, body: (c: Ctx) => unknown): Call => (who, c) => c.req(path(c), json(body(c), who.key));
+const del = (path: (c: Ctx) => string): Call => (who, c) => c.req(path(c), { method: "DELETE", headers: bearer(who.key) });
 const page = (path: (c: Ctx) => string): Call => (who, c) => c.req(path(c), { headers: { cookie: who.cookie } });
 const tool = (name: string, args: (c: Ctx) => Record<string, unknown>): Call => (who, c) =>
   c.req("/mcp", json({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args(c) } }, who.key));
@@ -143,6 +148,8 @@ const ROUTES: Record<string, Row> = {
   "GET /api/artifacts": [{ call: get(() => "/api/artifacts?q=kiwi"), reads: true }, { call: get(() => "/api/artifacts"), reads: true }],
   "GET /api/projects": [{ call: get(() => "/api/projects"), reads: true }],
   "GET /api/artifacts/:id": [{ call: get((c) => `/api/artifacts/${c.ids.page}`), reads: true }],
+  "DELETE /api/artifacts/:id": [{ call: del((c) => `/api/artifacts/${c.ids.page}`) }, { call: del((c) => `/api/artifacts/${c.ids.doc}`) }],
+  "DELETE /api/artifacts/:id/versions/:version": [{ call: del((c) => `/api/artifacts/${c.ids.page}/versions/1`) }],
   "POST /api/docs": [{ call: post(() => "/api/docs", () => ({ markdown: "# Mallory's doc" })) }],
   "GET /api/docs/:id": [{ call: get((c) => `/api/docs/${c.ids.doc}`), reads: true }],
   "POST /api/docs/:id/edits": [{ call: post((c) => `/api/docs/${c.ids.doc}/edits`, (c) => ({ ops: [{ op: "delete", id: c.ids.block, if_hash: c.ids.hash }] })) }],
@@ -191,6 +198,7 @@ const TOOLS: Record<string, Row> = {
   read_artifact: [{ call: tool("read_artifact", (c) => ({ id: c.ids.page })), reads: true }],
   list_artifacts: [{ call: tool("list_artifacts", () => ({ query: "kiwi" })), reads: true }, { call: tool("list_artifacts", () => ({})), reads: true }],
   get_artifact: [{ call: tool("get_artifact", (c) => ({ id: c.ids.page })), reads: true }],
+  delete_artifact: [{ call: tool("delete_artifact", (c) => ({ id: c.ids.page, version: 1 })) }, { call: tool("delete_artifact", (c) => ({ id: c.ids.doc })) }],
   create_doc: [{ call: tool("create_doc", () => ({ markdown: "# Mallory's notes" })) }],
   read_doc: [{ call: tool("read_doc", (c) => ({ id: c.ids.doc })), reads: true }],
   edit_doc: [{ call: tool("edit_doc", (c) => ({ id: c.ids.doc, ops: [{ op: "insert", markdown: "mine" }] })) }],
@@ -211,6 +219,8 @@ const SCREENS: Record<string, Row> = {
   saveDocVersion: [{ call: screen("saveDocVersion", (c) => ({ id: c.ids.doc, note: "mine" })) }],
   restoreDocVersion: [{ call: screen("restoreDocVersion", (c) => ({ id: c.ids.doc, version: 1 })) }],
   createDoc: [{ call: screen("createDoc", () => ({ project: `${MARK}-proj` })) }],
+  deletePage: [{ call: screen("deletePage", (c) => ({ id: c.ids.page, version: 1 })) }, { call: screen("deletePage", (c) => ({ id: c.ids.doc })) }],
+  usageData: [{ call: screen("usageData"), reads: true }],
   keysData: [{ call: screen("keysData"), reads: true }],
   createKey: [{ call: screen("createKey", () => ({ label: "mallory-second" })) }],
   revokeKey: [{ call: screen("revokeKey", (c) => ({ id: c.ids.key })) }],
@@ -235,6 +245,8 @@ const SCREENS: Record<string, Row> = {
   switchWorkspace: [{ call: screen("switchWorkspace", () => ({ id: W1 })) }],
   // Last: from here on Mallory works in a workspace of Mallory's own making, which is still not workspace 1.
   createWorkspace: [{ call: screen("createWorkspace", () => ({ name: "Mallory's second" })) }],
+  // And then deletes it: only that one goes.
+  deleteWorkspace: [{ call: screen("deleteWorkspace", () => ({ name: "Mallory's second" })) }],
   setupCheckData: { reason: "The server's own setup (domains, sign-in settings): no workspace data." },
 };
 
@@ -298,7 +310,7 @@ test("a server from before workspaces: everyone and everything is in workspace 1
 });
 
 /** Tables whose rows belong to a workspace. */
-const WORKSPACE_TABLES = ["artifacts", "versions", "doc_states", "api_keys", "upload_tokens", "account_links", "memberships"];
+const WORKSPACE_TABLES = ["artifacts", "versions", "doc_states", "api_keys", "upload_tokens", "account_links", "memberships", "doc_files"];
 
 /** Every SQL template (db`…`, tx`…`) in the app's source, with where it starts and the comment lines just above it. */
 function sqlTemplates(): { at: string; sql: string; above: string }[] {

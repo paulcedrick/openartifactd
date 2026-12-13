@@ -131,6 +131,19 @@ export const tools = (site: string) => [
     inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
   },
   {
+    name: "delete_artifact",
+    description:
+      "Delete a page or doc you published, for good: every version, its files and its images. With `version`, delete only that old version (not the latest). Only when the person asks you to; it can't be undone.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        version: { type: "number", description: "An old version to delete instead of the whole artifact." },
+      },
+      required: ["id"],
+    },
+  },
+  {
     name: "create_doc",
     description:
       `Create a doc on ${site}: a live document that people edit in the browser like Notion (blocks, drag and drop, live cursors) and that you edit with edit_doc. ` +
@@ -368,6 +381,19 @@ export class McpServer {
           versions: a.versions.map((v) => ({ version: v.version, note: v.note, by: v.agent ?? v.user_login, created_at: v.created_at, files: v.files.length })),
         };
         return text(JSON.stringify(info, null, 2), info);
+      }
+      if (name === "delete_artifact") {
+        const id = String(args.id ?? "").toLowerCase();
+        const may = await this.artifacts.mayDelete(ws, id, { keyId: actor.keyId ?? 0 });
+        if (may === null) return text(`No artifact with id ${id}.`, undefined, true);
+        if (!may) return text(`You didn't publish ${id}, so you can't delete it. People can delete it in ${this.appUrl}: the workspace's owners and admins, and whoever published it.`, undefined, true);
+        if (args.version !== undefined) {
+          const version = Number(args.version);
+          await this.artifacts.removeVersion(ws, id, version);
+          return text(`Deleted version ${version} of ${id}.`, { id, version });
+        }
+        await this.artifacts.remove(ws, id);
+        return text(`Deleted ${id}.`, { id });
       }
       if (name === "create_doc") {
         const r = await this.deps.docs.create(

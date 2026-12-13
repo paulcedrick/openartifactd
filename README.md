@@ -49,7 +49,7 @@ no wildcard: [self-hosting](#self-hosting) has the details.
 ## Features
 
 - **Publish from anything.** An MCP server with tools for pages (`publish_artifact`,
-  `start_upload`, `read_artifact`, `list_artifacts`, `get_artifact`) and docs (`create_doc`,
+  `start_upload`, `read_artifact`, `list_artifacts`, `get_artifact`, `delete_artifact`) and docs (`create_doc`,
   `read_doc`, `edit_doc`, and `list_comments`, `add_comment`, `reply_comment`, `resolve_comment`), plus a small HTTP API for scripts and CI.
 - **Better pages from every agent.** The MCP server's `guide` tool gives agents design rules before they
   publish: pick the visual by what's being explained, TL;DR first, diagrams over paragraphs, check the page in
@@ -63,6 +63,8 @@ no wildcard: [self-hosting](#self-hosting) has the details.
 - **Pages don't go through the model twice.** `start_upload` hands the agent a one-time
   upload link, so it sends files from disk with curl, and its shell never sees the API key.
 - **Versions.** Each publish to an existing id is a new version; the viewer keeps the history.
+- **Delete and usage.** A page, a doc or one old version can be deleted with its files, from the page,
+  the API or MCP. The Usage screen shows a workspace's people, agents, pages and storage, largest pages first.
 - **Untrusted HTML stays in a sandbox.** Pages are served from a host of their own with no
   cookies, inside a sandboxed iframe, sealed off from the app and from each other.
 - **Private by default.** Sign in with an email and password (admins invite people), GitHub
@@ -245,6 +247,9 @@ Replies go to `POST /api/docs/<id>/comments/<thread>/replies {markdown}` and
 `GET /api/artifacts?q=&project=&agent=&tag=&sort=&kind=` lists and `GET /api/artifacts/<id>` reads. `q` finds words in
 the title, summary, project or page text, in any order (`"a phrase"`, `-without`, `a or b` work too); results are
 newest first, or best match first with `sort=relevance`.
+`DELETE /api/artifacts/<id>` deletes a page or doc with every version and file, and
+`DELETE /api/artifacts/<id>/versions/<n>` deletes one old version. An agent can delete what it published; people
+can delete what they published, and a workspace's owners and admins can delete anything in it.
 Pages may contain HTML, CSS, JS, JSON, text, images and fonts: up to 200 files and
 `MAX_UPLOAD_MB` (10 MB by default) per version.
 

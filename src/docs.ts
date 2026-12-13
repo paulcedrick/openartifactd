@@ -88,7 +88,21 @@ export class Docs {
     private storage: Storage,
     private artifacts: Artifacts,
     private opts: { autoVersionMs?: number; now?: () => number } = {},
-  ) {}
+  ) {
+    artifacts.onRemove = (id) => this.forget(id);
+  }
+
+  /** A deleted doc: whoever has it open is disconnected, and nothing of it is saved again. */
+  private forget(id: string) {
+    const r = this.loaded(id);
+    this.rooms.delete(id);
+    if (!r) return;
+    clearTimeout(r.saveTimer);
+    clearTimeout(r.unloadTimer);
+    for (const ws of [...r.conns.keys()]) ws.close(4410, "Deleted");
+    r.conns.clear();
+    r.doc.destroy();
+  }
 
   private now = () => (this.opts.now ?? Date.now)();
   private get autoVersionMs() {
@@ -128,9 +142,10 @@ export class Docs {
     const tags = normalizeTags(input.tags);
     await this.db.begin(async (tx) => {
       // latest_version 0 until the first snapshot below makes v1.
-      await tx`insert into artifacts (workspace_id, id, kind, title, summary, project, tags, latest_version, created_by_key, created_by_user)
+      // files_counted: its images get rows as they are added (Artifacts.addDocFile).
+      await tx`insert into artifacts (workspace_id, id, kind, title, summary, project, tags, latest_version, created_by_key, created_by_user, files_counted)
                values (${ws}, ${id}, 'doc', ${title.slice(0, 200)}, '', ${input.project?.trim() || null}, ${tx.array(tags, "text")}, 0,
-                       ${actor.keyId ?? null}, ${actor.userId ?? null})`;
+                       ${actor.keyId ?? null}, ${actor.userId ?? null}, true)`;
       await tx`insert into doc_states (workspace_id, artifact_id, state) values (${ws}, ${id}, ${state})`;
     });
     const v = (await this.snapshot(ws, id, actor, input.note?.trim() || null))!;

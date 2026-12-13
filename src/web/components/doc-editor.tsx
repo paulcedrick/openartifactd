@@ -102,13 +102,22 @@ export function LiveDoc({
       }
       onPresence([...seen.values()].sort((a, b) => Number(b.self) - Number(a.self)));
     };
+    // Someone deleted the doc: reloading shows that it's gone instead of reconnecting for ever.
+    const closed = (e: CloseEvent | null) => {
+      if (e?.code === 4410) {
+        provider.disconnect();
+        location.reload();
+      }
+    };
     provider.on("status", status);
     provider.on("sync", sync);
+    provider.on("connection-close", closed);
     aw.on("change", people);
     provider.connect();
     return () => {
       provider.off("status", status);
       provider.off("sync", sync);
+      provider.off("connection-close", closed);
       aw.off("change", people);
       provider.disconnect();
     };

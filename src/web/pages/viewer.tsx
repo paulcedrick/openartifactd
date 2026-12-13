@@ -1,7 +1,11 @@
 import { ClientOnly, Link, useRouter } from "@tanstack/react-router";
 import { PageLink, ProjectLink } from "@/components/links";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, DownloadIcon, EllipsisIcon, ExternalLinkIcon, FileDownIcon, FileTextIcon, HomeIcon, InfoIcon, LinkIcon, MessageSquareIcon, MonitorIcon, PrinterIcon, SearchIcon, SmartphoneIcon, TabletIcon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, DownloadIcon, EllipsisIcon, ExternalLinkIcon, FileDownIcon, FileTextIcon, HomeIcon, InfoIcon, LinkIcon, MessageSquareIcon, MonitorIcon, PrinterIcon, SearchIcon, SmartphoneIcon, TabletIcon, Trash2Icon, XIcon } from "lucide-react";
+import { useServerFn } from "@tanstack/react-start";
+import { toast } from "sonner";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { deletePage } from "@/server/data";
 import { DocLines } from "@/components/bits";
 import { RestoreVersion, SaveVersion } from "@/components/save-version";
 import type { Presence, Status } from "@/components/doc-editor";
@@ -32,6 +36,8 @@ export type ViewerProps = {
   sealed?: boolean;
   link: string;
   more: { id: string; kind: "page" | "doc"; title: string; updated_at: When }[];
+  /** An admin or owner of the workspace, or whoever published it. */
+  canDelete?: boolean;
 };
 
 type Width = "full" | "tablet" | "phone";
@@ -181,6 +187,12 @@ export default function Viewer(props: ViewerProps) {
                       #{t}
                     </Link>
                   ))}
+                </div>
+              )}
+              {props.canDelete && (
+                <div className="flex flex-wrap gap-1.5 border-t pt-3">
+                  {v.version !== a.latest_version && <DeleteButton id={a.id} project={a.project} version={v.version} what={doc ? "doc" : "page"} />}
+                  <DeleteButton id={a.id} project={a.project} what={doc ? "doc" : "page"} />
                 </div>
               )}
             </PopoverContent>
@@ -400,6 +412,62 @@ const savedBlocks = (json: string | null): unknown[] => {
 const noteOf = (x: Version) => x.note ?? (x.version === 1 ? "First version" : "No note");
 
 /** Who has the doc open, and whether edits are reaching the server. */
+/** Deletes the page (or doc), or one old version of it, after asking. */
+function DeleteButton({ id, project, version, what }: { id: string; project: string | null; version?: number; what: "page" | "doc" }) {
+  const router = useRouter();
+  const remove = useServerFn(deletePage);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const label = version ? `Delete v${version}` : `Delete ${what}`;
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger render={<Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" />}>
+        <Trash2Icon />
+        {label}
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{version ? `Delete version ${version}?` : `Delete this ${what}?`}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {version
+              ? `Its files are deleted for good. The other versions stay, and the link to v${version} stops working.`
+              : `Every version, its files${what === "doc" ? ", images and comments" : ""} are deleted for good, and links to it stop working. It can't be undone.`}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <Button
+            variant="destructive"
+            disabled={busy}
+            className="bg-destructive text-white hover:bg-destructive/90 dark:bg-destructive"
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const r = await remove({ data: { id, version } });
+                if ("error" in r) return setError(r.error ?? null);
+                toast.success(version ? `Deleted v${version}` : `Deleted the ${what}`);
+                if (version) await router.navigate({ to: "/a/$id", params: { id }, search: {} });
+                else if (project === null) await router.navigate({ to: "/no-project" });
+                else await router.navigate({ to: "/p/$project", params: { project } });
+                await router.invalidate();
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {label}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 function LiveState({ status, people }: { status: Status; people: Presence }) {
   const label = status === "live" ? "Live" : status === "connecting" ? "Connecting" : "Offline";
   const tip =

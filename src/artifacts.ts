@@ -1,6 +1,6 @@
 import type { Db } from "./db.ts";
 import { newArtifactId } from "./crypto.ts";
-import { fileKey, type Storage } from "./storage.ts";
+import { docFileKey, fileKey, pagePrefix, versionPrefix, type Storage } from "./storage.ts";
 import type { WorkspaceId } from "./workspaces.ts";
 
 export type Actor = { keyId?: number; userId?: number };
@@ -122,6 +122,23 @@ export type AgentSummary = {
   latest: { id: string; title: string; project: string | null; created_at: Date }[];
 };
 
+/** What a workspace holds: people, pages and the bytes they take in storage. */
+export type Usage = {
+  people: number;
+  agents: number;
+  pages: number;
+  docs: number;
+  versions: number;
+  /** Every version's files plus every doc image. */
+  bytes: number;
+  imageBytes: number;
+  /** The pages that take the most room, biggest first. */
+  largest: { id: string; kind: Kind; title: string; versions: number; bytes: number }[];
+};
+
+/** Who asks to delete: a person (with whether they manage the workspace), or an agent. */
+export type Deleter = { userId: number; manage: boolean } | { keyId: number };
+
 export type Facets = {
   total: number;
   noProject: number;
@@ -132,10 +149,13 @@ export type Facets = {
 };
 
 export class PublishError extends Error {
+  override name = "PublishError";
   constructor(message: string, readonly status: 400 | 404 | 413 = 400) {
     super(message);
   }
 }
+/** By name: the UI bundle has its own copy of the class. */
+export const isPublishError = (e: unknown): e is PublishError => e instanceof Error && e.name === "PublishError";
 
 const TYPES: Record<string, string> = {
   html: "text/html; charset=utf-8",
@@ -446,6 +466,128 @@ export class Artifacts {
       }
       if (filled) this.clearCache();
     }
+  }
+
+  // ----- deleting -----
+
+  /** Called with a page's id once it is deleted: Docs closes the live doc. */
+  onRemove?: (id: string) => void;
+
+  /**
+   * Whether `who` may delete the page: the workspace's owners and admins, and whoever published it, in person or
+   * through an agent they connected. An agent may delete what it published itself. Null: no such page here.
+   */
+  async mayDelete(ws: WorkspaceId, id: string, who: Deleter): Promise<boolean | null> {
+    const [a] = await this.db`
+      select a.created_by_user, a.created_by_key, k.created_by as key_owner
+      from artifacts a left join api_keys k on k.id = a.created_by_key
+      where a.id = ${id.toLowerCase()} and a.workspace_id = ${ws}`;
+    if (!a) return null;
+    if ("keyId" in who) return a.created_by_key !== null && Number(a.created_by_key) === who.keyId;
+    if (who.manage) return true;
+    const mine = (x: unknown) => x !== null && Number(x) === who.userId;
+    return mine(a.created_by_user) || mine(a.key_owner);
+  }
+
+  /** Deletes a page or doc: its rows, every version's files and its images. False if there is no such page here. */
+  async remove(ws: WorkspaceId, id: string): Promise<boolean> {
+    id = id.toLowerCase();
+    const gone = await this.db`delete from artifacts where id = ${id} and workspace_id = ${ws} returning id`;
+    if (!gone.length) return false;
+    this.clearCache(ws);
+    this.onRemove?.(id);
+    // Rows first: a file left behind by a failed delete is wasted space, while a row without its files is a broken page.
+    await this.storage.deleteAll(pagePrefix(id)).catch((e) => console.error(`Storage: couldn't delete the files of ${id}:`, e));
+    return true;
+  }
+
+  /** Deletes one old version and its files. The latest version stays: delete the page instead. */
+  async removeVersion(ws: WorkspaceId, id: string, version: number): Promise<void> {
+    id = id.toLowerCase();
+    await this.db.begin(async (tx) => {
+      const [a] = await tx`select latest_version from artifacts where id = ${id} and workspace_id = ${ws} for update`;
+      if (!a) throw new PublishError(`No artifact with id ${id}.`, 404);
+      if (version === a.latest_version) throw new PublishError(`v${version} is the latest version. Delete the whole page instead, or publish a newer version first.`);
+      const gone = await tx`delete from versions where artifact_id = ${id} and workspace_id = ${ws} and version = ${version} returning version`;
+      if (!gone.length) throw new PublishError(`${id} has no version ${version}.`, 404);
+    });
+    this.clearCache(ws);
+    await this.storage.deleteAll(versionPrefix(id, version)).catch((e) => console.error(`Storage: couldn't delete the files of ${id} v${version}:`, e));
+  }
+
+  /** Deletes a workspace and everything in it: pages, files, agents, invites and memberships. */
+  async removeWorkspace(ws: WorkspaceId): Promise<void> {
+    const ids = (await this.db`select id from artifacts where workspace_id = ${ws}`).map((r: { id: string }) => r.id);
+    // The workspace's rows go with it (foreign keys on delete cascade); sessions in it fall back to another workspace.
+    await this.db`delete from workspaces where id = ${ws}`;
+    this.clearCache(ws);
+    for (const id of ids) {
+      this.onRemove?.(id);
+      await this.storage.deleteAll(pagePrefix(id)).catch((e) => console.error(`Storage: couldn't delete the files of ${id}:`, e));
+    }
+  }
+
+  // ----- doc images and usage -----
+
+  /** Records an image added to a doc, so it counts toward the workspace's storage. */
+  async addDocFile(ws: WorkspaceId, id: string, name: string, data: Uint8Array, type: string): Promise<void> {
+    await this.storage.put(docFileKey(id, name), data, type);
+    await this.db`insert into doc_files (workspace_id, artifact_id, name, size) values (${ws}, ${id}, ${name}, ${data.byteLength}) on conflict do nothing`;
+  }
+
+  /**
+   * Adds rows for the images of docs whose images were never counted: docs from before doc_files, and docs an older
+   * release made during an update. Runs in the background at start; returns how many docs it looked at.
+   */
+  async countDocFiles(batch = 50): Promise<number> {
+    let done = 0;
+    for (;;) {
+      // any-workspace: the images of every workspace's docs are counted at start, on purpose.
+      const rows = await this.db`select id, workspace_id from artifacts where kind = 'doc' and not files_counted order by id limit ${batch}`;
+      if (!rows.length) return done;
+      for (const r of rows as { id: string; workspace_id: number }[]) {
+        const files = await this.storage.list(`${pagePrefix(r.id)}files/`);
+        await this.db.begin(async (tx) => {
+          for (const f of files)
+            await tx`insert into doc_files (workspace_id, artifact_id, name, size) values (${r.workspace_id}, ${r.id}, ${f.key.split("/").pop()!}, ${f.size})
+                     on conflict do nothing`;
+          await tx`update artifacts set files_counted = true where id = ${r.id} and workspace_id = ${r.workspace_id}`;
+        });
+        done++;
+      }
+    }
+  }
+
+  /** People, agents, pages and storage in one workspace, counted now. */
+  async usage(ws: WorkspaceId): Promise<Usage> {
+    const [[r], largest] = await Promise.all([
+      this.db`
+        select
+          (select count(*) from memberships where workspace_id = ${ws} and removed_at is null)::int as people,
+          (select count(*) from api_keys where workspace_id = ${ws} and revoked_at is null)::int as agents,
+          (select count(*) from artifacts where workspace_id = ${ws} and kind = 'page')::int as pages,
+          (select count(*) from artifacts where workspace_id = ${ws} and kind = 'doc')::int as docs,
+          (select count(*) from versions where workspace_id = ${ws})::int as versions,
+          (select coalesce(sum(total_bytes), 0) from versions where workspace_id = ${ws})::float8 as version_bytes,
+          (select coalesce(sum(size), 0) from doc_files where workspace_id = ${ws})::float8 as image_bytes`,
+      this.db`
+        select a.id, a.kind, a.title, v.n::int as versions,
+               (v.bytes + coalesce((select sum(size) from doc_files f where f.artifact_id = a.id and f.workspace_id = ${ws}), 0))::float8 as bytes
+        from artifacts a
+        join (select artifact_id, count(*) as n, sum(total_bytes) as bytes from versions where workspace_id = ${ws} group by 1) v on v.artifact_id = a.id
+        where a.workspace_id = ${ws}
+        order by bytes desc, a.id limit 10`,
+    ]);
+    return {
+      people: r.people,
+      agents: r.agents,
+      pages: r.pages,
+      docs: r.docs,
+      versions: r.versions,
+      bytes: r.version_bytes + r.image_bytes,
+      imageBytes: r.image_bytes,
+      largest: (largest as Usage["largest"]).map((x) => ({ ...x, bytes: Number(x.bytes) })),
+    };
   }
 
   /** Forgets one workspace's cached lists (all of them without one), after a change made elsewhere (a doc's new version). */

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { ArrowUpCircleIcon, CheckIcon, ChevronsUpDownIcon, DownloadIcon, KeyRoundIcon, ListChecksIcon, LogOutIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, Settings2Icon, SunIcon, UsersIcon } from "lucide-react";
+import { ArrowUpCircleIcon, CheckIcon, ChevronsUpDownIcon, DownloadIcon, GaugeIcon, KeyRoundIcon, ListChecksIcon, LogOutIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, Settings2Icon, SunIcon, UsersIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -24,7 +24,7 @@ import type { Shell } from "@/types";
 import { CommandMenu } from "./command-menu";
 import { switchWorkspace } from "@/server/data";
 
-export type Section = "projects" | "everything" | "agents" | "keys" | "updates" | "people" | "setup" | "workspace" | null;
+export type Section = "projects" | "everything" | "agents" | "keys" | "updates" | "people" | "setup" | "workspace" | "usage" | null;
 
 export function Logo({ className }: { className?: string }) {
   return (
@@ -84,6 +84,10 @@ function AccountMenu({ user, version }: { user: NonNullable<Shell["user"]>; vers
         <DropdownMenuItem render={<Link to="/settings/keys" />}>
           <KeyRoundIcon />
           API keys
+        </DropdownMenuItem>
+        <DropdownMenuItem render={<Link to="/settings/usage" />}>
+          <GaugeIcon />
+          Usage
         </DropdownMenuItem>
         {user.manage && (
           <DropdownMenuItem render={<Link to="/settings/people" />}>
