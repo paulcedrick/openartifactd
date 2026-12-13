@@ -16,6 +16,7 @@ import { runChecks } from "../../setup-check.ts";
 import { canManage, effectiveRole, FIRST_WORKSPACE, isWorkspaceError, type WorkspaceId, type WorkspaceRole } from "../../workspaces.ts";
 import { isPublishError } from "../../artifacts.ts";
 import { isLimitError } from "../../extension.ts";
+import { DeckEditError, isDeckEditError, slideChanges, type DeckOp, type SlideThread } from "../../decks.ts";
 
 /** A refusal for the screen: the reason, and where to raise the limit when the server's extension says. */
 type Refusal = { error: string; upgrade?: string | null };
@@ -269,11 +270,22 @@ export const viewerData = createServerFn({ method: "GET" })
       };
       doc = { live, blocks: live ? null : await read(v.version), prev: live || v.version === 1 ? null : await read(v.version - 1) };
     }
+    // A deck: each slide's id, hash and notes, for edits and the notes box, and the comment threads on it.
+    let deck: DeckData | null = null;
+    if (a.kind === "deck") {
+      const [d, threads] = await Promise.all([context.svc.decks.read(ws, a.id, v.version), context.svc.decks.comments(ws, a.id, { resolved: true })]);
+      deck = {
+        slides: d!.slides.map((s) => ({ id: s.id, hash: s.hash, title: s.title, layout: s.layout, notes: s.notes })),
+        threads,
+        editable: v.version === a.latest_version,
+      };
+    }
     return {
       shell: await shellOf(context),
       artifact: a,
       version: v.version,
       doc,
+      deck,
       frameUrl: `${contentBase(cfg, a.id, makeViewToken(cfg.secret, a.id, v.version))}${v.entry}`,
       sealed: cfg.contentMode === "single",
       link: `${cfg.appUrl}/a/${a.id}${v.version === a.latest_version ? "" : `?v=${v.version}`}`,
@@ -281,6 +293,116 @@ export const viewerData = createServerFn({ method: "GET" })
       canDelete: (await artifacts.mayDelete(ws, a.id, { userId: context.user!.id, manage: canManage(await roleIn(context, ws)) })) === true,
       upgrade: a.hidden ? context.svc.seam.upgrade(ws) : null,
     };
+  });
+
+export type DeckData = {
+  slides: { id: string; hash: string; title: string; layout: string; notes: string }[];
+  threads: SlideThread[];
+  /** Whether this is the latest version, the one people edit. */
+  editable: boolean;
+};
+
+/** The deck of a person's request, in its own workspace; not found when it isn't a deck they can see. */
+const deckOf = async (c: UiContext, id: string) => {
+  const ws = await pageWs(c, id);
+  const a = await c.svc.artifacts.get(ws, id);
+  if (!a || a.kind !== "deck") throw notFound();
+  return { ws, id: a.id, actor: { userId: c.user!.id } };
+};
+
+/** A deck edit's refusal for the screen; `conflict` when a slide changed since the person's copy of it. */
+const deckRefusal = (e: unknown): (Refusal & { conflict?: boolean }) | null => (isDeckEditError(e) ? { error: e.message, conflict: !!e.slide || /isn't where it was|no slide/i.test(e.message) } : refusal(e));
+
+/**
+ * A person's edits to a deck: text typed on a slide, notes, and the grid's move, duplicate and delete. They go
+ * into the version the person has open (one per editing spell). `duplicate` copies a slide, notes and all.
+ */
+export const editDeck = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .validator((input: { id: string; ops: (DeckOp | { op: "duplicate"; id: string })[] }) => ({ id: String(input.id), ops: Array.isArray(input.ops) ? input.ops.slice(0, 50) : [] }))
+  .handler(async ({ context, data }) => {
+    const d = await deckOf(context, data.id);
+    const { decks } = context.svc;
+    try {
+      let read: Awaited<ReturnType<typeof decks.read>> | null = null;
+      const ops: DeckOp[] = [];
+      for (const op of data.ops) {
+        if (op.op !== "duplicate") {
+          ops.push(op as DeckOp);
+          continue;
+        }
+        read ??= await decks.read(d.ws, d.id);
+        const s = read!.slides.find((x) => x.id === op.id);
+        if (!s) throw new DeckEditError(`No slide ${op.id}: someone may have deleted it.`);
+        ops.push({ op: "insert", html: s.html, notes: s.notes, after: s.id });
+      }
+      const r = await decks.edit(d.ws, d.id, ops, d.actor, null, { person: true });
+      return { version: r.version, changed: r.changed, slides: r.views.map((s) => ({ id: s.id, hash: s.hash, title: s.title, layout: s.layout, notes: s.notes })) };
+    } catch (e) {
+      const r = deckRefusal(e);
+      if (r) return r;
+      throw e;
+    }
+  });
+
+/** "Save version" on a deck: the version the person's edits went into gets their note, and closes. */
+export const saveDeckVersion = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .validator((input: { id: string; note?: string }) => ({ id: String(input.id), note: String(input.note ?? "").trim().slice(0, 500) || null }))
+  .handler(async ({ context, data }) => {
+    const d = await deckOf(context, data.id);
+    return context.svc.decks.saveVersion(d.ws, d.id, d.actor, data.note);
+  });
+
+/** Comments on a deck's slides: a new thread, a reply, or resolving (and reopening) one. */
+export const deckComment = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .validator(
+    (input: { id: string } & ({ action: "add"; slide: string; markdown: string } | { action: "reply"; thread: string; markdown: string } | { action: "resolve"; thread: string; resolved: boolean })) => input,
+  )
+  .handler(async ({ context, data }) => {
+    const d = await deckOf(context, data.id);
+    const { decks } = context.svc;
+    try {
+      if (data.action === "add") return await decks.comment(d.ws, d.id, { slide: String(data.slide), markdown: String(data.markdown ?? "") }, d.actor);
+      if (data.action === "reply") await decks.reply(d.ws, d.id, String(data.thread), String(data.markdown ?? ""), d.actor);
+      else await decks.resolve(d.ws, d.id, String(data.thread), data.resolved !== false, d.actor);
+      return { ok: true as const };
+    } catch (e) {
+      const r = deckRefusal(e);
+      if (r) return r;
+      throw e;
+    }
+  });
+
+/** Which slides each of a deck's recent versions changed, for the version list. */
+export const deckHistory = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .validator((input: { id: string }) => ({ id: String(input.id) }))
+  .handler(async ({ context, data }) => {
+    const d = await deckOf(context, data.id);
+    return context.svc.decks.history(d.ws, d.id);
+  });
+
+/** Two versions of a deck to compare slide by slide: each one's slides and the address to show them. */
+export const deckCompare = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .validator((input: { id: string; from: number; to: number }) => ({ id: String(input.id), from: Number(input.from), to: Number(input.to) }))
+  .handler(async ({ context, data }) => {
+    const d = await deckOf(context, data.id);
+    const { decks, cfg } = context.svc;
+    const side = async (n: number) => {
+      const r = await decks.read(d.ws, d.id, n);
+      return { version: r!.version, frameUrl: `${contentBase(cfg, d.id, makeViewToken(cfg.secret, d.id, r!.version))}${r!.entry}`, slides: r!.slides.map((s) => ({ id: s.id, hash: s.hash, title: s.title })) };
+    };
+    try {
+      const [from, to] = await Promise.all([side(data.from), side(data.to)]);
+      return { from, to, changes: slideChanges(from.slides, to.slides) };
+    } catch (e) {
+      const r = refusal(e);
+      if (r) return r;
+      throw e;
+    }
   });
 
 const NOT_YOURS = "Only the workspace's owners and admins, and whoever published it, can delete it.";

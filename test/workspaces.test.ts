@@ -61,6 +61,7 @@ async function world() {
   const { url: imageUrl } = (await (await req(`/api/docs/${doc.id}/files`, { method: "POST", body: image, headers: { cookie: yukiCookie, origin: APP } })).json()) as { url: string };
   const deck = (await (await req("/api/decks", json({ html: `<section><h1>${MARK} deck</h1><aside class="notes">kiwi ${MARK} notes</aside></section>`, project: `${MARK}-proj` }, yukiKey))).json()) as { id: string };
   const slide = ((await (await req(`/api/decks/${deck.id}`, { headers: { authorization: `Bearer ${yukiKey}` } })).json()) as { slides: { id: string; hash: string }[] }).slides[0]!;
+  const deckThread = (await (await req(`/api/decks/${deck.id}/comments`, json({ slide: slide.id, markdown: `${MARK} slide comment` }, yukiKey))).json()) as { thread: string };
   const [{ id: keyId }] = await db`select id::int as id from api_keys where label = ${`${MARK}-agent`}`;
   const [{ id: inviteId }] = await db`select id::int as id from account_links where kind = 'invite'`;
 
@@ -76,7 +77,7 @@ async function world() {
     w2: w2.id,
     yuki: { cookie: yukiCookie, key: yukiKey } as Who,
     mallory: { cookie: malloryCookie, key: malloryKey } as Who,
-    ids: { page: page.id, doc: doc.id, deck: deck.id, slide: slide.id, slideHash: slide.hash, block: block.id, hash: block.hash, thread: thread.thread, key: keyId, invite: inviteId, member: Number(member.id), removed: Number(removed.id) },
+    ids: { page: page.id, doc: doc.id, deck: deck.id, slide: slide.id, slideHash: slide.hash, deckThread: deckThread.thread, block: block.id, hash: block.hash, thread: thread.thread, key: keyId, invite: inviteId, member: Number(member.id), removed: Number(removed.id) },
     imagePath: new URL(imageUrl).pathname,
     inviteToken: invite.link.split("/").pop()!,
   };
@@ -92,6 +93,7 @@ async function snapshot(ctx: Ctx) {
     versions: await db`select artifact_id, version, note from versions where workspace_id = ${W1} order by 1, 2`,
     doc: (doc as { markdown: string }).markdown,
     comments,
+    slideComments: await db`select t.slide, t.resolved, c.author, c.body from deck_threads t join deck_comments c on c.thread_id = t.id where t.workspace_id = ${W1} order by c.created_at`,
     keys: await db`select label, revoked_at from api_keys where workspace_id = ${W1} order by label`,
     links: await db`select kind, email, used_at from account_links where workspace_id = ${W1} order by id`,
     resetLinks: await db`select count(*)::int as n from account_links where user_id = ${ids.member}`,
@@ -185,6 +187,11 @@ const ROUTES: Record<string, Row> = {
   "GET /api/decks/:id": [{ call: get((c) => `/api/decks/${c.ids.deck}`), reads: true }],
   "POST /api/decks": [{ call: post(() => "/api/decks", () => ({ html: "<section><h1>Mallory's deck</h1></section>" })) }],
   "POST /api/decks/:id/edits": [{ call: post((c) => `/api/decks/${c.ids.deck}/edits`, (c) => ({ ops: [{ op: "delete", id: c.ids.slide, if_hash: c.ids.slideHash }] })) }],
+  "POST /api/decks/:id/save": [{ call: post((c) => `/api/decks/${c.ids.deck}/save`, () => ({ note: "mine" })) }],
+  "GET /api/decks/:id/comments": [{ call: get((c) => `/api/decks/${c.ids.deck}/comments`), reads: true }],
+  "POST /api/decks/:id/comments": [{ call: post((c) => `/api/decks/${c.ids.deck}/comments`, (c) => ({ slide: c.ids.slide, markdown: "mine" })) }],
+  "POST /api/decks/:id/comments/:thread/replies": [{ call: post((c) => `/api/decks/${c.ids.deck}/comments/${c.ids.deckThread}/replies`, () => ({ markdown: "mine" })) }],
+  "POST /api/decks/:id/comments/:thread/resolve": [{ call: post((c) => `/api/decks/${c.ids.deck}/comments/${c.ids.deckThread}/resolve`, () => ({})) }],
   "GET /docs/:id/files/:name": [{ call: (who, c) => c.req(c.imagePath, { headers: { cookie: who.cookie } }), reads: true }],
   "GET /collab/:id": [{ call: (who, c) => c.req(`/collab/${c.ids.doc}`, { headers: { cookie: who.cookie, origin: APP } }) }],
   "OPTIONS /.well-known/oauth-protected-resource": { reason: "MCP sign-in metadata: the same for everyone." },
@@ -220,10 +227,10 @@ const TOOLS: Record<string, Row> = {
   create_doc: [{ call: tool("create_doc", () => ({ markdown: "# Mallory's notes" })) }],
   read_doc: [{ call: tool("read_doc", (c) => ({ id: c.ids.doc })), reads: true }],
   edit_doc: [{ call: tool("edit_doc", (c) => ({ id: c.ids.doc, ops: [{ op: "insert", markdown: "mine" }] })) }],
-  list_comments: [{ call: tool("list_comments", (c) => ({ id: c.ids.doc })), reads: true }],
-  add_comment: [{ call: tool("add_comment", (c) => ({ id: c.ids.doc, block: c.ids.block, markdown: "mine" })) }],
-  reply_comment: [{ call: tool("reply_comment", (c) => ({ id: c.ids.doc, thread: c.ids.thread, markdown: "mine" })) }],
-  resolve_comment: [{ call: tool("resolve_comment", (c) => ({ id: c.ids.doc, thread: c.ids.thread })) }],
+  list_comments: [{ call: tool("list_comments", (c) => ({ id: c.ids.doc })), reads: true }, { call: tool("list_comments", (c) => ({ id: c.ids.deck })), reads: true }],
+  add_comment: [{ call: tool("add_comment", (c) => ({ id: c.ids.doc, block: c.ids.block, markdown: "mine" })) }, { call: tool("add_comment", (c) => ({ id: c.ids.deck, slide: c.ids.slide, markdown: "mine" })) }],
+  reply_comment: [{ call: tool("reply_comment", (c) => ({ id: c.ids.doc, thread: c.ids.thread, markdown: "mine" })) }, { call: tool("reply_comment", (c) => ({ id: c.ids.deck, thread: c.ids.deckThread, markdown: "mine" })) }],
+  resolve_comment: [{ call: tool("resolve_comment", (c) => ({ id: c.ids.doc, thread: c.ids.thread })) }, { call: tool("resolve_comment", (c) => ({ id: c.ids.deck, thread: c.ids.deckThread })) }],
   create_deck: [{ call: tool("create_deck", () => ({ html: "<section><h1>Mallory's deck</h1></section>" })) }],
   read_deck: [{ call: tool("read_deck", (c) => ({ id: c.ids.deck })), reads: true }],
   edit_deck: [{ call: tool("edit_deck", (c) => ({ id: c.ids.deck, ops: [{ op: "notes", id: c.ids.slide, if_hash: c.ids.slideHash, notes: "mine" }] })) }],
@@ -240,7 +247,20 @@ const SCREENS: Record<string, Row> = {
   renameTag: [{ call: screen("renameTag", () => ({ from: `${MARK}tag`, to: "stolen" })) }],
   saveTags: [{ call: screen("saveTags", (c) => ({ id: c.ids.page, tags: ["stolen"] })) }],
   agentsData: [{ call: screen("agentsData"), reads: true }],
-  viewerData: [{ call: screen("viewerData", (c) => ({ id: c.ids.page, search: {} })), reads: true }, { call: screen("viewerData", (c) => ({ id: c.ids.doc, search: { v: 1 } })), reads: true }],
+  viewerData: [
+    { call: screen("viewerData", (c) => ({ id: c.ids.page, search: {} })), reads: true },
+    { call: screen("viewerData", (c) => ({ id: c.ids.doc, search: { v: 1 } })), reads: true },
+    { call: screen("viewerData", (c) => ({ id: c.ids.deck, search: {} })), reads: true },
+  ],
+  editDeck: [{ call: screen("editDeck", (c) => ({ id: c.ids.deck, ops: [{ op: "notes", id: c.ids.slide, if_hash: c.ids.slideHash, notes: "mine" }] })) }, { call: screen("editDeck", (c) => ({ id: c.ids.deck, ops: [{ op: "duplicate", id: c.ids.slide }] })) }],
+  saveDeckVersion: [{ call: screen("saveDeckVersion", (c) => ({ id: c.ids.deck, note: "mine" })) }],
+  deckComment: [
+    { call: screen("deckComment", (c) => ({ id: c.ids.deck, action: "add", slide: c.ids.slide, markdown: "mine" })) },
+    { call: screen("deckComment", (c) => ({ id: c.ids.deck, action: "reply", thread: c.ids.deckThread, markdown: "mine" })) },
+    { call: screen("deckComment", (c) => ({ id: c.ids.deck, action: "resolve", thread: c.ids.deckThread, resolved: true })) },
+  ],
+  deckHistory: [{ call: screen("deckHistory", (c) => ({ id: c.ids.deck })), reads: true }],
+  deckCompare: [{ call: screen("deckCompare", (c) => ({ id: c.ids.deck, from: 1, to: 1 })), reads: true }],
   saveDocVersion: [{ call: screen("saveDocVersion", (c) => ({ id: c.ids.doc, note: "mine" })) }],
   restoreDocVersion: [{ call: screen("restoreDocVersion", (c) => ({ id: c.ids.doc, version: 1 })) }],
   deletePage: [{ call: screen("deletePage", (c) => ({ id: c.ids.page, version: 1 })) }, { call: screen("deletePage", (c) => ({ id: c.ids.doc })) }],

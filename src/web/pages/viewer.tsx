@@ -22,6 +22,8 @@ import { cn } from "@/lib/utils";
 import { ago, bytes, day, type When } from "@/lib/format";
 import type { Kind, Shell } from "@/types";
 import { DeckBody, DeckControls, SANDBOX, SANDBOX_OWN_ORIGIN, useDeck } from "@/components/deck-view";
+import { changeLine, DeckComments, useDeckEdits, useDeckHistory } from "@/components/deck-edit";
+import type { DeckData } from "@/server/data";
 
 type Version = { version: number; entry: string; files: { path: string; size: number }[]; total_bytes: number; note: string | null; agent: string | null; user_login: string | null; created_at: When };
 
@@ -31,6 +33,8 @@ export type ViewerProps = {
   version: number;
   /** For a doc: whether this is the live doc, or the saved blocks of an older version. */
   doc: { live: boolean; blocks: string | null; prev: string | null } | null;
+  /** For a deck: its slides' ids, hashes and notes, and the comments on them. */
+  deck?: DeckData | null;
   frameUrl: string;
   /** Single-host mode: pages run in an opaque origin (the content host also says so in its CSP). */
   sealed?: boolean;
@@ -78,12 +82,29 @@ export default function Viewer(props: ViewerProps) {
   const exportUrl = `/api/docs/${a.id}/export.md${doc?.live ? "" : `?v=${v.version}`}`;
   const project = a.project ?? "No project";
   const wide = useWide();
-  const commentsShown = comments === "open" || (comments === "auto" && wide);
+  // A deck's comments start open on a wide screen only when there are open threads: the slide wants the room.
+  const deckThreadsOpen = (props.deck?.threads ?? []).some((t) => !t.resolved);
+  const commentsShown = comments === "open" || (comments === "auto" && wide && (a.kind !== "deck" || deckThreadsOpen));
   const toggleComments = () => setComments(commentsShown ? "closed" : "open");
   const WidthIcon = WIDTH_ICONS[width];
   const isDeck = a.kind === "deck";
   const narrow = useNarrow();
-  const deck = useDeck({ on: isDeck, id: a.id, frameUrl, start: props.slide ?? 1, link, version: v.version === a.latest_version ? null : v.version, narrow });
+  const edits = useDeckEdits({ id: a.id, data: props.deck ?? null, version: v.version });
+  const deck = useDeck({
+    on: isDeck,
+    id: a.id,
+    frameUrl,
+    start: props.slide ?? 1,
+    link,
+    version: v.version === a.latest_version ? null : v.version,
+    narrow,
+    canEdit: !!props.deck?.editable,
+    onText: edits.text,
+  });
+  const openComments = new Map<string, number>();
+  for (const t of props.deck?.threads ?? []) if (!t.resolved) openComments.set(t.slide, (openComments.get(t.slide) ?? 0) + 1);
+  const { history, ask } = useDeckHistory(a.id, isDeck);
+  const hasComments = !!doc?.live || isDeck;
   const what = doc ? "doc" : isDeck ? "deck" : "page";
 
   return (
@@ -134,7 +155,7 @@ export default function Viewer(props: ViewerProps) {
             </DropdownMenu>
           </nav>
           {doc?.live && <LiveState status={status} people={people} />}
-          <DropdownMenu>
+          <DropdownMenu onOpenChange={(open) => open && ask(`${a.latest_version}:${a.updated_at}`)}>
             <DropdownMenuTrigger aria-label="Version" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "h-9 shrink-0 gap-1.5 font-mono aria-expanded:bg-muted lg:h-7")}>
               v{v.version}
               <span className="font-sans font-normal text-muted-foreground max-sm:hidden">{versionLabel(v)}</span>
@@ -151,6 +172,7 @@ export default function Viewer(props: ViewerProps) {
                       <span className="text-xs text-muted-foreground">
                         {by(x)} · {ago(x.created_at, now)}
                       </span>
+                      {isDeck && history.has(x.version) && <span className="truncate text-xs text-muted-foreground">{changeLine(history.get(x.version), x.version === a.versions[a.versions.length - 1]?.version && !a.hidden)}</span>}
                     </span>
                     {x.version === v.version && <CheckIcon />}
                   </DropdownMenuItem>
@@ -211,7 +233,7 @@ export default function Viewer(props: ViewerProps) {
               )}
             </PopoverContent>
           </Popover>
-          {doc?.live && (
+          {hasComments && (
             <BarButton label={commentsShown ? "Hide comments" : "Show comments"} onClick={toggleComments} pressed={commentsShown} className="max-sm:hidden">
               <MessageSquareIcon />
             </BarButton>
@@ -236,7 +258,7 @@ export default function Viewer(props: ViewerProps) {
           )}
           {doc?.live && <SaveVersion id={a.id} className="h-7 max-sm:hidden" size="sm" />}
           <span aria-hidden="true" className="mx-1 hidden h-4 w-px bg-border sm:block" />
-          {isDeck && <DeckControls deck={deck} />}
+          {isDeck && <DeckControls deck={deck} edits={edits} id={a.id} versions={a.versions.length} />}
           {!doc && !isDeck && (
             <DropdownMenu>
               <Tooltip>
@@ -281,7 +303,7 @@ export default function Viewer(props: ViewerProps) {
               <EllipsisIcon className="size-5" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
-              {doc?.live && (
+              {hasComments && (
                 <DropdownMenuItem onClick={toggleComments}>
                   <MessageSquareIcon />
                   {commentsShown ? "Hide comments" : "Show comments"}
@@ -365,7 +387,37 @@ export default function Viewer(props: ViewerProps) {
               </article>
             </div>
           ) : isDeck ? (
-            <DeckBody deck={deck} frameUrl={frameUrl} sealed={props.sealed} title={a.title} start={props.slide ?? 1} />
+            <div className="flex min-w-0 flex-1 flex-col">
+              {v.version !== a.latest_version && (
+                <div role="status" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 border-b bg-amber-50 px-4 py-2 text-[13px] text-amber-950 dark:bg-amber-950/60 dark:text-amber-100">
+                  <span>
+                    You're reading v{v.version}, saved {ago(v.created_at, now)} by {by(v)}. Old versions can't be edited.
+                  </span>
+                  <button type="button" onClick={() => deck.setView("compare")} className="font-medium underline underline-offset-2">
+                    Compare with v{a.latest_version}
+                  </button>
+                  <PageLink id={a.id} className="font-medium underline underline-offset-2">
+                    Go to the latest
+                  </PageLink>
+                </div>
+              )}
+              <DeckBody
+                deck={deck}
+                frameUrl={frameUrl}
+                sealed={props.sealed}
+                title={a.title}
+                start={props.slide ?? 1}
+                edits={props.deck?.editable ? edits : undefined}
+                comments={openComments}
+                compare={{
+                  id: a.id,
+                  versions: a.versions.map((x) => x.version).sort((p, q) => p - q),
+                  // On the latest version: what its last change did. On an old one: it against the latest.
+                  from: v.version === a.latest_version ? (a.versions[1]?.version ?? v.version) : v.version,
+                  to: v.version === a.latest_version ? v.version : a.latest_version,
+                }}
+              />
+            </div>
           ) : (
             <div className={cn("flex min-w-0 flex-1 justify-center", width !== "full" && "overflow-auto bg-muted/60 p-2.5 lg:p-4")}>
               <iframe
@@ -378,6 +430,19 @@ export default function Viewer(props: ViewerProps) {
                 className={cn("h-full max-w-full border-0 bg-white", width !== "full" && "rounded-[10px] shadow-[0_1px_3px_rgba(0,0,0,.08)]")}
               />
             </div>
+          )}
+          {isDeck && (
+            <aside
+              aria-label="Comments"
+              className={cn(
+                "flex flex-col gap-2.5 overflow-y-auto bg-card p-4",
+                "max-lg:absolute max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-20 max-lg:max-h-[60%] max-lg:rounded-t-[20px] max-lg:shadow-[0_-10px_30px_rgba(0,0,0,.12)]",
+                "lg:w-[320px] lg:shrink-0 lg:border-l",
+                (!commentsShown || deck.presenting) && "hidden",
+              )}
+            >
+              <DeckComments id={a.id} threads={props.deck?.threads ?? []} slides={props.deck?.editable ? edits.slides : (props.deck?.slides ?? [])} n={deck.n} go={(n) => deck.go(n)} now={now} onClose={() => setComments("closed")} />
+            </aside>
           )}
           {doc?.live && (
             <aside

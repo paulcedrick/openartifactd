@@ -66,7 +66,10 @@ no wildcard: [self-hosting](#self-hosting) has the details.
   slide at a time with arrow keys and a link to each slide, presents full screen, opens a presenter window
   (notes, next slide, timer) that stays in step with the audience, shows every slide in a grid, stacks them
   with notes on a phone, and prints one slide per PDF page. Agents change one slide at a time with `edit_deck`;
-  each slide keeps its id through edits.
+  each slide keeps its id through edits. People edit too: click text on a slide to type in it, write notes
+  under it, and drag slides around the grid to reorder, duplicate or delete them. A person's run of edits is
+  one version, "Save version" names it, and the history says which slides each version changed and compares
+  any two slide by slide. Comments are pinned to a slide, and agents read and answer them with the comment tools.
 - **Pages don't go through the model twice.** `start_upload` hands the agent a one-time
   upload link, so it sends files from disk with curl, and its shell never sees the API key.
 - **Versions.** Each publish to an existing id is a new version; the viewer keeps the history.
@@ -257,6 +260,9 @@ curl -X POST https://artifacts.example.com/api/decks/<id>/edits -H "Authorizatio
   -H "content-type: application/json" \
   -d '{"note":"Owners","ops":[{"op":"insert","html":"<section data-layout=\"bullets\"><h2>Owners</h2></section>"}]}'
 ```
+
+A deck's comments are on slides: `GET /api/decks/<id>/comments`, `POST /api/decks/<id>/comments {slide, markdown}`,
+and replies and resolving as for docs below, under `/api/decks/<id>/comments/<thread>/`.
 
 Replies go to `POST /api/docs/<id>/comments/<thread>/replies {markdown}` and
 `POST /api/docs/<id>/comments/<thread>/resolve {resolved}` resolves or reopens a thread.

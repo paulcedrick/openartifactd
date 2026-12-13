@@ -19,6 +19,8 @@ export type PublishInput = {
   tags?: string[];
   note?: string | null;
   files: UploadFile[];
+  /** A person editing a deck in the browser: the new version stays open to their next edits (Artifacts.amend). */
+  openBy?: number;
 };
 
 export type FileInfo = { path: string; size: number; type: string };
@@ -387,14 +389,58 @@ export class Artifacts {
                    updated_at = now()
                  where id = ${id} and workspace_id = ${ws}`;
       }
-      await tx`insert into versions (workspace_id, artifact_id, version, entry, files, total_bytes, note, published_by_key, published_by_user)
+      await tx`insert into versions (workspace_id, artifact_id, version, entry, files, total_bytes, note, published_by_key, published_by_user, open_by, edited_at)
                values (${ws}, ${id}, ${version}, ${entry}, ${infos}, ${totalBytes}, ${input.note?.trim() || null},
-                       ${actor.keyId ?? null}, ${actor.userId ?? null})`;
+                       ${actor.keyId ?? null}, ${actor.userId ?? null}, ${input.openBy ?? null}, ${input.openBy ? new Date() : null})`;
     });
     this.clearCache(ws);
     this.seam.emit({ type: "usage.changed", ws });
 
     return { id: id!, version, created, ...(notice ? { notice } : {}) };
+  }
+
+  /**
+   * A person's next edit to the version they have open (PublishInput.openBy): the entry file is written again in
+   * place of the latest version's, instead of making a new version. False when that version isn't theirs to add
+   * to any more (someone published since, they saved it, or `quiet` ms passed since their last edit).
+   */
+  async amend(ws: WorkspaceId, id: string, file: UploadFile, by: number, opts: { quiet: number; title?: string }): Promise<{ version: number } | false> {
+    const html = new TextDecoder().decode(file.data);
+    const type = typeFor(file.path)!;
+    let version = 0;
+    let grew = 0;
+    const done = await this.db.in(ws).begin(async (tx) => {
+      const [v] = await tx`
+        select v.version, v.entry, v.files, v.total_bytes from artifacts a join versions v on v.artifact_id = a.id and v.version = a.latest_version
+        where a.id = ${id} and a.workspace_id = ${ws} and v.open_by = ${by} and v.edited_at > now() - ${opts.quiet / 1000}::float8 * interval '1 second'
+        for update of a`;
+      if (!v || v.entry !== file.path) return false;
+      version = v.version;
+      const infos = (v.files as FileInfo[]).map((f) => (f.path === file.path ? { ...f, size: file.data.byteLength } : f));
+      const total = infos.reduce((n, f) => n + f.size, 0);
+      grew = total - Number(v.total_bytes);
+      if (grew > 0) await this.seam.check(ws, { kind: "storage.add", bytes: grew });
+      await this.storage.put(fileKey(id, version, file.path), file.data, type);
+      await tx`update versions set files = ${infos}, total_bytes = ${total}, edited_at = now() where artifact_id = ${id} and workspace_id = ${ws} and version = ${version}`;
+      await tx`update artifacts set summary = ${summarize(html)}, body = ${pageText(html)}, body_version = ${version},
+                 title = coalesce(${opts.title?.trim() || null}, title), updated_at = now()
+               where id = ${id} and workspace_id = ${ws}`;
+      return true;
+    });
+    if (!done) return false;
+    this.clearCache(ws);
+    if (grew) this.seam.emit({ type: "usage.changed", ws });
+    return { version };
+  }
+
+  /** Closes the version a person has open, with their note: their next edit makes a new version. */
+  async closeOpen(ws: WorkspaceId, id: string, by: number, note: string | null): Promise<number | null> {
+    const [v] = await this.db.in(ws)`
+      update versions v set open_by = null, note = coalesce(${note}, v.note)
+      from artifacts a where a.id = ${id} and a.workspace_id = ${ws} and v.artifact_id = a.id and v.version = a.latest_version and v.open_by = ${by}
+      returning v.version`;
+    if (v) this.clearCache(ws);
+    return v ? Number(v.version) : null;
   }
 
   /** Simple listing for the API and MCP: one value per filter. */

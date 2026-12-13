@@ -6,6 +6,8 @@
 
 import { createHash } from "node:crypto";
 import { PublishError, type Actor, type Artifacts, type UploadFile } from "./artifacts.ts";
+import { randomString } from "./crypto.ts";
+import type { Db } from "./db.ts";
 import { fileKey, type Storage } from "./storage.ts";
 import type { WorkspaceId } from "./workspaces.ts";
 
@@ -43,6 +45,9 @@ export class DeckEditError extends Error {
     super(message);
   }
 }
+
+/** Whether `e` is a DeckEditError, also from another copy of this module (the UI build bundles its own). */
+export const isDeckEditError = (e: unknown): e is DeckEditError => e instanceof Error && e.name === "DeckEditError";
 
 export const NO_SLIDES =
   'A deck needs at least one slide. Write each slide as a <section> element, e.g. <section data-layout="title"><h1>Title</h1></section>, ' +
@@ -282,10 +287,130 @@ export function withNotes(s: Slide, notes: string): Slide {
   return { id: s.id, html: end < 0 ? bare + aside : `${bare.slice(0, end).trimEnd()}\n${aside}${bare.slice(end)}` };
 }
 
+/**
+ * The pieces of text people can click and change on a slide: the outermost elements matching this, outside the
+ * notes, counted in document order. The deck runtime counts them the same way (deck-runtime.ts), so a text edit
+ * names its block by number.
+ */
+export const TEXT_BLOCKS = "h1, h2, h3, h4, h5, h6, p, li, td, th, dt, dd, figcaption, blockquote, pre, .big";
+
+/** Each text block of a slide's HTML, as plain text, in order. */
+export function textBlocks(html: string): string[] {
+  const texts: string[] = [];
+  let inside = 0;
+  let notes = 0;
+  new HTMLRewriter()
+    .on("aside.notes", {
+      element(el) {
+        notes++;
+        el.onEndTag(() => void notes--);
+      },
+    })
+    .on(TEXT_BLOCKS, {
+      element(el) {
+        if (notes || inside) return;
+        inside++;
+        texts.push("");
+        el.onEndTag(() => void inside--);
+      },
+    })
+    .onDocument({
+      text(t) {
+        if (inside && !notes) texts[texts.length - 1] += t.text;
+      },
+    })
+    .transform(html);
+  return texts.map((t) => plain(t).replace(/\s+/g, " "));
+}
+
+/**
+ * The slide with text block `block` holding `html` instead. `before` is the block's text as the person saw it:
+ * if the stored slide doesn't have that text there (it is written in a way the browser reads differently, or it
+ * changed), nothing is changed.
+ */
+export function setTextBlock(slideHtml: string, block: number, html: string, before: string): string {
+  const texts = textBlocks(slideHtml);
+  const now = texts[block];
+  if (now === undefined || now !== before.replace(/\s+/g, " ").trim()) {
+    throw new DeckEditError("That text isn't where it was on the slide, so nothing was changed. Reload the deck and edit it again.");
+  }
+  let k = -1;
+  let inside = 0;
+  let notes = 0;
+  return new HTMLRewriter()
+    .on("aside.notes", {
+      element(el) {
+        notes++;
+        el.onEndTag(() => void notes--);
+      },
+    })
+    .on(TEXT_BLOCKS, {
+      element(el) {
+        if (notes || inside) return;
+        inside++;
+        el.onEndTag(() => void inside--);
+        if (++k === block) el.setInnerContent(html, { html: true });
+      },
+    })
+    .transform(slideHtml);
+}
+
+/** What a person typed into a text block, as HTML that can't break out of it. */
+function cleanInline(html: unknown, what: string): string {
+  if (typeof html !== "string") throw new DeckEditError(`${what} needs html: the text block's new content.`);
+  if (html.length > 20_000) throw new DeckEditError(`${what}: that text is too long for one block.`);
+  if (/<\/?(script|style|section|aside|iframe|object|embed|link|meta|base)\b/i.test(html)) throw new DeckEditError(`${what}: only text and inline formatting can be typed into a slide.`);
+  return html.replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "").trim();
+}
+
+export type SlideChange = { id: string; change: "added" | "changed" | "removed" | "moved" };
+
+/** Which slides differ between two versions of a deck, by slide id: in the newer one's order, removed ones last. */
+export function slideChanges(older: { id: string; hash: string }[], newer: { id: string; hash: string }[]): SlideChange[] {
+  const was = new Map(older.map((s, i) => [s.id, { hash: s.hash, i }]));
+  const is = new Set(newer.map((s) => s.id));
+  // The slides that moved: the fewest that, set aside, leave the rest in the same order (all but the longest
+  // common run of the two orders). Moving one slide shifts the others' numbers, but only it moved.
+  const stayed = inOrder(
+    older.filter((s) => is.has(s.id)).map((s) => s.id),
+    newer.filter((s) => was.has(s.id)).map((s) => s.id),
+  );
+  const out: SlideChange[] = [];
+  for (const s of newer) {
+    const w = was.get(s.id);
+    if (!w) out.push({ id: s.id, change: "added" });
+    else if (w.hash !== s.hash) out.push({ id: s.id, change: "changed" });
+    else if (!stayed.has(s.id)) out.push({ id: s.id, change: "moved" });
+  }
+  for (const s of older) if (!is.has(s.id)) out.push({ id: s.id, change: "removed" });
+  return out;
+}
+
+/** The ids in the longest subsequence the two orders share. */
+function inOrder(a: string[], b: string[]): Set<string> {
+  const n = a.length;
+  const m = b.length;
+  const t = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) t[i]![j] = a[i] === b[j] ? t[i + 1]![j + 1]! + 1 : Math.max(t[i + 1]![j]!, t[i]![j + 1]!);
+  const keep = new Set<string>();
+  for (let i = 0, j = 0; i < n && j < m; ) {
+    if (a[i] === b[j]) {
+      keep.add(a[i]!);
+      i++;
+      j++;
+    } else if (t[i + 1]![j]! >= t[i]![j + 1]!) i++;
+    else j++;
+  }
+  return keep;
+}
+
 export type DeckOp = {
-  op: "insert" | "replace" | "delete" | "move" | "notes" | "css" | "set";
+  op: "insert" | "replace" | "delete" | "move" | "notes" | "css" | "set" | "text";
   id?: string;
   html?: string;
+  /** For text: which text block on the slide (from 0), and its text as the person saw it before the change. */
+  block?: number;
+  was?: string;
   notes?: string;
   after?: string;
   before?: string;
@@ -380,6 +505,18 @@ export function applyOps(deck: Deck, ops: DeckOp[]): { deck: Deck; changed: stri
         if (/<\/style/i.test(op.css)) throw new DeckEditError(`${what}: css can't contain </style>.`);
         d.css = op.css;
         break;
+      case "text": {
+        const i = index(op.id, what);
+        guard(i, op, what);
+        if (!Number.isInteger(op.block) || op.block! < 0) throw new DeckEditError(`${what} needs block: the text block's number on the slide.`);
+        const html = setTextBlock(d.slides[i]!.html, op.block!, cleanInline(op.html, what), String(op.was ?? ""));
+        // The edit has to leave the slide one slide, with its id: typed markup can't close it or add another.
+        const { deck: again, dropped } = parseDeck(html, new Set(d.slides.filter((_, j) => j !== i).map((s) => s.id)));
+        if (again.slides.length !== 1 || again.slides[0]!.id !== d.slides[i]!.id || dropped) throw new DeckEditError(`${what}: that text would break the slide.`);
+        d.slides[i] = { id: d.slides[i]!.id, html };
+        changed.add(d.slides[i]!.id);
+        break;
+      }
       case "set":
         if (op.title !== undefined) {
           if (!String(op.title).trim()) throw new DeckEditError(`${what}: a title can't be empty.`);
@@ -391,7 +528,7 @@ export function applyOps(deck: Deck, ops: DeckOp[]): { deck: Deck; changed: stri
         }
         break;
       default:
-        throw new DeckEditError(`${what}: op is insert, replace, delete, move, notes, css or set.`);
+        throw new DeckEditError(`${what}: op is insert, replace, delete, move, notes, css, set or text.`);
     }
   });
   if (!d.slides.length) throw new DeckEditError("A deck can't be left with no slides. Delete the deck instead, or insert a slide.");
@@ -422,11 +559,25 @@ export type DeckRead = {
   slides: SlideView[];
 };
 
-/** Decks for the API and agents: create, read and edit. A deck's versions are published through Artifacts. */
+/** A comment thread on a slide. `slide` is the slide's id; a thread whose slide was deleted keeps it. */
+export type SlideThread = {
+  id: string;
+  slide: string;
+  quote: string | null;
+  resolved: boolean;
+  resolved_by: string | null;
+  comments: { id: string; by: string; markdown: string; at: string }[];
+};
+
+/** A person's edits after this long a pause start a new version. */
+export const QUIET_MS = 10 * 60_000;
+
+/** Decks for the API, agents and people: create, read, edit, versions and comments. Versions are published through Artifacts. */
 export class Decks {
   constructor(
     private artifacts: Artifacts,
     private storage: Storage,
+    private db: Db,
   ) {}
 
   async create(
@@ -466,21 +617,146 @@ export class Decks {
     };
   }
 
-  /** Applies ops to the latest version and publishes the result as a new version, with the deck's other files kept. */
-  async edit(ws: WorkspaceId, id: string, ops: DeckOp[], actor: Actor, note?: string | null) {
+  /**
+   * Applies ops to the latest version and publishes the result as a new version, with the deck's other files kept.
+   * With `person`, a person editing in the browser: their edits go into the version they have open, if they still
+   * have one (see QUIET_MS), and otherwise start one, noted "Edits by <login>".
+   */
+  async edit(ws: WorkspaceId, id: string, ops: DeckOp[], actor: Actor, note?: string | null, opts: { person?: boolean } = {}) {
     const a = await this.artifacts.get(ws, id);
     if (!a || a.kind !== "deck") throw new PublishError(`No deck with id ${id}.`, 404);
     const v = a.versions[0]!;
     const raw = await this.storage.get(fileKey(a.id, v.version, v.entry));
     const { deck } = parseDeck(raw ? new TextDecoder().decode(raw) : "");
     const { deck: next, changed } = applyOps(deck, ops);
-    const files: UploadFile[] = [{ path: v.entry, data: new TextEncoder().encode(joinDeck(next)) }];
+    const entry: UploadFile = { path: v.entry, data: new TextEncoder().encode(joinDeck(next)) };
+    const title = next.title !== deck.title ? next.title : undefined;
+    const by = opts.person && !actor.keyId ? actor.userId : undefined;
+    if (by) {
+      const r = await this.artifacts.amend(ws, a.id, entry, by, { quiet: QUIET_MS, title });
+      if (r) return { id: a.id, version: r.version, created: false, changed, slides: next.slides.length, amended: true, views: next.slides.map(viewSlide) };
+    }
+    const files: UploadFile[] = [entry];
     for (const f of v.files) {
       if (f.path === v.entry) continue;
       const data = await this.storage.get(fileKey(a.id, v.version, f.path));
       if (data) files.push({ path: f.path, data });
     }
-    const r = await this.artifacts.publish(ws, { id: a.id, title: next.title !== deck.title ? next.title : undefined, note: note ?? null, files }, actor);
-    return { ...r, changed, slides: next.slides.length };
+    const r = await this.artifacts.publish(ws, { id: a.id, title, note: note ?? (by ? `Edits by ${await this.author(actor)}` : null), files, openBy: by }, actor);
+    return { ...r, changed, slides: next.slides.length, amended: false, views: next.slides.map(viewSlide) };
   }
+
+  /** "Save version": the version a person has open gets their note, and their next edit starts a new one. */
+  async saveVersion(ws: WorkspaceId, id: string, actor: Actor, note: string | null): Promise<{ version: number | null }> {
+    if (!actor.userId) return { version: null };
+    return { version: await this.artifacts.closeOpen(ws, id.toLowerCase(), actor.userId, note?.trim() || null) };
+  }
+
+  /** The slides of the latest `count` versions, each with what changed from the one before it. Newest first. */
+  async history(ws: WorkspaceId, id: string, count = 20): Promise<{ version: number; changes: SlideChange[]; slides: { id: string; title: string }[] }[]> {
+    const a = await this.artifacts.get(ws, id);
+    if (!a || a.kind !== "deck") return [];
+    const versions = a.versions.slice(0, count + 1);
+    const read = await Promise.all(versions.map(async (v) => {
+      const raw = await this.storage.get(fileKey(a.id, v.version, v.entry));
+      return parseDeck(raw ? new TextDecoder().decode(raw) : "").deck.slides.map(viewSlide);
+    }));
+    return versions.slice(0, count).map((v, i) => {
+      const older = read[i + 1];
+      const titles = new Map([...(older ?? []), ...read[i]!].map((s) => [s.id, s.title]));
+      // The first version (or the oldest one kept) has no "before": every slide is new.
+      const changes = older ? slideChanges(older, read[i]!) : read[i]!.map((s) => ({ id: s.id, change: "added" as const }));
+      return { version: v.version, changes, slides: changes.map((c) => ({ id: c.id, title: titles.get(c.id) ?? "Slide" })) };
+    });
+  }
+
+  // ----- comments -----
+
+  /** Who a comment is from: a person's login, or an agent's key name after "agent:". */
+  private async author(actor: Actor): Promise<string> {
+    if (actor.keyId) {
+      // any-workspace: the key is the one the request was authenticated with, so it is in the deck's workspace.
+      const [k] = await this.db.any`select label from api_keys where id = ${actor.keyId}`;
+      return `agent:${k?.label ?? "agent"}`;
+    }
+    const [u] = await this.db`select login from users where id = ${actor.userId ?? 0}`;
+    return u?.login ?? "someone";
+  }
+
+  private async deck(ws: WorkspaceId, id: string) {
+    const [a] = await this.db.in(ws)`select id from artifacts where id = ${id.toLowerCase()} and workspace_id = ${ws} and kind = 'deck'`;
+    if (!a) throw new PublishError(`No deck with id ${id}.`, 404);
+    return a.id as string;
+  }
+
+  /** The deck's comment threads, oldest first; open ones only unless `resolved`. */
+  async comments(ws: WorkspaceId, id: string, opts: { resolved?: boolean } = {}): Promise<SlideThread[]> {
+    const deck = await this.deck(ws, id);
+    const threads = await this.db.in(ws)`
+      select id, slide, quote, resolved, resolved_by from deck_threads
+      where artifact_id = ${deck} and workspace_id = ${ws} and (${!!opts.resolved} or not resolved) order by created_at, id`;
+    if (!threads.length) return [];
+    const comments = await this.db.in(ws)`
+      select id, thread_id, author, body, created_at from deck_comments
+      where workspace_id = ${ws} and thread_id = any(${this.db.array(threads.map((t: { id: string }) => t.id), "text")}) order by created_at, id`;
+    return threads.map((t: { id: string; slide: string; quote: string | null; resolved: boolean; resolved_by: string | null }) => ({
+      id: t.id,
+      slide: t.slide,
+      quote: t.quote,
+      resolved: t.resolved,
+      resolved_by: t.resolved_by,
+      comments: comments
+        .filter((c: { thread_id: string }) => c.thread_id === t.id)
+        .map((c: { id: string; author: string; body: string; created_at: Date }) => ({ id: c.id, by: c.author, markdown: c.body, at: new Date(c.created_at).toISOString() })),
+    }));
+  }
+
+  /** A new thread on a slide of the latest version. */
+  async comment(ws: WorkspaceId, id: string, input: { slide: string; quote?: string; markdown: string }, actor: Actor): Promise<{ thread: string }> {
+    const body = commentBody(input.markdown);
+    const d = await this.read(ws, id);
+    if (!d) throw new PublishError(`No deck with id ${id}.`, 404);
+    const slide = d.slides.find((s) => s.id === input.slide);
+    if (!slide) throw new DeckEditError(`No slide ${input.slide || "(none given)"} in ${d.id}. Read the deck with read_deck for the slide ids.`);
+    const quote = input.quote?.trim() || null;
+    if (quote && !viewSlide({ id: slide.id, html: slide.html }).html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").includes(quote)) {
+      throw new DeckEditError(`"${quote}" isn't on slide ${slide.id}. Leave out quote to comment on the whole slide.`);
+    }
+    const thread = randomString(16);
+    const by = await this.author(actor);
+    await this.db.in(ws).begin(async (tx) => {
+      await tx`insert into deck_threads (id, workspace_id, artifact_id, slide, quote) values (${thread}, ${ws}, ${d.id}, ${slide.id}, ${quote})`;
+      await tx`insert into deck_comments (id, workspace_id, thread_id, author, body) values (${randomString(16)}, ${ws}, ${thread}, ${by}, ${body})`;
+    });
+    return { thread };
+  }
+
+  async reply(ws: WorkspaceId, id: string, thread: string, markdown: string, actor: Actor): Promise<void> {
+    const body = commentBody(markdown);
+    const t = await this.thread(ws, id, thread);
+    const by = await this.author(actor);
+    await this.db.in(ws).begin(async (tx) => {
+      await tx`insert into deck_comments (id, workspace_id, thread_id, author, body) values (${randomString(16)}, ${ws}, ${t}, ${by}, ${body})`;
+      await tx`update deck_threads set updated_at = now() where id = ${t} and workspace_id = ${ws}`;
+    });
+  }
+
+  async resolve(ws: WorkspaceId, id: string, thread: string, resolved: boolean, actor: Actor): Promise<void> {
+    const t = await this.thread(ws, id, thread);
+    const by = resolved ? await this.author(actor) : null;
+    await this.db.in(ws)`update deck_threads set resolved = ${resolved}, resolved_by = ${by}, updated_at = now() where id = ${t} and workspace_id = ${ws}`;
+  }
+
+  private async thread(ws: WorkspaceId, id: string, thread: string): Promise<string> {
+    const deck = await this.deck(ws, id);
+    const [t] = await this.db.in(ws)`select id from deck_threads where id = ${String(thread)} and artifact_id = ${deck} and workspace_id = ${ws}`;
+    if (!t) throw new DeckEditError(`No comment thread ${thread} on ${deck}. List them with list_comments.`);
+    return t.id;
+  }
+}
+
+function commentBody(markdown: unknown): string {
+  if (typeof markdown !== "string" || !markdown.trim()) throw new DeckEditError("Write the comment in `markdown`.");
+  if (markdown.length > 10_000) throw new DeckEditError("That comment is too long (limit 10,000 characters).");
+  return markdown.trim();
 }

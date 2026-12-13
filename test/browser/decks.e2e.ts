@@ -22,6 +22,7 @@ let browser: Browser;
 let context: BrowserContext;
 let server: ReturnType<typeof Bun.serve>;
 let id = "";
+let key = "";
 
 beforeAll(async () => {
   const ctx = await setup();
@@ -29,7 +30,7 @@ beforeAll(async () => {
   const { ui } = (await import(new URL("../../dist/server/server-entry.js", import.meta.url).href)) as typeof Entry;
   const app = createApp(ctx.cfg, ctx.db, ctx.storage, { ui, clientDir: new URL("../../dist/client/", import.meta.url) }, { log: () => {} });
   server = Bun.serve({ port: new URL(APP).port, fetch: (req, srv) => app.fetch(req, srv), websocket: app.websocket });
-  const key = await ctx.apiKey();
+  key = await ctx.apiKey();
   id = ((await (await ctx.req("/api/decks", json({ html: DECK, title: "Q1 review" }, key))).json()) as { id: string }).id;
   const cookie = await ctx.session("yuki");
   browser = await chromium.launch({
@@ -121,4 +122,64 @@ test("the PDF has one page per slide", async () => {
   expect(pdf).toMatch(/\/MediaBox \[0 0 1440 810\]/);
   await p.close();
   await deck.close();
+}, 30_000);
+
+// ----- people editing -----
+
+type Slides = { slides: { id: string; title: string; html: string; notes: string }[]; version: number };
+const readDeck = async (deck: string) => (await (await fetch(`${APP}/api/decks/${deck}`, { headers: { authorization: `Bearer ${key}` } })).json()) as Slides;
+const newDeck = async (html = DECK) => ((await (await fetch(`${APP}/api/decks`, { ...json({ html, title: "Edit me" }, key) })).json()) as { id: string }).id;
+
+test("in edit mode, text typed on a slide is saved where it was typed, and the keys typed don't move the slides", async () => {
+  // A quote holding a paragraph comes first: the browser and the server must count it as one piece of text.
+  const deck = await newDeck(DECK.replace(`<h2>${SLIDES[2]}</h2>`, `<h2>${SLIDES[2]}</h2><blockquote><p>Shipping beats perfect.</p></blockquote>`));
+  const p = await context.newPage();
+  await p.goto(`${APP}/a/${deck}?slide=3`);
+  expect(await until(() => counter(p).textContent(), "3 / 4")).toBe("3 / 4");
+  await p.keyboard.press("e");
+  const item = shown(p).locator("li").nth(1);
+  await item.click();
+  await p.keyboard.press("End");
+  // A space and arrow keys while typing stay in the text: the deck must not move to the next slide.
+  await p.keyboard.type(" and decks");
+  await p.keyboard.press("ArrowLeft");
+  await p.keyboard.press("Enter");
+  expect(await until(() => p.getByRole("status").filter({ hasText: "Saved" }).isVisible(), true)).toBe(true);
+  expect(await counter(p).textContent()).toBe("3 / 4");
+  const d = await readDeck(deck);
+  expect(d.slides[2]!.html).toContain("<li>Decks</li><li>Docs and decks</li>");
+  // Notes typed under the slide are saved too, and both changes are one version.
+  await p.getByLabel("Speaker notes · slide 3").fill("Say what shipped.");
+  await p.getByRole("button", { name: "Done" }).click();
+  expect(await until(async () => (await readDeck(deck)).slides[2]!.notes, "Say what shipped.")).toBe("Say what shipped.");
+  expect((await readDeck(deck)).version).toBe(2);
+  // After a reload, the slide shows the saved text.
+  await p.reload();
+  expect(await until(() => shown(p).locator("li").nth(1).textContent(), "Docs and decks")).toBe("Docs and decks");
+  await p.close();
+}, 30_000);
+
+test("in the grid, dragging a slide moves it, and a comment made on a slide is pinned to that slide", async () => {
+  const deck = await newDeck();
+  const before = (await readDeck(deck)).slides.map((s) => s.id);
+  const p = await context.newPage();
+  await p.goto(`${APP}/a/${deck}`);
+  expect(await until(() => counter(p).textContent(), "1 / 4")).toBe("1 / 4");
+  await p.keyboard.press("g");
+  const tiles = p.getByRole("list", { name: "Slides" }).locator(":scope > li");
+  // The last slide dropped on the left half of the first: it goes first.
+  await tiles.nth(3).dragTo(tiles.nth(0), { targetPosition: { x: 10, y: 40 } });
+  expect(await until(async () => (await readDeck(deck)).slides.map((s) => s.id).join(), [before[3], before[0], before[1], before[2]].join())).toBe(
+    [before[3], before[0], before[1], before[2]].join(),
+  );
+
+  // Back on slide 2 (now "Q1 review"), a comment goes on that slide's id, not on whatever is second later.
+  await tiles.nth(1).getByRole("button").first().click();
+  expect(await until(() => counter(p).textContent(), "2 / 4")).toBe("2 / 4");
+  await p.getByRole("button", { name: "Show comments" }).click();
+  await p.getByLabel(/Comment on slide 2/).fill("Add the date.");
+  await p.getByRole("button", { name: "Comment", exact: true }).click();
+  const threads = async () => ((await (await fetch(`${APP}/api/decks/${deck}/comments`, { headers: { authorization: `Bearer ${key}` } })).json()) as { threads: { slide: string }[] }).threads;
+  expect(await until(async () => (await threads()).map((t) => t.slide).join(), before[0]!)).toBe(before[0]!);
+  await p.close();
 }, 30_000);

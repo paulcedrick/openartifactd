@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronLeftIcon, ChevronRightIcon, LayoutGridIcon, LinkIcon, MonitorPlayIcon, PlayIcon, PresentationIcon, PrinterIcon, RectangleHorizontalIcon, SmartphoneIcon, TriangleAlertIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, GitCompareArrowsIcon, LayoutGridIcon, LinkIcon, MessageSquareIcon, MonitorPlayIcon, PencilIcon, PlayIcon, PresentationIcon, PrinterIcon, RectangleHorizontalIcon, SmartphoneIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { copyText } from "@/components/copy-button";
 import { cn } from "@/lib/utils";
+import { SaveVersion } from "@/components/save-version";
+import { ConflictDialog, DeckCompare, DeleteSlideDialog, NotesBox, SaveStatus, TileMenu, type DeckEdits, type LiveSlide, type TextEdit } from "@/components/deck-edit";
 
 // A deck is a page that the content host serves with a small runtime (src/deck-runtime.ts). The runtime draws one
 // slide at a time and talks to us with postMessage: "ready" (slides, notes, overflow), "at", "key", "open". The
@@ -16,19 +18,42 @@ import { cn } from "@/lib/utils";
 export const SANDBOX_OWN_ORIGIN = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads";
 export const SANDBOX = SANDBOX_OWN_ORIGIN.replace(" allow-same-origin", "");
 
-export type SlideMeta = { title: string; notes: string; layout: string };
-export type DeckView = "slides" | "grid" | "phone";
+export type SlideMeta = { id?: string; title: string; notes: string; layout: string };
+export type DeckView = "slides" | "grid" | "phone" | "compare";
 
 /** The deck's address with view settings: slide, thumb (no keys), all (stacked), notes. */
 export const deckSrc = (frameUrl: string, params: Record<string, string | number>) => `${frameUrl}?${new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]))}`;
 
-type Msg = { deck: 1; type: string; n?: number; count?: number; slides?: SlideMeta[]; overflow?: number[]; key?: string };
+type Msg = { deck: 1; type: string; n?: number; count?: number; slides?: SlideMeta[]; overflow?: number[]; key?: string; on?: boolean } & Partial<TextEdit>;
 
-/** One frame of the deck. Sends "go" whenever `n` changes (and again once the frame is ready), and hands on its messages. */
-export function DeckFrame({ src, n, sandbox, onMessage, title, className, interactive = true }: { src: string; n?: number; sandbox: string; onMessage?: (m: Msg) => void; title: string; className?: string; interactive?: boolean }) {
+/**
+ * One frame of the deck. Sends "go" whenever `n` changes (and again once the frame is ready), turns edit mode on and
+ * off with `editing`, and hands on its messages.
+ */
+export function DeckFrame({
+  src,
+  n,
+  sandbox,
+  onMessage,
+  title,
+  className,
+  interactive = true,
+  editing = false,
+}: {
+  src: string;
+  n?: number;
+  sandbox: string;
+  onMessage?: (m: Msg) => void;
+  title: string;
+  className?: string;
+  interactive?: boolean;
+  editing?: boolean;
+}) {
   const ref = useRef<HTMLIFrameElement>(null);
   const nRef = useRef(n);
   nRef.current = n;
+  const editRef = useRef(editing);
+  editRef.current = editing;
   const on = useRef(onMessage);
   on.current = onMessage;
   // The address stays the one the frame was made with: later slides go by message, so the deck isn't loaded again.
@@ -39,6 +64,7 @@ export function DeckFrame({ src, n, sandbox, onMessage, title, className, intera
       const m = e.data as Msg;
       if (!m || m.deck !== 1 || typeof m.type !== "string") return;
       if (m.type === "ready" && nRef.current !== undefined && m.n !== nRef.current) ref.current.contentWindow?.postMessage({ type: "go", n: nRef.current }, "*");
+      if (m.type === "ready" && editRef.current) ref.current.contentWindow?.postMessage({ type: "edit", on: true }, "*");
       on.current?.(m);
     };
     window.addEventListener("message", listen);
@@ -49,6 +75,9 @@ export function DeckFrame({ src, n, sandbox, onMessage, title, className, intera
   useEffect(() => {
     if (n !== undefined) ref.current?.contentWindow?.postMessage({ type: "go", n }, "*");
   }, [n]);
+  useEffect(() => {
+    if (interactive) ref.current?.contentWindow?.postMessage({ type: "edit", on: editing }, "*");
+  }, [editing, interactive]);
   return (
     <iframe
       ref={ref}
@@ -69,7 +98,7 @@ export function DeckFrame({ src, n, sandbox, onMessage, title, className, intera
 const busy = (t: EventTarget | null) => t instanceof Element && !!t.closest("input, textarea, select, [contenteditable], [role=menu], [role=dialog], [role=alertdialog], [role=listbox]");
 
 /** What a key does in a deck; null when it does nothing. */
-export function deckKey(k: string): "next" | "prev" | "first" | "last" | "present" | "presenter" | "grid" | "escape" | null {
+export function deckKey(k: string): "next" | "prev" | "first" | "last" | "present" | "presenter" | "grid" | "edit" | "escape" | null {
   if (k === "ArrowRight" || k === "ArrowDown" || k === "PageDown" || k === " ") return "next";
   if (k === "ArrowLeft" || k === "ArrowUp" || k === "PageUp") return "prev";
   if (k === "Home") return "first";
@@ -77,6 +106,7 @@ export function deckKey(k: string): "next" | "prev" | "first" | "last" | "presen
   if (k === "f" || k === "F") return "present";
   if (k === "s" || k === "S") return "presenter";
   if (k === "g" || k === "G") return "grid";
+  if (k === "e" || k === "E") return "edit";
   if (k === "Escape") return "escape";
   return null;
 }
@@ -85,7 +115,19 @@ export const channelName = (id: string) => `oa-deck:${id}`;
 type Sync = { type: "at"; n: number } | { type: "hello" };
 
 /** The deck's state in the viewer: slide number, views, Present, and the presenter window kept in step. */
-export function useDeck(o: { on: boolean; id: string; frameUrl: string; start: number; link: string; version: number | null; narrow: boolean }) {
+export function useDeck(o: {
+  on: boolean;
+  id: string;
+  frameUrl: string;
+  start: number;
+  link: string;
+  version: number | null;
+  narrow: boolean;
+  /** Whether this is the version people edit (the latest). */
+  canEdit?: boolean;
+  /** Text typed on a slide in edit mode. */
+  onText?: (t: TextEdit) => void;
+}) {
   const [n, setN] = useState(o.start);
   const nRef = useRef(n);
   const [count, setCount] = useState(0);
@@ -93,6 +135,19 @@ export function useDeck(o: { on: boolean; id: string; frameUrl: string; start: n
   const [overflow, setOverflow] = useState<number[]>([]);
   const [view, setView] = useState<DeckView>("slides");
   const [presenting, setPresenting] = useState(false);
+  // Edit mode: text on the slide can be clicked and typed in. `typing` while a piece of it has focus.
+  const [editing, setEditingState] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const canEdit = !!o.canEdit && !o.narrow;
+  const setEditing = useCallback((on: boolean) => {
+    setEditingState(on);
+    if (on) setView("slides");
+  }, []);
+  useEffect(() => {
+    if (!canEdit) setEditingState(false);
+  }, [canEdit]);
+  const onText = useRef(o.onText);
+  onText.current = o.onText;
   const stage = useRef<HTMLDivElement>(null);
   const channel = useRef<BroadcastChannel | null>(null);
   const countRef = useRef(0);
@@ -168,6 +223,8 @@ export function useDeck(o: { on: boolean; id: string; frameUrl: string; start: n
 
   const copySlideLink = useCallback(() => copyText(`${o.link}${o.link.includes("?") ? "&" : "?"}slide=${nRef.current}`, `Link to slide ${nRef.current} copied`), [o.link]);
 
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
   const act = useCallback(
     (k: string) => {
       const a = deckKey(k);
@@ -178,10 +235,13 @@ export function useDeck(o: { on: boolean; id: string; frameUrl: string; start: n
       else if (a === "present") void present(!document.fullscreenElement);
       else if (a === "presenter") openPresenter();
       else if (a === "grid") setView((v) => (v === "grid" ? "slides" : "grid"));
-      else if (a === "escape") setView((v) => (v === "phone" && o.narrow ? v : "slides"));
+      else if (a === "edit") {
+        if (!canEdit) return false;
+        setEditing(!editingRef.current);
+      } else if (a === "escape") setView((v) => (v === "phone" && o.narrow ? v : "slides"));
       return a !== null;
     },
-    [go, present, openPresenter, o.narrow],
+    [go, present, openPresenter, o.narrow, canEdit, setEditing],
   );
 
   useEffect(() => {
@@ -206,6 +266,9 @@ export function useDeck(o: { on: boolean; id: string; frameUrl: string; start: n
         if (nRef.current > (m.count ?? 0)) go(m.count ?? 1);
       } else if (m.type === "overflow") setOverflow(m.overflow ?? []);
       else if (m.type === "key" && m.key) act(m.key);
+      else if (m.type === "slides" && m.slides) setSlides(m.slides);
+      else if (m.type === "editing") setTyping(!!m.on);
+      else if (m.type === "text" && typeof m.id === "string" && typeof m.block === "number" && typeof m.html === "string") onText.current?.({ id: m.id, block: m.block, html: m.html, was: String(m.was ?? "") });
     },
     [act, go],
   );
@@ -223,12 +286,12 @@ export function useDeck(o: { on: boolean; id: string; frameUrl: string; start: n
     [go],
   );
 
-  return { n, count, slides, overflow, view, setView, presenting, present, openPresenter, print, copySlideLink, go, stage, onMessage, onPhoneMessage };
+  return { n, count, slides, overflow, view, setView, presenting, present, openPresenter, print, copySlideLink, go, stage, onMessage, onPhoneMessage, editing, setEditing, typing, canEdit };
 }
 export type Deck = ReturnType<typeof useDeck>;
 
-/** The deck's part of the top bar: back, counter, forward, Present, and the deck menu. */
-export function DeckControls({ deck }: { deck: Deck }) {
+/** The deck's part of the top bar: back, counter, forward, Edit, Present, and the deck menu. */
+export function DeckControls({ deck, edits, id, versions }: { deck: Deck; edits?: DeckEdits; id: string; versions: number }) {
   const { n, count, view } = deck;
   return (
     <>
@@ -243,6 +306,21 @@ export function DeckControls({ deck }: { deck: Deck }) {
           <ChevronRightIcon />
         </Button>
       </div>
+      {deck.canEdit && edits && (
+        <>
+          {deck.editing && <SaveStatus status={edits.status} />}
+          {deck.editing && <SaveVersion id={id} kind="deck" size="sm" className="h-7 max-md:hidden" />}
+          <Tooltip>
+            <TooltipTrigger
+              render={<Button variant={deck.editing ? "secondary" : "ghost"} size="sm" aria-pressed={deck.editing} onClick={() => deck.setEditing(!deck.editing)} className="h-7 shrink-0 aria-pressed:bg-primary/10 aria-pressed:text-primary" />}
+            >
+              <PencilIcon />
+              {deck.editing ? "Done" : "Edit"}
+            </TooltipTrigger>
+            <TooltipContent>{deck.editing ? "Stop editing (E)" : "Edit text, notes and slides (E)"}</TooltipContent>
+          </Tooltip>
+        </>
+      )}
       <Tooltip>
         <TooltipTrigger render={<Button size="sm" onClick={() => void deck.present(true)} aria-label="Present" className="h-7 shrink-0 max-sm:size-9 max-sm:px-0" />}>
           <PlayIcon />
@@ -264,13 +342,19 @@ export function DeckControls({ deck }: { deck: Deck }) {
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => deck.setView(view === "grid" ? "slides" : "grid")}>
               {view === "grid" ? <RectangleHorizontalIcon /> : <LayoutGridIcon />}
-              {view === "grid" ? "Back to the slide" : "Slide grid"}
+              {view === "grid" ? "Back to the slide" : deck.canEdit ? "Slide grid: reorder, duplicate, delete" : "Slide grid"}
               <DropdownMenuShortcut>G</DropdownMenuShortcut>
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => deck.setView(view === "phone" ? "slides" : "phone")}>
               {view === "phone" ? <RectangleHorizontalIcon /> : <SmartphoneIcon />}
               {view === "phone" ? "One slide at a time" : "Read as a list, with notes"}
             </DropdownMenuItem>
+            {versions > 1 && (
+              <DropdownMenuItem onClick={() => deck.setView(view === "compare" ? "slides" : "compare")}>
+                <GitCompareArrowsIcon />
+                {view === "compare" ? "Back to the slide" : "Compare versions"}
+              </DropdownMenuItem>
+            )}
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={deck.print}>
@@ -287,24 +371,76 @@ export function DeckControls({ deck }: { deck: Deck }) {
   );
 }
 
-/** The deck itself: one slide, the grid, or the stacked list. Present makes the slide area full screen. */
-export function DeckBody({ deck, frameUrl, sealed, title, start }: { deck: Deck; frameUrl: string; sealed?: boolean; title: string; start: number }) {
+/**
+ * The deck itself: one slide, the grid, the stacked list, or two versions compared. Present makes the slide area
+ * full screen. While editing, the slide's notes sit under it.
+ */
+export function DeckBody({
+  deck,
+  frameUrl,
+  sealed,
+  title,
+  start,
+  edits,
+  comments,
+  compare,
+}: {
+  deck: Deck;
+  frameUrl: string;
+  sealed?: boolean;
+  title: string;
+  start: number;
+  edits?: DeckEdits;
+  /** Open comment threads per slide id, for the grid. */
+  comments?: Map<string, number>;
+  compare?: { id: string; versions: number[]; from: number; to: number };
+}) {
   const sandbox = sealed ? SANDBOX : SANDBOX_OWN_ORIGIN;
   const { view, presenting } = deck;
+  const rev = edits?.rev ?? 0;
+  // The slide on screen stays on screen when slides are added, moved or deleted before it.
+  const here = useRef<string | undefined>(undefined);
+  const slides = edits?.slides;
+  useEffect(() => {
+    if (!slides) return;
+    const i = here.current ? slides.findIndex((s) => s.id === here.current) : -1;
+    if (i >= 0 && i + 1 !== deck.n) deck.go(i + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slides]);
+  useEffect(() => {
+    here.current = slides?.[deck.n - 1]?.id;
+  }, [deck.n, slides]);
+  // After a change to the slides' order or number the frame loads again, at the slide on screen.
+  const [first] = useState(start);
+  const at = rev ? deck.n : first;
   return (
-    <div className="relative flex min-w-0 flex-1">
-      <div ref={deck.stage} className={cn("relative flex-1 bg-muted/60", presenting && "fixed inset-0 z-50 bg-black", view !== "slides" && "invisible absolute inset-0")}>
-        <DeckFrame src={deckSrc(frameUrl, { slide: start })} n={deck.n} sandbox={sandbox} onMessage={deck.onMessage} title={title} />
-        {presenting && <PresentHint deck={deck} />}
+    <div className="relative flex min-w-0 flex-1 flex-col">
+      <div className={cn("relative flex min-h-0 flex-1 flex-col", view !== "slides" && "invisible absolute inset-0")}>
+        <div ref={deck.stage} className={cn("relative flex-1 bg-muted/60", presenting && "fixed inset-0 z-50 bg-black")}>
+          <DeckFrame key={rev} src={deckSrc(frameUrl, { slide: at, ...(rev ? { r: rev } : {}) })} n={deck.n} sandbox={sandbox} onMessage={deck.onMessage} title={title} editing={deck.editing && !presenting} />
+          {presenting && <PresentHint deck={deck} />}
+          {deck.editing && !presenting && (
+            <p className="pointer-events-none absolute inset-x-0 top-2 flex justify-center px-2" aria-live="polite">
+              <span className="rounded-full bg-foreground/80 px-3 py-1 text-xs text-background shadow">
+                {deck.typing ? "Enter saves · Shift+Enter adds a line · Esc puts it back" : "Click any text on the slide to change it"}
+              </span>
+            </p>
+          )}
+        </div>
+        {deck.editing && !presenting && edits && <NotesBox slide={edits.slides[deck.n - 1]} n={deck.n} edits={edits} />}
       </div>
-      {view === "grid" && <SlideGrid deck={deck} frameUrl={frameUrl} sandbox={sandbox} />}
+      {view === "grid" && <SlideGrid key={rev} deck={deck} frameUrl={frameUrl} sandbox={sandbox} edits={deck.canEdit ? edits : undefined} comments={comments} rev={rev} />}
       {view === "phone" && (
         <div className="flex flex-1 justify-center overflow-hidden bg-muted/60 sm:p-4">
           <div className="h-full w-full sm:w-[390px] sm:overflow-hidden sm:rounded-[10px] sm:shadow-[0_1px_3px_rgba(0,0,0,.08)]">
-            <DeckFrame src={deckSrc(frameUrl, { all: 1, notes: 1 })} sandbox={sandbox} onMessage={deck.onPhoneMessage} title={`${title}: every slide, with notes`} />
+            <DeckFrame key={rev} src={deckSrc(frameUrl, { all: 1, notes: 1, ...(rev ? { r: rev } : {}) })} sandbox={sandbox} onMessage={deck.onPhoneMessage} title={`${title}: every slide, with notes`} />
           </div>
         </div>
       )}
+      {view === "compare" && compare && (
+        <DeckCompare id={compare.id} versions={compare.versions} start={{ from: compare.from, to: compare.to }} sandbox={sandbox} Frame={(p) => <DeckFrame {...p} />} onClose={() => deck.setView("slides")} />
+      )}
+      {edits && <ConflictDialog edits={edits} />}
     </div>
   );
 }
@@ -345,19 +481,59 @@ function PresentHint({ deck }: { deck: Deck }) {
   );
 }
 
-/** Every slide as a tile; a slide whose content runs past its bottom is marked. */
-function SlideGrid({ deck, frameUrl, sandbox }: { deck: Deck; frameUrl: string; sandbox: string }) {
+/**
+ * Every slide as a tile; a slide whose content runs past its bottom is marked. On the version people edit, tiles
+ * can be dragged to a new place, and each has a menu to duplicate, add after, move or delete.
+ */
+function SlideGrid({ deck, frameUrl, sandbox, edits, comments, rev }: { deck: Deck; frameUrl: string; sandbox: string; edits?: DeckEdits; comments?: Map<string, number>; rev: number }) {
   const tiles = Array.from({ length: deck.count }, (_, i) => i + 1);
   const current = useRef<HTMLButtonElement>(null);
   useEffect(() => current.current?.focus({ preventScroll: false }), []);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [drop, setDrop] = useState<{ id: string; side: "before" | "after" } | null>(null);
+  const [deleting, setDeleting] = useState<{ slide: LiveSlide; n: number } | null>(null);
+  const editable = !!edits && edits.slides.length === deck.count;
   return (
     <div className="flex-1 overflow-y-auto bg-muted/60 p-4 lg:p-6">
+      {editable && <p className="mx-auto mb-3 max-w-[1400px] text-[13px] text-muted-foreground">Drag a slide to move it. Its ⋯ menu duplicates, adds a slide after it, or deletes it.</p>}
       <ol aria-label="Slides" className="mx-auto grid max-w-[1400px] grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-4 lg:gap-5">
         {tiles.map((i) => {
           const m = deck.slides[i - 1];
+          const s = editable ? edits!.slides[i - 1] : undefined;
           const over = deck.overflow.includes(i);
+          const open = s ? (comments?.get(s.id) ?? 0) : m?.id ? (comments?.get(m.id) ?? 0) : 0;
+          const mark = s && drop?.id === s.id && dragging !== s.id ? drop.side : null;
           return (
-            <li key={i}>
+            <li
+              key={s?.id ?? i}
+              className={cn("group/tile relative", dragging === s?.id && "opacity-40")}
+              draggable={!!s}
+              onDragStart={(e) => {
+                if (!s) return;
+                setDragging(s.id);
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", s.id);
+              }}
+              onDragEnd={() => {
+                setDragging(null);
+                setDrop(null);
+              }}
+              onDragOver={(e) => {
+                if (!s || !dragging) return;
+                e.preventDefault();
+                const r = e.currentTarget.getBoundingClientRect();
+                setDrop({ id: s.id, side: e.clientX < r.left + r.width / 2 ? "before" : "after" });
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const from = dragging;
+                setDragging(null);
+                setDrop(null);
+                if (!s || !from || from === s.id || !drop) return;
+                void edits!.move(from, drop.side === "before" ? { before: s.id } : { after: s.id });
+              }}
+            >
+              {mark && <span aria-hidden="true" className={cn("absolute top-1.5 bottom-10 w-1 rounded-full bg-primary", mark === "before" ? "-left-2.5 lg:-left-3" : "-right-2.5 lg:-right-3")} />}
               <button
                 ref={i === deck.n ? current : undefined}
                 type="button"
@@ -366,11 +542,11 @@ function SlideGrid({ deck, frameUrl, sandbox }: { deck: Deck; frameUrl: string; 
                   deck.setView("slides");
                 }}
                 aria-current={i === deck.n ? "true" : undefined}
-                aria-label={`Slide ${i}: ${m?.title ?? ""}${over ? " (content runs past the bottom)" : ""}`}
-                className="group flex w-full flex-col gap-2 rounded-xl p-1.5 text-left outline-none hover:bg-card focus-visible:ring-3 focus-visible:ring-ring/50 aria-current:bg-card aria-current:ring-2 aria-current:ring-primary"
+                aria-label={`Slide ${i}: ${m?.title ?? ""}${over ? " (content runs past the bottom)" : ""}${open ? ` (${open} open comment${open === 1 ? "" : "s"})` : ""}`}
+                className="flex w-full flex-col gap-2 rounded-xl p-1.5 text-left outline-none hover:bg-card focus-visible:ring-3 focus-visible:ring-ring/50 aria-current:bg-card aria-current:ring-2 aria-current:ring-primary"
               >
                 <span className="relative block aspect-video overflow-hidden rounded-lg bg-card shadow-[0_1px_3px_rgba(0,0,0,.1)]">
-                  <DeckFrame src={deckSrc(frameUrl, { thumb: 1, slide: i })} sandbox={sandbox} title="" interactive={false} />
+                  <DeckFrame src={deckSrc(frameUrl, { thumb: 1, slide: i, ...(rev ? { r: rev } : {}) })} sandbox={sandbox} title="" interactive={false} />
                 </span>
                 <span className="flex items-start gap-2 px-0.5 text-[13px]">
                   <b className="w-5 shrink-0 font-mono text-muted-foreground tabular-nums">{i}</b>
@@ -385,12 +561,20 @@ function SlideGrid({ deck, frameUrl, sandbox }: { deck: Deck; frameUrl: string; 
                     </span>
                   )}
                   {m?.notes && <span className="rounded-md bg-secondary px-1.5 py-0.5 text-muted-foreground">notes</span>}
+                  {open > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 font-medium text-primary">
+                      <MessageSquareIcon className="size-3" />
+                      {open}
+                    </span>
+                  )}
                 </span>
               </button>
+              {s && <TileMenu i={i} count={deck.count} slide={s} edits={edits!} onDelete={() => setDeleting({ slide: s, n: i })} />}
             </li>
           );
         })}
       </ol>
+      {edits && <DeleteSlideDialog slide={deleting?.slide ?? null} n={deleting?.n ?? 0} onClose={() => setDeleting(null)} edits={edits} />}
     </div>
   );
 }
