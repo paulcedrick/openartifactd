@@ -12,6 +12,8 @@ export type Shell = {
     /** May manage the workspace's people: an owner or admin of it. */
     manage: boolean;
   } | null;
+  /** With many workspaces: the one the person works in and the others they belong to. Null on a one-workspace server. */
+  workspace: { current: string | null; list: { id: number; name: string }[] } | null;
   /** A newer release on the server's channel. Only admins get it. */
   update: { version: string; url: string } | null;
   now: number;

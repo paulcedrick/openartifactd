@@ -12,6 +12,7 @@ export type ConsentProps = {
   client: string | null;
   redirectHost: string | null;
   agent: string;
+  workspaces?: { id: number; name: string }[];
   fields: Record<string, string>;
 };
 
@@ -19,7 +20,7 @@ export type ConsentProps = {
  * MCP sign-in: an app such as Claude Code asks to act as an agent. A plain form post, so it works with
  * scripts off and the server decides everything.
  */
-export default function Consent({ shell, error, client, redirectHost, agent, fields }: ConsentProps) {
+export default function Consent({ shell, error, client, redirectHost, agent, workspaces, fields }: ConsentProps) {
   const local = !!redirectHost && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(redirectHost);
   return (
     <AppShell shell={shell} active={null} bare>
@@ -54,6 +55,19 @@ export default function Consent({ shell, error, client, redirectHost, agent, fie
                 {Object.entries(fields).map(([k, v]) => (
                   <input key={k} type="hidden" name={k} value={v} />
                 ))}
+                {workspaces && (
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="workspace">Workspace</Label>
+                    <select id="workspace" name="workspace" defaultValue={workspaces[0]!.id} className="h-10 rounded-lg border border-input bg-transparent px-2.5 text-[15px] dark:bg-input/30">
+                      {workspaces.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.name}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-sm text-muted-foreground">The agent works only in this workspace: its pages, docs and agents.</p>
+                  </div>
+                )}
                 <div className="flex flex-col gap-2">
                   <Label htmlFor="agent">Agent name</Label>
                   <Input id="agent" name="agent" defaultValue={agent} required maxLength={60} autoComplete="off" spellCheck={false} className="h-10 font-mono text-[15px]" />

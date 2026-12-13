@@ -264,18 +264,21 @@ export function createApp(
     app.get(`/${kind}/:token`, async (c) => {
       const token = c.req.param("token") ?? "";
       const link = await accounts.readLink(token, kind);
-      return accountPage(c, { page: kind, token, link }, link ? undefined : 404);
+      return accountPage(c, { page: kind, token, link, you: c.get("user")?.login ?? null }, link ? undefined : 404);
     });
     app.post(`/${kind}/:token`, async (c) => {
       const token = c.req.param("token") ?? "";
       const f = await form(c);
       try {
-        const user = kind === "invite" ? await accounts.acceptInvite(token, { name: f.name ?? "", password: f.password ?? "" }) : await accounts.resetPassword(token, f.password ?? "");
-        await auth.createSession(c, user.id);
+        const user: User & { joined?: WorkspaceId } =
+          kind === "invite" ? await accounts.acceptInvite(token, { name: f.name ?? "", password: f.password ?? "" }, c.get("user")) : await accounts.resetPassword(token, f.password ?? "");
+        // Someone who joined with the account they're signed in as goes on in the workspace they joined.
+        if (user.joined) await auth.switchWorkspace((n) => getCookie(c, n), user.joined);
+        else await auth.createSession(c, user.id);
         return c.redirect("/");
       } catch (e) {
         if (!(e instanceof AccountError)) throw e;
-        return accountPage(c, { page: kind, token, link: await accounts.readLink(token, kind), name: f.name, error: e.message }, 400);
+        return accountPage(c, { page: kind, token, link: await accounts.readLink(token, kind), you: c.get("user")?.login ?? null, name: f.name, error: e.message }, 400);
       }
     });
   }
@@ -668,15 +671,25 @@ export function createApp(
     if ("redirect" in checked) return c.redirect(checked.redirect);
     const user = c.get("user");
     const ws = c.get("ws");
-    if (!user || ws === null) return loginRedirect(c);
+    if (!user) return loginRedirect(c);
+    // Signed in but in no workspace yet (many workspaces): make one first.
+    if (ws === null) return c.redirect("/workspaces/new");
     const req = checked.ok;
     return consent(c, {
       client: appName(req.client.name),
       redirectHost: new URL(req.redirectUri).host || req.redirectUri,
       agent: await auth.oauth.suggestAgent(ws, user, req.client),
+      workspaces: await consentWorkspaces(user, ws),
       fields: consentFields(req, user),
     });
   });
+  /** The workspaces an agent may work in, the session's first; none to pick unless there are several. */
+  const consentWorkspaces = async (user: User, ws: WorkspaceId) => {
+    if (cfg.workspaces !== "many") return undefined;
+    const mine = await workspaces.mine(user.id);
+    if (mine.length < 2) return undefined;
+    return [...mine.filter((w) => w.id === ws), ...mine.filter((w) => w.id !== ws)].map((w) => ({ id: Number(w.id), name: w.name }));
+  };
   const consentFields = (req: { client: { id: string }; redirectUri: string; challenge: string; state: string | null; resource: string | null; scope: string | null }, user: User) => {
     const f: Record<string, string> = { client_id: req.client.id, redirect_uri: req.redirectUri, response_type: "code", code_challenge: req.challenge, code_challenge_method: "S256" };
     if (req.state) f.state = req.state;
@@ -689,7 +702,9 @@ export function createApp(
   app.post("/oauth/authorize", async (c) => {
     const user = c.get("user");
     const ws = c.get("ws");
-    if (!user || ws === null) return loginRedirect(c);
+    if (!user) return loginRedirect(c);
+    // Signed in but in no workspace yet (many workspaces): make one first.
+    if (ws === null) return c.redirect("/workspaces/new");
     const form = Object.fromEntries(Object.entries(await c.req.parseBody()).map(([k, v]) => [k, typeof v === "string" ? v : undefined]));
     const checked = await auth.oauth.check(form);
     if ("page" in checked) return consent(c, { error: checked.page }, 400);
@@ -698,10 +713,16 @@ export function createApp(
     if (checkViewToken(cfg.secret, `oauth-${user.id}-${req.client.id}-${req.challenge}`, form.csrf ?? "") !== 0)
       return consent(c, { error: "This page was open too long, or came from somewhere else. Start the sign-in again from your app." }, 403);
     if (form.decision !== "allow") return c.redirect(auth.oauth.deny(req));
-    // The agent works in the workspace the person is in now.
-    const r = await auth.oauth.approve(ws, user, req, form.agent ?? "");
+    // The agent works in the workspace picked on the page, if the person belongs to it, else the session's.
+    const picked = cfg.workspaces === "many" && form.workspace ? (Number(form.workspace) as WorkspaceId) : ws;
+    if (picked !== ws && !(await workspaces.isMember(picked, user.id))) return consent(c, { error: "You aren't in that workspace. Start the sign-in again from your app." }, 403);
+    const r = await auth.oauth.approve(picked, user, req, form.agent ?? "");
     if ("error" in r)
-      return consent(c, { error: r.error, client: appName(req.client.name), redirectHost: new URL(req.redirectUri).host || req.redirectUri, agent: form.agent ?? "", fields: consentFields(req, user) }, 400);
+      return consent(
+        c,
+        { error: r.error, client: appName(req.client.name), redirectHost: new URL(req.redirectUri).host || req.redirectUri, agent: form.agent ?? "", workspaces: await consentWorkspaces(user, picked), fields: consentFields(req, user) },
+        400,
+      );
     return c.redirect(r.redirect);
   });
 
@@ -724,7 +745,9 @@ export function createApp(
   /** Hands the request to the UI with the user and services; `status` overrides the page's own. */
   async function toUi(c: Context<Env>, extra: Partial<UiContext> = {}, status?: number) {
     if (!web) return c.text("Not found", 404);
-    const res = await web.ui(c.req.raw, { user: c.get("user"), ws: c.get("ws"), role: c.get("role"), svc, ...extra });
+    const user = c.get("user");
+    const mine = cfg.workspaces === "many" && user ? await workspaces.mine(user.id) : undefined;
+    const res = await web.ui(c.req.raw, { user, ws: c.get("ws"), role: c.get("role"), workspaces: mine, svc, ...extra });
     // A copy with headers we can add to (cookies set on `c` above, and the security headers below).
     const out = new Response(res.body, { status: status ?? res.status, statusText: res.statusText, headers: new Headers(res.headers) });
     for (const cookie of c.res.headers.getSetCookie()) out.headers.append("set-cookie", cookie);

@@ -61,7 +61,7 @@ describe("search", () => {
 
   test("a broad search stops counting at the cap, and the pages say so", async () => {
     const { db, artifacts, req, session } = await library();
-    await db`insert into artifacts (id, title, summary) select 'bulk' || g, 'Bulk page ' || g, 'Bulk' from generate_series(1, ${COUNT_CAP + 5}) g`;
+    await db`insert into artifacts (workspace_id, id, title, summary) select ${W1}, 'bulk' || g, 'Bulk page ' || g, 'Bulk' from generate_series(1, ${COUNT_CAP + 5}) g`;
     const r = await artifacts.search(W1, { q: "bulk", limit: 24, count: true });
     expect(r).toMatchObject({ total: COUNT_CAP, capped: true, more: true });
     expect(r.items).toHaveLength(24);

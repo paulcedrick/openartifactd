@@ -214,9 +214,8 @@ export class OAuth {
     const base = agentLabel(`${appName(client.name)}-${user.login}`) || agentLabel(`agent-${user.login}`);
     for (let i = 1; ; i++) {
       const label = i === 1 ? base : `${base}-${i}`;
-      // any-workspace: agent names are unique across the server until many workspaces arrive, so a free name is free everywhere.
-      const [k] = await this.db`select workspace_id, created_by, revoked_at from api_keys where label = ${label}`;
-      if (!k || (k.revoked_at === null && Number(k.created_by) === Number(user.id) && asWorkspace(k.workspace_id) === ws)) return label;
+      const [k] = await this.db`select created_by, revoked_at from api_keys where workspace_id = ${ws} and label = ${label}`;
+      if (!k || (k.revoked_at === null && Number(k.created_by) === Number(user.id))) return label;
     }
   }
 
@@ -227,12 +226,12 @@ export class OAuth {
   async approve(ws: WorkspaceId, user: User, req: AuthorizeRequest, name: string): Promise<{ redirect: string } | { error: string }> {
     const label = agentLabel(name);
     if (!label) return { error: "Give the agent a name, like claude-code-yuki." };
-    // any-workspace: names are unique across the server for now; an agent of another workspace is never reused.
-    const [k] = await this.db`select id, workspace_id, created_by, revoked_at from api_keys where label = ${label}`;
+    // Agent names are unique inside a workspace; an agent of another workspace is never reused.
+    const [k] = await this.db`select id, created_by, revoked_at from api_keys where workspace_id = ${ws} and label = ${label}`;
     let keyId: number;
     if (k) {
       if (k.revoked_at !== null) return { error: `The agent ${label} was revoked. Pick another name.` };
-      if (Number(k.created_by) !== Number(user.id) || asWorkspace(k.workspace_id) !== ws) return { error: `Someone else already has an agent named ${label}. Pick another name.` };
+      if (Number(k.created_by) !== Number(user.id)) return { error: `Someone else already has an agent named ${label}. Pick another name.` };
       keyId = Number(k.id);
     } else {
       try {

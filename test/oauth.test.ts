@@ -28,13 +28,13 @@ function memoryProvider(name = "Claude Code (artifacts)") {
 }
 
 /** What the person does in the browser: open the link, then press Allow (or Cancel). Returns the redirect. */
-async function browser(ctx: Ctx, authUrl: URL, cookie: string, decision = "allow", agent?: string) {
+async function browser(ctx: Ctx, authUrl: URL, cookie: string, decision = "allow", agent?: string, extra: Record<string, string> = {}) {
   const page = await ctx.req(authUrl.pathname + authUrl.search, { headers: { cookie } });
   expect(page.status).toBe(200);
   const html = (await page.text()).replaceAll("<!-- -->", "");
   const fields = Object.fromEntries([...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1]!, m[2]!.replaceAll("&amp;", "&")]));
   const suggested = html.match(/name="agent" [^>]*value="([^"]*)"/)?.[1] ?? html.match(/value="([^"]*)"[^>]*name="agent"/)?.[1];
-  const body = new URLSearchParams({ ...fields, agent: agent ?? suggested ?? "", decision });
+  const body = new URLSearchParams({ ...fields, agent: agent ?? suggested ?? "", decision, ...extra });
   const res = await ctx.req("/oauth/authorize", { method: "POST", headers: { cookie, origin: APP, "content-type": "application/x-www-form-urlencoded" }, body });
   return { res, html, suggested, location: res.headers.get("location") };
 }
@@ -47,12 +47,12 @@ function transportFor(ctx: Ctx, provider: OAuthClientProvider) {
 }
 
 /** The whole Claude Code flow: connect, get sent to sign in, allow, finish, connect again. */
-async function signIn(ctx: Ctx, cookie: string, name?: string, agent?: string) {
+async function signIn(ctx: Ctx, cookie: string, name?: string, agent?: string, extra: Record<string, string> = {}) {
   const { provider, s } = memoryProvider(name);
   const first = new Client({ name: "claude-code", version: "2.1.0" });
   await expect(first.connect(transportFor(ctx, provider))).rejects.toBeInstanceOf(UnauthorizedError);
   expect(s.authUrl!.origin).toBe(APP);
-  const b = await browser(ctx, s.authUrl!, cookie, "allow", agent);
+  const b = await browser(ctx, s.authUrl!, cookie, "allow", agent, extra);
   expect(b.res.status).toBe(302);
   const back = new URL(b.location!);
   expect(back.origin + back.pathname).toBe(REDIRECT);
@@ -259,4 +259,33 @@ test("an agent signed in through the browser works in the person's workspace, an
   const [row] = await ctx.db`select workspace_id::int as ws from artifacts where id = ${(pub.structuredContent as { id: string }).id}`;
   expect(row).toEqual({ ws: w2.id });
   await client.close();
+});
+
+test("with many workspaces, the person picks the agent's workspace on the consent page, and the agent reaches nothing of the other", async () => {
+  const ctx = await setup({ WORKSPACES: "many" });
+  const cookie = await ctx.session("yuki");
+  const yuki = await ctx.auth.upsertUser({ provider: "github", subject: "42", login: "yuki", name: "Yuki", avatar_url: null });
+  const workspaces = new Workspaces(ctx.db);
+  const alpha = (await workspaces.create({ name: "Alpha" }, yuki.id)).id;
+  const beta = (await workspaces.create({ name: "Beta" }, yuki.id)).id;
+  const publish = async (ws: typeof alpha, title: string) =>
+    ((await (await ctx.req("/api/artifacts", json({ title, html: "<h1>x</h1>" }, (await ctx.auth.createKey(ws, `pub-${title}`, yuki.id)).key))).json()) as { id: string }).id;
+  const alphaPage = await publish(alpha, "alpha-page");
+  await publish(beta, "beta-page");
+
+  const { client, browser: b } = await signIn(ctx, cookie, undefined, undefined, { workspace: String(beta) });
+  expect(b.html).toMatch(/<option value="\d+"[^>]*>Alpha<\/option>/);
+  expect(b.html).toMatch(/<option value="\d+"[^>]*>Beta<\/option>/);
+  const list = await client.callTool({ name: "list_artifacts", arguments: {} });
+  expect((list.structuredContent as { artifacts: { title: string }[] }).artifacts.map((a) => a.title)).toEqual(["beta-page"]);
+  expect((await client.callTool({ name: "get_artifact", arguments: { id: alphaPage } })).isError).toBe(true);
+
+  // A workspace the person isn't in can't be picked, whatever the form says.
+  const other = await ctx.auth.upsertUser({ provider: "github", subject: "77", login: "other", name: "Other", avatar_url: null });
+  const theirs = (await workspaces.create({ name: "Theirs" }, other.id)).id;
+  const { provider, s } = memoryProvider("Claude Code (second)");
+  await expect(new Client({ name: "c", version: "1" }).connect(transportFor(ctx, provider))).rejects.toBeInstanceOf(UnauthorizedError);
+  const refused = await browser(ctx, s.authUrl!, cookie, "allow", "sneaky-agent", { workspace: String(theirs) });
+  expect(refused.res.status).toBe(403);
+  expect(await ctx.db`select label from api_keys where workspace_id = ${theirs}`).toEqual([]);
 });

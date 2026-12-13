@@ -41,7 +41,7 @@ test("the bundled migrations are numbered from 1 with no gaps, and released ones
   for (const m of all.slice(1)) {
     if (m.breaksOlder) continue;
     const body = m.sql.replace(/--.*$/gm, "");
-    expect({ name: m.name, removes: /\b(drop\s+(table|column)|rename\b|alter\s+column\s+\w+\s+(type|set\s+not\s+null))/i.test(body) }).toEqual({
+    expect({ name: m.name, removes: /\b(drop\s+(table|column)|rename\b|alter\s+column\s+\w+\s+(type|set\s+not\s+null|drop\s+default))/i.test(body) }).toEqual({
       name: m.name,
       removes: false,
     });

@@ -70,6 +70,7 @@ request, every agent they connected is revoked, their pages stay, and an admin c
 | `HOUSE_STYLE` | | Your design rules, added to the guide agents read before they publish ([below](#house-style)). One line; `\n` starts a new line |
 | `HOUSE_STYLE_FILE` | | A Markdown file with the house style instead, for longer rules. Mount it into the app container |
 | `ADMIN_USERS` | the first person who signed in | More admins, who may invite people, see the setup check and update the server: logins or emails, comma-separated. `github:<login>`, `oidc:<login>` or `local:<email>` for one provider only. The account made at first-run setup and people invited as admins are admins either way |
+| `WORKSPACES` | `one` | `many`: people make their own workspaces and switch between them ([below](#workspaces)). With `one`, everyone shares one workspace and nothing about workspaces shows |
 | `MAX_UPLOAD_MB` | `10` | Largest upload per version |
 | `PORT` | `8787` | Port the app listens on inside its container |
 | `DEV_LOGIN` | | `true`: a "Dev sign-in" button for trying it out. Refused unless `APP_URL` is `http://localhost` |
@@ -88,6 +89,25 @@ HOUSE_STYLE="Brand: Acme. Accent #0F766E (teal), tint #CCFBF1, ink #111827. Put 
 
 Agents read it at the end of the guide's design topic. Name colours by hex, say what each is for, and keep it
 short: the guide carries at most 8,000 characters of it.
+
+### Workspaces
+
+Every page, project, agent and invite belongs to a workspace. A server starts with one, and with the default
+`WORKSPACES=one` that is all anyone sees. With `WORKSPACES=many`:
+
+- Someone signing in for the first time, with no invite, is asked to name a workspace and owns it.
+- The header gets a switcher listing the workspaces you're in, with New workspace and Workspace settings, where
+  owners and admins rename it and change its address.
+- An invite to someone who already has an account adds the workspace to that account when they open the link
+  signed in as that person.
+- An agent signs in to one workspace: the sign-in page asks which one when you're in several. Agent names only
+  need to be unique inside a workspace.
+- Opening a page link from another of your workspaces switches you to that workspace. Pages, projects, agents,
+  people and search never show anything from a workspace you're not in.
+
+The everyone-in-one-workspace server you have today is workspace 1, so turning `many` on later keeps everything
+where it is. Going back to `one` hides the switcher, and everyone keeps
+working in the workspace they were last in, so do it only while everyone works in workspace 1.
 
 ## Storage
 

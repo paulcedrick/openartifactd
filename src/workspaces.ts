@@ -34,6 +34,34 @@ export const effectiveRole = (ws: WorkspaceId, role: WorkspaceRole, serverAdmin:
 
 export type Workspace = { id: WorkspaceId; slug: string; name: string; created_at: Date };
 
+/** A workspace someone belongs to, with their role there. */
+export type MyWorkspace = { id: WorkspaceId; slug: string; name: string; role: WorkspaceRole };
+
+/** A refused change to a workspace, with a message for the person. Matched by name: the screens' build has its own copy. */
+export class WorkspaceError extends Error {
+  override name = "WorkspaceError";
+}
+export const isWorkspaceError = (e: unknown): e is WorkspaceError => e instanceof Error && e.name === "WorkspaceError";
+
+const SLUG = /^[a-z0-9](?:-?[a-z0-9])*$/;
+/** A workspace's address from its name: lowercase letters, digits and dashes. */
+export const slugFrom = (name: string) =>
+  name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/, "") || "workspace";
+
+function cleanName(name: string): string {
+  const n = name.trim().replace(/\s+/g, " ");
+  if (!n) throw new WorkspaceError("Give the workspace a name.");
+  if (n.length > 60) throw new WorkspaceError("Keep the name to 60 characters.");
+  return n;
+}
+
 export class Workspaces {
   constructor(private db: Db) {}
 
@@ -42,14 +70,46 @@ export class Workspaces {
     return w ? { ...w, id: asWorkspace(w.id) } : null;
   }
 
-  /** Makes a workspace with `by` as its owner. */
-  async create(input: { name: string; slug: string }, by: number | null): Promise<Workspace> {
-    const [w] = await this.db`
-      insert into workspaces (slug, name, created_by) values (${input.slug}, ${input.name}, ${by})
-      returning id, slug, name, created_at`;
-    const ws = asWorkspace(w.id);
-    if (by !== null) await this.join(ws, by, "owner");
-    return { ...w, id: ws };
+  /** Makes a workspace with `by` as its owner. Without a slug, one is made from the name, free of the others. */
+  async create(input: { name: string; slug?: string }, by: number | null): Promise<Workspace> {
+    const name = cleanName(input.name);
+    const base = input.slug ?? slugFrom(name);
+    for (let i = 1; ; i++) {
+      const slug = i === 1 ? base : `${base.slice(0, 36)}-${i}`;
+      const rows = await this.db`
+        insert into workspaces (slug, name, created_by) values (${slug}, ${name}, ${by}) on conflict (slug) do nothing
+        returning id, slug, name, created_at`;
+      if (!rows.length) {
+        if (input.slug) throw new WorkspaceError(`The address ${slug} is taken.`);
+        continue;
+      }
+      const ws = asWorkspace(rows[0].id);
+      if (by !== null) await this.join(ws, by, "owner");
+      return { ...rows[0], id: ws };
+    }
+  }
+
+  /** Changes a workspace's name and address. */
+  async rename(ws: WorkspaceId, input: { name: string; slug: string }): Promise<Workspace> {
+    const name = cleanName(input.name);
+    const slug = input.slug.trim().toLowerCase();
+    if (slug.length < 2 || slug.length > 40 || !SLUG.test(slug)) throw new WorkspaceError("Use 2 to 40 lowercase letters, digits and dashes for the address, like design-team.");
+    try {
+      const [w] = await this.db`update workspaces set name = ${name}, slug = ${slug} where id = ${ws} returning id, slug, name, created_at`;
+      if (!w) throw new WorkspaceError("That workspace doesn't exist.");
+      return { ...w, id: asWorkspace(w.id) };
+    } catch (e) {
+      if (String((e as Error).message).includes("unique")) throw new WorkspaceError(`The address ${slug} is taken.`);
+      throw e;
+    }
+  }
+
+  /** The workspaces someone belongs to, by name. */
+  async mine(userId: number): Promise<MyWorkspace[]> {
+    const rows = await this.db`
+      select w.id, w.slug, w.name, m.role from memberships m join workspaces w on w.id = m.workspace_id
+      where m.user_id = ${userId} and m.removed_at is null order by lower(w.name), w.id`;
+    return rows.map((r: { id: number; slug: string; name: string; role: WorkspaceRole }) => ({ ...r, id: asWorkspace(r.id) }));
   }
 
   /** Adds someone to a workspace. Someone already in it keeps their role. */
@@ -64,17 +124,17 @@ export class Workspaces {
 
   /**
    * The workspace a signed-in person works in, and their role there: the session's active one if they still belong
-   * to it, else their first. Null when they were removed from every workspace they were in.
-   * On a one-workspace server, someone who never belonged to any (signed in before workspaces, or added by the
-   * release before this one during an update) joins the first workspace, as everyone who may sign in is its member.
+   * to it, else their first. Null when they belong to none now.
+   * With `joinFirst` (a one-workspace server), someone who never belonged to any (signed in before workspaces)
+   * joins the first workspace, as everyone who may sign in is its member.
    */
-  async forPerson(userId: number, active: number | null): Promise<{ ws: WorkspaceId; role: WorkspaceRole } | null> {
+  async forPerson(userId: number, active: number | null, joinFirst = true): Promise<{ ws: WorkspaceId; role: WorkspaceRole } | null> {
     const rows = await this.db`
       select workspace_id, role, removed_at from memberships where user_id = ${userId}
       order by removed_at is not null, (workspace_id = ${active ?? 0}) desc, workspace_id limit 1`;
     const m = rows[0];
     if (m && m.removed_at === null) return { ws: asWorkspace(m.workspace_id), role: m.role as WorkspaceRole };
-    if (m) return null;
+    if (m || !joinFirst) return null;
     await this.join(FIRST_WORKSPACE, userId);
     return { ws: FIRST_WORKSPACE, role: "member" };
   }
