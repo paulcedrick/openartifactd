@@ -27,7 +27,7 @@ type Version = { version: number; entry: string; files: { path: string; size: nu
 
 export type ViewerProps = {
   shell: Shell;
-  artifact: { id: string; kind: "page" | "doc"; title: string; project: string | null; tags: string[]; latest_version: number; agent: string | null; created_at: When; updated_at: When; versions: Version[] };
+  artifact: { id: string; kind: "page" | "doc"; title: string; project: string | null; tags: string[]; latest_version: number; agent: string | null; created_at: When; updated_at: When; versions: Version[]; hidden?: number };
   version: number;
   /** For a doc: whether this is the live doc, or the saved blocks of an older version. */
   doc: { live: boolean; blocks: string | null; prev: string | null } | null;
@@ -38,6 +38,8 @@ export type ViewerProps = {
   more: { id: string; kind: "page" | "doc"; title: string; updated_at: When }[];
   /** An admin or owner of the workspace, or whoever published it. */
   canDelete?: boolean;
+  /** Where to raise the history limit, when older versions are hidden (`artifact.hidden`) and the server's extension says. */
+  upgrade?: string | null;
 };
 
 type Width = "full" | "tablet" | "phone";
@@ -151,6 +153,23 @@ export default function Viewer(props: ViewerProps) {
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuGroup>
+              {!!a.hidden && (
+                <>
+                  <DropdownMenuSeparator />
+                  <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                    {a.hidden === 1 ? "1 older version is" : `${a.hidden} older versions are`} past this workspace's history limit, so hidden.
+                    {props.upgrade && (
+                      <>
+                        {" "}
+                        <a href={props.upgrade} className="font-medium text-primary underline-offset-4 hover:underline">
+                          Upgrade
+                        </a>{" "}
+                        to see {a.hidden === 1 ? "it" : "them"}.
+                      </>
+                    )}
+                  </p>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
           <Popover>

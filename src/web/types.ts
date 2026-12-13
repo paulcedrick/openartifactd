@@ -2,7 +2,10 @@ import type { When } from "./lib/format";
 
 /** What every screen gets: who is signed in, the site, and the server's clock (so times match after hydration). */
 export type Shell = {
-  site: { name: string; appUrl: string; version: string };
+  /** `terms` and `privacy`: links the server's extension gives, shown under the sign-in forms. */
+  site: { name: string; appUrl: string; version: string; terms?: string | null; privacy?: string | null };
+  /** Where "Billing" leads, for the workspace's owners and admins, when the server's extension gives it. */
+  billing?: string | null;
   user: {
     login: string;
     name: string | null;

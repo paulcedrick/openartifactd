@@ -12,9 +12,11 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AgentsRouteImport } from './routes/agents'
 import { Route as EverythingRouteImport } from './routes/everything'
+import { Route as ForgotRouteImport } from './routes/forgot'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NoProjectRouteImport } from './routes/no-project'
 import { Route as SetupRouteImport } from './routes/setup'
+import { Route as SignupRouteImport } from './routes/signup'
 import { Route as AIdRouteImport } from './routes/a.$id'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
@@ -26,6 +28,7 @@ import { Route as SettingsSetupRouteImport } from './routes/settings.setup'
 import { Route as SettingsUpdatesRouteImport } from './routes/settings.updates'
 import { Route as SettingsUsageRouteImport } from './routes/settings.usage'
 import { Route as SettingsWorkspaceRouteImport } from './routes/settings.workspace'
+import { Route as SignupTokenRouteImport } from './routes/signup_.$token'
 import { Route as WorkspacesNewRouteImport } from './routes/workspaces.new'
 
 const IndexRoute = IndexRouteImport.update({
@@ -43,6 +46,11 @@ const EverythingRoute = EverythingRouteImport.update({
   path: '/everything',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ForgotRoute = ForgotRouteImport.update({
+  id: '/forgot',
+  path: '/forgot',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
@@ -56,6 +64,11 @@ const NoProjectRoute = NoProjectRouteImport.update({
 const SetupRoute = SetupRouteImport.update({
   id: '/setup',
   path: '/setup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignupRoute = SignupRouteImport.update({
+  id: '/signup',
+  path: '/signup',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AIdRoute = AIdRouteImport.update({
@@ -113,6 +126,11 @@ const SettingsWorkspaceRoute = SettingsWorkspaceRouteImport.update({
   path: '/settings/workspace',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SignupTokenRoute = SignupTokenRouteImport.update({
+  id: '/signup_/$token',
+  path: '/signup/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WorkspacesNewRoute = WorkspacesNewRouteImport.update({
   id: '/workspaces/new',
   path: '/workspaces/new',
@@ -123,9 +141,11 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/agents': typeof AgentsRoute
   '/everything': typeof EverythingRoute
+  '/forgot': typeof ForgotRoute
   '/login': typeof LoginRoute
   '/no-project': typeof NoProjectRoute
   '/setup': typeof SetupRoute
+  '/signup': typeof SignupRoute
   '/a/$id': typeof AIdRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
@@ -137,15 +157,18 @@ export interface FileRoutesByFullPath {
   '/settings/updates': typeof SettingsUpdatesRoute
   '/settings/usage': typeof SettingsUsageRoute
   '/settings/workspace': typeof SettingsWorkspaceRoute
+  '/signup/$token': typeof SignupTokenRoute
   '/workspaces/new': typeof WorkspacesNewRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/agents': typeof AgentsRoute
   '/everything': typeof EverythingRoute
+  '/forgot': typeof ForgotRoute
   '/login': typeof LoginRoute
   '/no-project': typeof NoProjectRoute
   '/setup': typeof SetupRoute
+  '/signup': typeof SignupRoute
   '/a/$id': typeof AIdRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
@@ -157,6 +180,7 @@ export interface FileRoutesByTo {
   '/settings/updates': typeof SettingsUpdatesRoute
   '/settings/usage': typeof SettingsUsageRoute
   '/settings/workspace': typeof SettingsWorkspaceRoute
+  '/signup/$token': typeof SignupTokenRoute
   '/workspaces/new': typeof WorkspacesNewRoute
 }
 export interface FileRoutesById {
@@ -164,9 +188,11 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/agents': typeof AgentsRoute
   '/everything': typeof EverythingRoute
+  '/forgot': typeof ForgotRoute
   '/login': typeof LoginRoute
   '/no-project': typeof NoProjectRoute
   '/setup': typeof SetupRoute
+  '/signup': typeof SignupRoute
   '/a/$id': typeof AIdRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
@@ -178,6 +204,7 @@ export interface FileRoutesById {
   '/settings/updates': typeof SettingsUpdatesRoute
   '/settings/usage': typeof SettingsUsageRoute
   '/settings/workspace': typeof SettingsWorkspaceRoute
+  '/signup_/$token': typeof SignupTokenRoute
   '/workspaces/new': typeof WorkspacesNewRoute
 }
 export interface FileRouteTypes {
@@ -186,9 +213,11 @@ export interface FileRouteTypes {
     | '/'
     | '/agents'
     | '/everything'
+    | '/forgot'
     | '/login'
     | '/no-project'
     | '/setup'
+    | '/signup'
     | '/a/$id'
     | '/invite/$token'
     | '/oauth/authorize'
@@ -200,15 +229,18 @@ export interface FileRouteTypes {
     | '/settings/updates'
     | '/settings/usage'
     | '/settings/workspace'
+    | '/signup/$token'
     | '/workspaces/new'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/agents'
     | '/everything'
+    | '/forgot'
     | '/login'
     | '/no-project'
     | '/setup'
+    | '/signup'
     | '/a/$id'
     | '/invite/$token'
     | '/oauth/authorize'
@@ -220,15 +252,18 @@ export interface FileRouteTypes {
     | '/settings/updates'
     | '/settings/usage'
     | '/settings/workspace'
+    | '/signup/$token'
     | '/workspaces/new'
   id:
     | '__root__'
     | '/'
     | '/agents'
     | '/everything'
+    | '/forgot'
     | '/login'
     | '/no-project'
     | '/setup'
+    | '/signup'
     | '/a/$id'
     | '/invite/$token'
     | '/oauth/authorize'
@@ -240,6 +275,7 @@ export interface FileRouteTypes {
     | '/settings/updates'
     | '/settings/usage'
     | '/settings/workspace'
+    | '/signup_/$token'
     | '/workspaces/new'
   fileRoutesById: FileRoutesById
 }
@@ -247,9 +283,11 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AgentsRoute: typeof AgentsRoute
   EverythingRoute: typeof EverythingRoute
+  ForgotRoute: typeof ForgotRoute
   LoginRoute: typeof LoginRoute
   NoProjectRoute: typeof NoProjectRoute
   SetupRoute: typeof SetupRoute
+  SignupRoute: typeof SignupRoute
   AIdRoute: typeof AIdRoute
   InviteTokenRoute: typeof InviteTokenRoute
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute
@@ -261,6 +299,7 @@ export interface RootRouteChildren {
   SettingsUpdatesRoute: typeof SettingsUpdatesRoute
   SettingsUsageRoute: typeof SettingsUsageRoute
   SettingsWorkspaceRoute: typeof SettingsWorkspaceRoute
+  SignupTokenRoute: typeof SignupTokenRoute
   WorkspacesNewRoute: typeof WorkspacesNewRoute
 }
 
@@ -287,6 +326,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EverythingRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/forgot': {
+      id: '/forgot'
+      path: '/forgot'
+      fullPath: '/forgot'
+      preLoaderRoute: typeof ForgotRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/login': {
       id: '/login'
       path: '/login'
@@ -306,6 +352,13 @@ declare module '@tanstack/react-router' {
       path: '/setup'
       fullPath: '/setup'
       preLoaderRoute: typeof SetupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/signup': {
+      id: '/signup'
+      path: '/signup'
+      fullPath: '/signup'
+      preLoaderRoute: typeof SignupRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/a/$id': {
@@ -385,6 +438,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsWorkspaceRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/signup_/$token': {
+      id: '/signup_/$token'
+      path: '/signup/$token'
+      fullPath: '/signup/$token'
+      preLoaderRoute: typeof SignupTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/workspaces/new': {
       id: '/workspaces/new'
       path: '/workspaces/new'
@@ -399,9 +459,11 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AgentsRoute: AgentsRoute,
   EverythingRoute: EverythingRoute,
+  ForgotRoute: ForgotRoute,
   LoginRoute: LoginRoute,
   NoProjectRoute: NoProjectRoute,
   SetupRoute: SetupRoute,
+  SignupRoute: SignupRoute,
   AIdRoute: AIdRoute,
   InviteTokenRoute: InviteTokenRoute,
   OauthAuthorizeRoute: OauthAuthorizeRoute,
@@ -413,6 +475,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsUpdatesRoute: SettingsUpdatesRoute,
   SettingsUsageRoute: SettingsUsageRoute,
   SettingsWorkspaceRoute: SettingsWorkspaceRoute,
+  SignupTokenRoute: SignupTokenRoute,
   WorkspacesNewRoute: WorkspacesNewRoute,
 }
 export const routeTree = rootRouteImport

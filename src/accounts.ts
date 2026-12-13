@@ -17,7 +17,7 @@ import { randomString, sha256 } from "./crypto.ts";
 import { asWorkspace, canManage, effectiveRole, FIRST_WORKSPACE, type WorkspaceId, type WorkspaceRole } from "./workspaces.ts";
 
 export type Role = "admin" | "member";
-export type LinkKind = "invite" | "reset";
+export type LinkKind = "invite" | "reset" | "signup";
 
 /** An open invite or reset link: what the page shows before someone sets a password. */
 export type OpenLink = {
@@ -56,7 +56,10 @@ const SETTINGS_ADMIN = { list: "the server's ADMIN_USERS setting", first: "being
 
 export type PendingInvite = { id: number; email: string; role: Role; created_by: string | null; created_at: Date; expires_at: Date };
 
-const LINK_DAYS = { invite: 7, reset: 1 } as const;
+const LINK_DAYS = { invite: 7, reset: 1, signup: 1 } as const;
+/** Emails the app sends to one address (sign-up, forgotten password) within the window, so nobody can flood an inbox. */
+const MAILS_PER_ADDRESS = 3;
+const MAIL_WINDOW_MS = 60 * 60_000;
 /** Failed sign-ins for one email within the window before it has to wait. */
 const SIGN_IN_TRIES = 10;
 const SIGN_IN_WINDOW_MS = 15 * 60_000;
@@ -95,6 +98,7 @@ export class Accounts {
   /** Known to be false once anyone has an account; checked against the database until then. */
   private empty = true;
   private failures = new Map<string, { n: number; since: number }>();
+  private mailed = new Map<string, { n: number; since: number }>();
 
   constructor(
     private db: Db,
@@ -103,6 +107,10 @@ export class Accounts {
     /** Where the setup code goes. The server's log; tests catch it. */
     private log: (line: string) => void = (l) => console.log(l),
   ) {}
+
+  private get seam() {
+    return this.auth.seam;
+  }
 
   // ---------- first run ----------
 
@@ -174,6 +182,8 @@ export class Accounts {
     if (!user) throw new AccountError("This server is already set up. Sign in instead.");
     this.empty = false;
     this.code = null;
+    this.seam.emit({ type: "account.created", userId: Number(user.id), email, provider: "local" });
+    this.seam.emit({ type: "member.added", ws: FIRST_WORKSPACE, userId: Number(user.id), role: "admin" });
     return this.auth.withAdmin(user);
   }
 
@@ -227,8 +237,11 @@ export class Accounts {
 
   // ---------- invites and resets ----------
 
-  /** A one-time link for `email` to make an account. Shown once: only its hash is kept. */
-  async invite(ws: WorkspaceId, emailIn: string, role: Role, by: User): Promise<{ link: string; email: string; expires_at: Date }> {
+  /**
+   * A one-time link for `email` to make an account. Shown once: only its hash is kept. With a mailer it is emailed
+   * too (`sent`).
+   */
+  async invite(ws: WorkspaceId, emailIn: string, role: Role, by: User): Promise<{ link: string; email: string; expires_at: Date; sent: boolean }> {
     const email = normalEmail(emailIn);
     if (!isEmail(email)) throw new AccountError("Enter an email address, like sam@example.com.");
     if (role !== "admin" && role !== "member") throw new AccountError("The role must be admin or member.");
@@ -244,18 +257,145 @@ export class Accounts {
     }
     // A new account needs email and password accounts on; someone who already has one joins with it.
     if (!taken && !this.cfg.localAccounts) throw new AccountError("Email and password accounts are turned off on this server (LOCAL_ACCOUNTS=off).");
+    await this.seam.check(ws, { kind: "member.add" });
     // A new invite for the same email replaces the old one, so only one link works.
     await this.db`update account_links set used_at = now() where workspace_id = ${ws} and kind = 'invite' and email = ${email} and used_at is null`;
-    return this.makeLink(ws, "invite", email, role, null, by);
+    const made = await this.makeLink(ws, "invite", email, role, null, by);
+    const [w] = await this.db`select name from workspaces where id = ${ws}`;
+    const workspace = this.cfg.workspaces === "many" ? (w?.name as string) : this.cfg.siteName;
+    const sent = await this.seam.mail(email, {
+      kind: "invite",
+      subject: `${by.name ?? by.login} invited you to ${workspace}`,
+      text: `${by.name ?? by.login} invited you to ${workspace} on ${this.cfg.siteName}, as ${role === "admin" ? "an admin" : "a member"}.\n\nOpen this link to join:\n${made.link}\n\nIt works once, for ${LINK_DAYS.invite} days.`,
+      link: made.link,
+      workspace,
+    });
+    return { ...made, sent };
   }
 
-  /** A one-time link for an email and password account of this workspace's people to set a new password. */
-  async resetLink(ws: WorkspaceId, userId: number, by: User | null): Promise<{ link: string; email: string; expires_at: Date }> {
+  /** A one-time link for an email and password account of this workspace's people to set a new password; emailed too with a mailer. */
+  async resetLink(ws: WorkspaceId, userId: number, by: User | null): Promise<{ link: string; email: string; expires_at: Date; sent: boolean }> {
     const [u] = await this.db`
       select u.id, u.email from users u join memberships m on m.user_id = u.id and m.workspace_id = ${ws}
       where u.id = ${userId} and u.provider = 'local'`;
     if (!u) throw new AccountError("Only email and password accounts have passwords to reset.");
-    return this.makeResetLink(ws, Number(u.id), u.email, by);
+    const made = await this.makeResetLink(ws, Number(u.id), u.email, by);
+    return { ...made, sent: await this.mailReset(made) };
+  }
+
+  private mailReset(made: { link: string; email: string }): Promise<boolean> {
+    return this.seam.mail(made.email, {
+      kind: "reset",
+      subject: `Set a new password for ${this.cfg.siteName}`,
+      text: `Open this link to set a new password for ${made.email} on ${this.cfg.siteName}:\n${made.link}\n\nIt works once, for a day. If you didn't ask for it, ignore this email: your password stays as it is.`,
+      link: made.link,
+    });
+  }
+
+  /** Whether another email may go to this address now (a few an hour). */
+  private mayMail(email: string): boolean {
+    const now = Date.now();
+    const m = this.mailed.get(email);
+    if (!m || now - m.since >= MAIL_WINDOW_MS) {
+      this.mailed.set(email, { n: 1, since: now });
+      if (this.mailed.size > 10_000) this.mailed.clear(); // a bound, not a policy
+      return true;
+    }
+    if (m.n >= MAILS_PER_ADDRESS) return false;
+    m.n++;
+    return true;
+  }
+
+  // ---------- with a mailer: forgotten passwords and sign-up ----------
+
+  /** Whether the sign-in page offers "Forgot your password?": a mailer to send the link, and email accounts. */
+  canSendResets(): boolean {
+    return this.cfg.localAccounts && !!this.seam.mailer;
+  }
+
+  /**
+   * "Forgot your password?": emails a reset link if the address has an email and password account. Says nothing
+   * either way, so the form can't tell anyone which addresses have accounts.
+   */
+  async forgotPassword(emailIn: string): Promise<void> {
+    if (!this.canSendResets()) throw new AccountError("Ask an admin for a reset link.");
+    const email = normalEmail(emailIn);
+    if (!isEmail(email)) throw new AccountError("Enter an email address, like you@example.com.");
+    // any-workspace: accounts are global, and so is a password.
+    const [u] = await this.db`select id, email from users where provider = 'local' and subject = ${email}`;
+    if (!u || !this.mayMail(email)) return;
+    await this.mailReset(await this.makeResetLink(FIRST_WORKSPACE, Number(u.id), u.email, null));
+  }
+
+  /** Whether the sign-up screen shows: the extension opens it, and a mailer checks the email. */
+  signUpOpen(): boolean {
+    return this.seam.signUpOpen(this.cfg.localAccounts);
+  }
+
+  /**
+   * Sign-up, step one: the extension's rule decides, then a link goes to the email to set a password. An address that
+   * already has an account gets a note to sign in instead, so the form doesn't tell who has one.
+   */
+  async startSignUp(emailIn: string): Promise<void> {
+    if (!this.signUpOpen()) throw new AccountError("Sign-up isn't open on this server. Ask an admin for an invite.");
+    const email = normalEmail(emailIn);
+    if (!isEmail(email)) throw new AccountError("Enter an email address, like you@example.com.");
+    const d = (await this.seam.mayCreateAccount({ provider: "local", login: email, name: null, email, emailVerified: false }))!;
+    if (!d.ok) throw new AccountError(d.reason);
+    if (!this.mayMail(email)) return;
+    // any-workspace: accounts are global.
+    const [u] = await this.db`select 1 from users where (provider = 'local' and subject = ${email}) or lower(email) = ${email} limit 1`;
+    if (u) {
+      const link = `${this.cfg.appUrl}/login`;
+      await this.seam.mail(email, {
+        kind: "account-exists",
+        subject: `You already have an account on ${this.cfg.siteName}`,
+        text: `Someone, probably you, tried to sign up for ${this.cfg.siteName} with ${email}, which already has an account. Sign in here:\n${link}\n\nForgot the password? Use "Forgot your password?" on that page.`,
+        link,
+      });
+      return;
+    }
+    // any-workspace: a sign-up link is for an account, which comes before any workspace; a new one replaces the old.
+    await this.db`update account_links set used_at = now() where kind = 'signup' and email = ${email} and used_at is null`;
+    const made = await this.makeLink(FIRST_WORKSPACE, "signup", email, "member", null, null);
+    await this.seam.mail(email, {
+      kind: "signup",
+      subject: `Finish signing up for ${this.cfg.siteName}`,
+      text: `Open this link to choose a password and finish signing up for ${this.cfg.siteName}:\n${made.link}\n\nIt works once, for a day. If you didn't sign up, ignore this email.`,
+      link: made.link,
+    });
+  }
+
+  /** Sign-up, step two: the emailed link sets the name and password and makes the account. */
+  async finishSignUp(token: string, input: { name: string; password: string }): Promise<User> {
+    const l = await this.findLink(token, "signup");
+    if (!l) throw new AccountError("This sign-up link is unknown, used or expired. Sign up again for a new one.");
+    if (!this.signUpOpen()) throw new AccountError("Sign-up isn't open on this server. Ask an admin for an invite.");
+    const d = (await this.seam.mayCreateAccount({ provider: "local", login: l.email, name: input.name.trim() || null, email: l.email, emailVerified: true }))!;
+    if (!d.ok) throw new AccountError(d.reason);
+    const { name, password } = this.cleanInput({ ...input, email: l.email });
+    const one = this.cfg.workspaces === "one";
+    if (one) await this.seam.check(FIRST_WORKSPACE, { kind: "member.add" });
+    const hash = await Bun.password.hash(password, HASH);
+    const user = await this.db.begin(async (tx) => {
+      // any-workspace: the sign-up link's token is the credential, and found it above.
+      const used = await tx`update account_links set used_at = now() where id = ${l.id} and used_at is null returning id`;
+      if (!used.length) return null;
+      const [u] = await tx`
+        insert into users (provider, subject, login, name, email, password_hash)
+        values ('local', ${l.email}, ${l.email}, ${name}, ${l.email}, ${hash})
+        on conflict (provider, subject) do nothing
+        returning id, login, name, avatar_url, provider, email, role`;
+      if (!u) throw new AccountError(`${l.email} already has an account. Sign in instead.`);
+      // With one workspace everyone is in it; with many, they make their own or wait for an invite.
+      if (one) await tx`insert into memberships (workspace_id, user_id) values (${FIRST_WORKSPACE}, ${u.id})`;
+      return u as UserRow;
+    });
+    if (!user) throw new AccountError("This sign-up link was just used. Sign in instead.");
+    this.empty = false;
+    this.seam.emit({ type: "account.created", userId: Number(user.id), email: l.email, provider: "local" });
+    if (one) this.seam.emit({ type: "member.added", ws: FIRST_WORKSPACE, userId: Number(user.id), role: "member" });
+    return this.auth.withAdmin(user);
   }
 
   private async makeResetLink(ws: WorkspaceId, userId: number, email: string, by: User | null) {
@@ -278,7 +418,7 @@ export class Accounts {
     const expires = new Date(Date.now() + LINK_DAYS[kind] * 86400_000);
     await this.db`insert into account_links (workspace_id, token_hash, kind, email, role, user_id, created_by, expires_at)
                   values (${ws}, ${sha256(token)}, ${kind}, ${email}, ${role}, ${userId}, ${by?.id ?? null}, ${expires})`;
-    const path = kind === "invite" ? "invite" : "reset";
+    const path = kind;
     return { link: `${this.cfg.appUrl}/${path}/${token}`, email, expires_at: expires };
   }
 
@@ -321,6 +461,7 @@ export class Accounts {
     if (l.existing) return this.joinWithAccount(l, signedIn);
     if (!this.cfg.localAccounts) throw new AccountError("Email and password accounts are turned off on this server (LOCAL_ACCOUNTS=off).");
     const { name, password } = this.cleanInput({ ...input, email: l.email });
+    await this.seam.check(l.ws, { kind: "member.add" });
     const hash = await Bun.password.hash(password, HASH);
     const user = await this.db.begin(async (tx) => {
       const used = await tx`update account_links set used_at = now() where id = ${l.id} and workspace_id = ${l.ws} and used_at is null returning id`;
@@ -336,6 +477,8 @@ export class Accounts {
     });
     if (!user) throw new AccountError("This invite link was just used. Sign in instead.");
     this.empty = false;
+    this.seam.emit({ type: "account.created", userId: Number(user.id), email: l.email, provider: "local" });
+    this.seam.emit({ type: "member.added", ws: l.ws, userId: Number(user.id), role: l.role });
     return this.auth.withAdmin(user);
   }
 
@@ -346,6 +489,7 @@ export class Accounts {
     const [mine] = await this.db`
       select 1 from users where id = ${signedIn.id} and ((provider = 'local' and subject = ${l.email}) or lower(email) = ${l.email})`;
     if (!mine) throw new AccountError(`This invite is for ${l.email}. Sign out, then sign in as ${l.email} to join ${l.workspace}.`);
+    await this.seam.check(l.ws, { kind: "member.add" });
     const joined = await this.db.begin(async (tx) => {
       const used = await tx`update account_links set used_at = now() where id = ${l.id} and workspace_id = ${l.ws} and used_at is null returning id`;
       if (!used.length) return false;
@@ -355,6 +499,7 @@ export class Accounts {
       return true;
     });
     if (!joined) throw new AccountError("This invite link was just used.");
+    this.seam.emit({ type: "member.added", ws: l.ws, userId: signedIn.id, role: l.role });
     return { ...signedIn, joined: l.ws };
   }
 
@@ -443,7 +588,9 @@ export class Accounts {
    */
   async removePerson(ws: WorkspaceId, actor: Actor, userId: number): Promise<{ revoked: number }> {
     if (userId === actor.user.id) throw new AccountError("You can't remove yourself. Ask another admin.");
-    return this.changePerson(ws, actor, userId, null);
+    const r = await this.changePerson(ws, actor, userId, null);
+    this.seam.emit({ type: "member.removed", ws, userId });
+    return r;
   }
 
   private async changePerson(ws: WorkspaceId, actor: Actor, userId: number, role: WorkspaceRole | null): Promise<{ revoked: number }> {
@@ -493,8 +640,10 @@ export class Accounts {
   /** Adds a removed person back, as a member. */
   async addBack(ws: WorkspaceId, actor: Actor, userId: number): Promise<void> {
     if (!canManage(actor.role)) throw new AccountError("Only admins can add people back.");
+    await this.seam.check(ws, { kind: "member.add" });
     const back = await this.db`
       update memberships set removed_at = null, role = 'member' where workspace_id = ${ws} and user_id = ${userId} and removed_at is not null returning user_id`;
     if (!back.length) throw new AccountError("That person wasn't removed from this workspace.");
+    this.seam.emit({ type: "member.added", ws, userId, role: "member" });
   }
 }

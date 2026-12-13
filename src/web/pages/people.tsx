@@ -16,11 +16,12 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ago, day, initials, type When } from "@/lib/format";
+import type { Refused } from "@/lib/refused";
 import type { Shell } from "@/types";
 import { addPersonBack, cancelInvite, inviteSomeone, makeResetLink, removePerson, setPersonRole } from "@/server/data";
 
@@ -31,7 +32,16 @@ type InviteRow = { id: number; email: string; role: "admin" | "member"; created_
 
 export type PeopleProps = { shell: Shell } & (
   | { admin: false }
-  | { admin: true; me: { id: number; role: Role }; localAccounts: boolean; people: PersonRow[]; removed: RemovedRow[]; invites: InviteRow[] }
+  | {
+      admin: true;
+      me: { id: number; role: Role };
+      localAccounts: boolean;
+      /** The server can email invites and reset links (its extension has a mailer). */
+      mailer?: boolean;
+      people: PersonRow[];
+      removed: RemovedRow[];
+      invites: InviteRow[];
+    }
 );
 
 const ROLE_LABEL: Record<Role, string> = { owner: "Owner", admin: "Admin", member: "Member" };
@@ -42,12 +52,13 @@ const HOW: Record<string, string> = { local: "Email and password", github: "GitH
 
 export default function People(props: PeopleProps) {
   const { shell } = props;
+  const mailer = props.admin && props.mailer;
   return (
     <AppShell shell={shell} active="people">
       <main className="mx-auto flex max-w-[960px] flex-col gap-7 px-4 pt-7 pb-14 sm:px-8">
         <div>
           <h1 className="text-[34px] leading-[1.05] font-semibold tracking-[-0.02em] sm:text-[40px]">People</h1>
-          <p className="mt-2 max-w-2xl text-base text-muted-foreground">Who can sign in to {shell.site.name}. Invite people with a link you send them yourself; nothing is emailed.</p>
+          <p className="mt-2 max-w-2xl text-base text-muted-foreground">Who can sign in to {shell.site.name}. {mailer ? "Invite people by email." : "Invite people with a link you send them yourself; nothing is emailed."}</p>
         </div>
         {props.admin ? (
           <Admin {...props} />
@@ -62,9 +73,9 @@ export default function People(props: PeopleProps) {
   );
 }
 
-type Made = { link: string; email: string; expires_at: When; kind: "invite" | "reset" };
+type Made = { link: string; email: string; expires_at: When; kind: "invite" | "reset"; sent?: boolean };
 
-function Admin({ shell, me, localAccounts, people, removed, invites }: Extract<PeopleProps, { admin: true }>) {
+function Admin({ shell, me, localAccounts, mailer, people, removed, invites }: Extract<PeopleProps, { admin: true }>) {
   const router = useRouter();
   const invite = useServerFn(inviteSomeone);
   const cancel = useServerFn(cancelInvite);
@@ -74,16 +85,16 @@ function Admin({ shell, me, localAccounts, people, removed, invites }: Extract<P
   const addBack = useServerFn(addPersonBack);
   // A new link is only in this component's state: it's shown once, like an API key.
   const [made, setMade] = useState<Made | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refused | null>(null);
   const [busy, setBusy] = useState(false);
   const now = shell.now;
 
-  const run = async (call: () => Promise<{ link: Made } | { error: string }>) => {
+  const run = async (call: () => Promise<{ link: Made } | Refused>) => {
     setBusy(true);
     try {
       const r = await call();
       if ("error" in r) {
-        setError(r.error);
+        setError(r);
         setMade(null);
       } else {
         setError(null);
@@ -97,11 +108,11 @@ function Admin({ shell, me, localAccounts, people, removed, invites }: Extract<P
   };
 
   /** A role change, removal or add-back: refreshes the list, or shows why it was refused. */
-  const change = async (call: () => Promise<{ ok: true } | { error: string }>) => {
+  const change = async (call: () => Promise<{ ok: true } | Refused>) => {
     setBusy(true);
     try {
       const r = await call();
-      setError("error" in r ? r.error : null);
+      setError("error" in r ? r : null);
       setMade(null);
       await router.invalidate();
     } finally {
@@ -138,16 +149,28 @@ function Admin({ shell, me, localAccounts, people, removed, invites }: Extract<P
             </div>
             <Button type="submit" size="lg" className="h-10 px-4" disabled={busy}>
               <MailPlusIcon />
-              Make invite link
+              {mailer ? "Send invite" : "Make invite link"}
             </Button>
           </form>
           <p className="-mt-1 text-xs text-muted-foreground">Members publish and read pages and connect agents. Admins also invite, change and remove people, revoke any agent, check the setup and install updates.</p>
           {made && (
             <Alert role="status" className="border-primary/40 bg-primary/5 dark:bg-primary/10">
               <LinkIcon />
-              <AlertTitle>{made.kind === "invite" ? `Invite link for ${made.email}` : `Password reset link for ${made.email}`}</AlertTitle>
+              <AlertTitle>
+                {made.sent
+                  ? made.kind === "invite"
+                    ? `Invite sent to ${made.email}`
+                    : `Reset link sent to ${made.email}`
+                  : made.kind === "invite"
+                    ? `Invite link for ${made.email}`
+                    : `Password reset link for ${made.email}`}
+              </AlertTitle>
               <AlertDescription>
-                <span>{`Send it to them yourself. It works once, until ${day(made.expires_at)}, and isn't shown again.`}</span>
+                <span>
+                  {made.sent
+                    ? `We emailed it. It works once, until ${day(made.expires_at)}. If it doesn't arrive, send them this link yourself:`
+                    : `${mailer ? "The email couldn't be sent, so send" : "Send"} it to them yourself. It works once, until ${day(made.expires_at)}, and isn't shown again.`}
+                </span>
                 <span className="mt-2 flex w-full flex-wrap items-center gap-2">
                   <code className="min-w-0 flex-1 rounded-lg bg-card px-3 py-2 font-mono text-[13px] break-all text-foreground ring-1 ring-border">{made.link}</code>
                   <CopyButton text={made.link} message="Link copied" variant="default" />
@@ -167,7 +190,14 @@ function Admin({ shell, me, localAccounts, people, removed, invites }: Extract<P
       {error && (
         <Alert variant="destructive" role="alert">
           <TriangleAlertIcon />
-          <AlertTitle className="line-clamp-none">{error}</AlertTitle>
+          <AlertTitle className="line-clamp-none">{error.error}</AlertTitle>
+          {error.upgrade && (
+            <AlertDescription>
+              <a href={error.upgrade} className={buttonVariants({ size: "sm" })}>
+                Upgrade
+              </a>
+            </AlertDescription>
+          )}
         </Alert>
       )}
 
