@@ -196,3 +196,16 @@ footer .ver { font-family: var(--mono); font-size: 13px; color: var(--pine-muted
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition: none !important; }
 }
+
+/* Cloud waitlist form */
+.wl { display: grid; gap: 8px; width: 100%; }
+.wl label { font-size: 14.5px; font-weight: 500; color: #fff; }
+.wl-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.wl input[type=email] { flex: 1 1 220px; min-width: 0; min-height: 44px; padding: 0 14px; border-radius: var(--radius); border: 1px solid #2f524a; background: var(--pine-3); color: #fff; font: 400 15.5px var(--font); }
+.wl input[type=email]::placeholder { color: var(--pine-muted); }
+.wl input[type=email]:focus { outline: 2px solid var(--mint); outline-offset: 1px; }
+.wl-hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+.wl button:disabled { opacity: .7; cursor: progress; }
+.wl[data-state=ok] .wl-msg { color: var(--mint-2); }
+.wl[data-state=err] .wl-msg { color: #ffb4a8; }
+.wl-msg a { color: inherit; }

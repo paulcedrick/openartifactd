@@ -74,8 +74,15 @@
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>Always on the latest release</li>
         </ul>
         <div class="act">
-          <a class="btn btn-primary" href="https://github.com/paulcedrick/openartifactd">Watch for the launch on GitHub</a>
-          <p class="fine">Watch the repository's releases on GitHub to hear when the cloud opens.</p>
+          <form class="wl" action="https://app.openartifactd.dev/waitlist" method="post" novalidate>
+            <label for="wl-email">Get an email when the cloud opens</label>
+            <div class="wl-row">
+              <input id="wl-email" name="email" type="email" autocomplete="email" placeholder="you@company.com" required>
+              <input class="wl-hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+              <button class="btn btn-primary" type="submit">Join the waitlist</button>
+            </div>
+            <p class="fine wl-msg" role="status" aria-live="polite">One email when it opens. Nothing else.</p>
+          </form>
         </div>
       </div>
       <div class="door" id="self-host">
@@ -151,8 +158,8 @@ curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download
 
 <section class="close on-pine">
   <div class="wrap">
-    <div><h2>Give your agents somewhere to publish.</h2><p>Self-host it today, or watch for the cloud.</p></div>
-    <div class="ctas"><a class="btn btn-primary" href="#self-host">Self-host it</a><a class="btn btn-line" href="#cloud">About the cloud</a></div>
+    <div><h2>Give your agents somewhere to publish.</h2><p>Self-host it today, or join the waitlist for the cloud.</p></div>
+    <div class="ctas"><a class="btn btn-primary" href="#self-host">Self-host it</a><a class="btn btn-line" href="#cloud">Join the cloud waitlist</a></div>
   </div>
 </section>
 </main>
@@ -185,6 +192,31 @@ curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download
     });
   }
 }
+</script>
+<script>
+// Cloud waitlist: posts to the cloud app as a plain form body. Without JavaScript the form posts normally and the
+// app sends the browser back here with ?waitlist=joined|invalid|busy.
+(() => {
+  const f = document.querySelector(".wl"); if (!f) return;
+  const msg = f.querySelector(".wl-msg"), btn = f.querySelector("button");
+  const say = (text, state) => { msg.textContent = text; f.dataset.state = state || ""; };
+  const JOINED = "You're on the list. We'll email you once, when it opens.";
+  const back = { joined: [JOINED, "ok"], invalid: ["That doesn't look like an email address.", "err"], busy: ["Too many tries from here. Try again in a few minutes.", "err"] }[new URLSearchParams(location.search).get("waitlist")];
+  if (back) say(...back);
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault(); btn.disabled = true; say("Adding you…");
+    try {
+      const r = await fetch(f.action, { method: "POST", body: new URLSearchParams(new FormData(f)) });
+      if (r.ok) { f.reset(); say(JOINED, "ok"); }
+      else if (r.status === 429) say("Too many tries from here. Try again in a few minutes.", "err");
+      else { const j = await r.json().catch(() => ({})); say(j.error || "That didn't work. Try again in a moment.", "err"); }
+    } catch {
+      msg.innerHTML = 'We couldn\'t reach the sign-up server. Try again later, or <a href="https://github.com/paulcedrick/openartifactd">watch the repository on GitHub</a>.';
+      f.dataset.state = "err";
+    }
+    btn.disabled = false;
+  });
+})();
 </script>
 </body>
 </html>
