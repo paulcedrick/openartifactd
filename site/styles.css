@@ -52,7 +52,7 @@ p { margin: 0; }
 .mark .cursor { fill: var(--primary); }
 .on-pine .mark .cursor { fill: var(--mint); }
 @keyframes blink { 50% { opacity: 0; } }
-@media (prefers-reduced-motion: no-preference) { .nav .mark .cursor { animation: blink 1.1s steps(1) 4; } }
+@media (prefers-reduced-motion: no-preference) { .nav .mark .cursor { animation: blink 1.1s steps(1) infinite; } }
 
 /* Nav */
 .nav { position: sticky; top: 0; z-index: 10; background: color-mix(in oklab, var(--bg) 90%, transparent); backdrop-filter: saturate(1.4) blur(10px); -webkit-backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--border); }
