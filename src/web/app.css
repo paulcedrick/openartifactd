@@ -163,7 +163,7 @@
   }
 }
 
-/* The logo's cursor blinks a few times on the sign-in pages, then stays. */
+/* The logo's cursor blinks on the sign-in pages, like a terminal waiting for input. */
 @keyframes oa-blink {
   50% {
     opacity: 0;
@@ -171,7 +171,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .oa-blink {
-    animation: oa-blink 1.1s steps(1) 4;
+    animation: oa-blink 1.1s steps(1) infinite;
   }
 }
 /* The bar at the top while the next page loads (routes/__root.tsx). */
