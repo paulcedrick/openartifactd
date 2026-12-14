@@ -26,7 +26,7 @@ export default function Consent({ shell, error, client, redirectHost, agent, wor
     <AppShell shell={shell} active={null} bare>
       <div className="grid min-h-svh place-items-center bg-well px-4 py-10">
         <main className="flex w-full max-w-[420px] flex-col gap-5 rounded-lg border bg-card p-7 shadow-sm">
-          <Logo className="size-8 rounded-md bg-primary text-primary-foreground" />
+          <Logo className="h-5 self-start" blink />
           {!client ? (
             <>
               <h1 className="text-xl font-semibold tracking-[-0.01em]">Couldn't connect the app</h1>

@@ -28,13 +28,14 @@ import { switchWorkspace } from "@/server/data";
 
 export type Section = "projects" | "tags" | "everything" | "agents" | "keys" | "updates" | "people" | "setup" | "workspace" | "usage" | null;
 
-export function Logo({ className }: { className?: string }) {
+/** The logo: a lowercase a and a terminal's block cursor. The a takes the text colour, the cursor is teal. */
+export function Logo({ className, cursor = "fill-primary", blink = false }: { className?: string; cursor?: string; blink?: boolean }) {
   return (
-    <span className={cn("grid size-7 shrink-0 place-items-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground", className)} aria-hidden="true">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-        <path d="M6 20V4h8a5 5 0 010 10H6" />
-      </svg>
-    </span>
+    <svg viewBox="3.3 8.3 25.9 15.4" className={cn("h-4 w-auto shrink-0", className)} aria-hidden="true">
+      <path fill="currentColor" fillRule="evenodd" d="M11 8.3a7.7 7.7 0 1 0 0 15.4a7.7 7.7 0 1 0 0-15.4zm0 3.4a4.3 4.3 0 1 1 0 8.6a4.3 4.3 0 1 1 0-8.6z" />
+      <rect x="15.3" y="8.3" width="3.4" height="15.4" fill="currentColor" />
+      <rect x="20.6" y="8.3" width="8.6" height="15.4" className={cn(cursor, blink && "oa-blink")} />
+    </svg>
   );
 }
 
@@ -212,7 +213,7 @@ function SidebarBody({ shell, active, project, onSearch }: { shell: Shell; activ
     <div className="flex h-full flex-col gap-0.5 p-2.5">
       <div className="mb-2 flex h-9 items-center gap-2 px-1">
         <Link to="/" className="flex min-w-0 items-center gap-2 rounded-md text-sm font-semibold text-sidebar-accent-foreground outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring">
-          <Logo className="size-6 rounded-md" />
+          <Logo className="h-3.5" cursor="fill-sidebar-primary" />
           {!shell.workspace && <span className="truncate">{shell.site.name}</span>}
         </Link>
         {shell.workspace && <WorkspaceMenu workspace={shell.workspace} />}
@@ -310,7 +311,7 @@ export function AppShell({ shell, active, project, children, bare }: { shell: Sh
                 </SheetContent>
               </Sheet>
               <Link to="/" className="flex items-center gap-2 text-sm font-semibold text-sidebar-accent-foreground">
-                <Logo className="size-6 rounded-md" />
+                <Logo className="h-3.5" cursor="fill-sidebar-primary" />
                 {shell.workspace?.current ?? shell.site.name}
               </Link>
               {shell.workspace?.current !== null && (

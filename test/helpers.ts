@@ -45,7 +45,7 @@ const { ui } = (await import(built.href)) as typeof Entry;
 
 export async function setup(
   extraEnv: Record<string, string | undefined> = {},
-  deps: { updates?: Updates; installer?: Installer; log?: (line: string) => void; extension?: Extension } = {},
+  deps: { updates?: Updates; installer?: Installer; log?: (line: string) => void; extension?: Extension; clientDir?: URL } = {},
 ) {
   const cfg = loadConfig({
     APP_URL: APP,
@@ -70,7 +70,8 @@ export async function setup(
   await db`select setval(pg_get_serial_sequence('workspaces', 'id'), 1)`;
   // The first-run setup code goes to the log; tests read it from app.accounts instead.
   const storage = makeStorage(cfg.storage);
-  const app = createApp(cfg, appDb, storage, { ui }, { log: () => {}, ...deps });
+  const { clientDir, ...rest } = deps;
+  const app = createApp(cfg, appDb, storage, { ui, clientDir }, { log: () => {}, ...rest });
   const auth = new Auth(db, cfg);
 
   const req = async (path: string, init: RequestInit & { host?: string } = {}): Promise<Response> => {

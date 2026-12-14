@@ -1,4 +1,9 @@
-# openartifactd
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
+    <img alt="openartifactd" src="docs/brand/logo.svg" height="44">
+  </picture>
+</h1>
 
 [![Release](https://img.shields.io/github/v/release/paulcedrick/openartifactd?sort=semver)](https://github.com/paulcedrick/openartifactd/releases)
 [![Image](https://img.shields.io/badge/image-ghcr.io%2Fpaulcedrick%2Fopenartifactd-0f766e)](https://github.com/paulcedrick/openartifactd/pkgs/container/openartifactd)
