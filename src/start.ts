@@ -85,9 +85,10 @@ export async function start({ extension }: StartOptions = {}) {
   if (app && cfg) {
     const running = app;
     running.docs.start();
-    // Docs keep their latest edits in memory for a second before saving: write them before stopping.
+    running.traffic.start();
+    // Docs keep their latest edits in memory for a second, and page traffic its counts for 30: write them before stopping.
     for (const sig of ["SIGTERM", "SIGINT"] as const) {
-      process.once(sig, () => void running.docs.close().finally(() => process.exit(0)));
+      process.once(sig, () => void Promise.allSettled([running.docs.close(), running.traffic.close()]).finally(() => process.exit(0)));
     }
     console.log(`openartifactd listening on :${server.port} (${cfg.appUrl}, content on ${cfg.contentHost})`);
   } else {

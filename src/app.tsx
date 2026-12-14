@@ -19,13 +19,15 @@ import { DocEditError, Docs, type Op, type SocketData } from "./docs.ts";
 import { fromForm, fromJson } from "./publish-input.ts";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AccountPage, Ui, UiContext } from "./web/context.ts";
-import { canManage, type WorkspaceId, type WorkspaceRole } from "./workspaces.ts";
+import { asWorkspace, canManage, type WorkspaceId, type WorkspaceRole } from "./workspaces.ts";
 import { isLimitError, Seam, type AppEnv, type Extension } from "./extension.ts";
+import { Traffic } from "./traffic.ts";
 
 /** The signed-in person, and the workspace their session works in (null when nobody is signed in). */
 type Env = AppEnv;
 
 const randomName = () => randomString(20);
+const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /**
  * The web UI is a TanStack Start app (src/web). Hono stays in front of it: every request passes the
@@ -39,7 +41,7 @@ export function createApp(
   db: Db,
   storage: Storage,
   web?: Web,
-  deps: { updates?: Updates; installer?: Installer; docs?: Docs; log?: (line: string) => void; extension?: Extension } = {},
+  deps: { updates?: Updates; installer?: Installer; docs?: Docs; traffic?: Traffic; log?: (line: string) => void; extension?: Extension } = {},
 ) {
   // The deployment's extension (src/extension.ts). Without one every part keeps the app's own behaviour.
   const seam = new Seam(deps.extension);
@@ -62,9 +64,12 @@ export function createApp(
     houseStyle: cfg.houseStyle,
     filesBase: (id, version) => contentBase(cfg, id, makeViewToken(cfg.secret, id, version)),
   });
-  const app = new Hono<Env>() as Hono<Env> & { docs: Docs; accounts: Accounts; websocket: Docs["websocket"] };
+  // Bytes the pages domain serves, per workspace and month (src/traffic.ts). src/start.ts writes them every 30 s.
+  const traffic = deps.traffic ?? new Traffic(db);
+  const app = new Hono<Env>() as Hono<Env> & { docs: Docs; accounts: Accounts; traffic: Traffic; websocket: Docs["websocket"] };
   app.docs = docs;
   app.accounts = accounts;
+  app.traffic = traffic;
   // Live editing, plus the setup check's probe: a socket that answers "ok" and closes, to show sockets get through.
   type Sock = Parameters<Docs["websocket"]["open"]>[0];
   const isProbe = (ws: Sock) => (ws.data as unknown as { kind: string }).kind === "probe";
@@ -81,7 +86,7 @@ export function createApp(
   const updates = deps.updates ?? new Updates(cfg.updates, cfg.version);
   // Asks the updater service to install a release. Tests pass one that talks to a pretend updater.
   const installer = deps.installer ?? new Installer(cfg.updater, updates);
-  const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, decks, auth, accounts, workspaces, updates, installer, seam };
+  const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, decks, auth, accounts, workspaces, updates, installer, seam, traffic };
   const LOGIN_ERROR = "oa_login_error";
 
   // ---------- content host: CONTENT_HOST ----------
@@ -103,6 +108,26 @@ export function createApp(
   const sealed = cfg.contentMode === "single";
   const SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads";
 
+  /** Which workspace a page belongs to, kept a minute so its files (images, scripts) don't each ask the database. */
+  const owners = new Map<string, { ws: WorkspaceId; at: number }>();
+  async function ownerOf(id: string): Promise<WorkspaceId | null> {
+    const hit = owners.get(id);
+    if (hit && Date.now() - hit.at < 60_000) return hit.ws;
+    // any-workspace: the view token already proved access to this page; this only finds whose page it is.
+    const [a] = await db.any`select workspace_id from artifacts where id = ${id}`;
+    if (!a) return null;
+    if (owners.size > 10_000) owners.clear();
+    const ws = asWorkspace(a.workspace_id);
+    owners.set(id, { ws, at: Date.now() });
+    return ws;
+  }
+
+  /** What a visitor sees instead of a page the extension stopped serving. No link: the visitor may not be in the workspace. */
+  const pausedPage = (reason: string) =>
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page paused</title>` +
+    `<style>body{font:16px/1.5 system-ui,sans-serif;color:#1f2a24;max-width:34rem;margin:15vh auto;padding:0 1.5rem}h1{font-size:1.25rem;margin:0 0 .5rem}p{margin:0;color:#4b5a52}</style></head>` +
+    `<body><h1>This page is paused</h1><p>${escapeHtml(reason)}</p></body></html>`;
+
   async function serveContent(c: Context, id: string, pathname: string) {
     const m = pathname.match(/^\/t\/([^/]+)\/(.*)$/);
     if (c.req.method !== "GET" && c.req.method !== "HEAD") return c.text("Method not allowed", 405);
@@ -112,7 +137,8 @@ export function createApp(
     let path = decodeURIComponent(m[2]!);
     const html = path === "" || path.endsWith("/") || typeFor(path)?.startsWith("text/html");
     // any-workspace: the signed view token in the path is the permission, for this one page and version.
-    const [v] = html ? await db.any`select v.entry, a.kind from versions v join artifacts a on a.id = v.artifact_id where v.artifact_id = ${id} and v.version = ${version}` : [];
+    const [v] = html ? await db.any`select v.entry, a.kind, a.workspace_id from versions v join artifacts a on a.id = v.artifact_id where v.artifact_id = ${id} and v.version = ${version}` : [];
+    if (v) owners.set(id, { ws: asWorkspace(v.workspace_id), at: Date.now() });
     if (path === "" || path.endsWith("/")) {
       if (!v) return c.text("Not found", 404);
       path = path === "" ? v.entry : path + "index.html";
@@ -121,6 +147,18 @@ export function createApp(
     if (!type || path.includes("..")) return c.text("Not found", 404);
     let data = await storage.get(fileKey(id, version, path));
     if (!data) return c.text("Not found", 404);
+    // Page traffic: counted for the page's workspace, and the extension may refuse it (a plan's monthly cap).
+    // A HEAD sends no body, so it neither counts nor is refused.
+    const ws = c.req.method === "GET" ? await ownerOf(id) : null;
+    if (ws !== null) {
+      try {
+        await seam.check(ws, { kind: "traffic.serve", bytes: data.byteLength });
+      } catch (e) {
+        if (!isLimitError(e)) throw e;
+        return c.html(pausedPage(e.message), 429, { "cache-control": "no-store", "content-security-policy": `${SANDBOX}; frame-ancestors ${cfg.appUrl}` });
+      }
+      traffic.add(ws, data.byteLength);
+    }
     const headers: Record<string, string> = {
       "content-type": type,
       "cache-control": "private, max-age=600",
