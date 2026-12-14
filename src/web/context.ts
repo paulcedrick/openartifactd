@@ -10,6 +10,7 @@ import type { Installer } from "../installer.ts";
 import type { Storage } from "../storage.ts";
 import type { MyWorkspace, WorkspaceId, WorkspaceRole, Workspaces } from "../workspaces.ts";
 import type { Seam } from "../extension.ts";
+import type { Traffic } from "../traffic.ts";
 
 /**
  * What the Hono app (src/app.tsx) hands to every UI request after its own middleware ran:
@@ -23,7 +24,7 @@ export type UiContext = {
   role: WorkspaceRole | null;
   /** With many workspaces: every workspace the signed-in person belongs to, for the header's switcher. */
   workspaces?: MyWorkspace[];
-  svc: { cfg: Config; db: Db; storage: Storage; artifacts: Artifacts; docs: Docs; decks: Decks; auth: Auth; accounts: Accounts; workspaces: Workspaces; updates: Updates; installer: Installer; seam: Seam };
+  svc: { cfg: Config; db: Db; storage: Storage; artifacts: Artifacts; docs: Docs; decks: Decks; auth: Auth; accounts: Accounts; workspaces: Workspaces; updates: Updates; installer: Installer; seam: Seam; traffic: Traffic };
   /** A refused sign-in, shown once on the sign-in page. */
   loginError?: string;
   /** First-run setup, an invite or a password reset: forms that work before anyone is signed in. */

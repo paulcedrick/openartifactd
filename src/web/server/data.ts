@@ -434,11 +434,12 @@ export const usageData = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const ws = wsOf(context);
     const { seam } = context.svc;
-    const [usage, w, limits] = await Promise.all([context.svc.artifacts.usage(ws), context.svc.workspaces.get(ws), seam.describe(ws)]);
+    const [usage, w, limits, traffic] = await Promise.all([context.svc.artifacts.usage(ws), context.svc.workspaces.get(ws), seam.describe(ws), context.svc.traffic.thisMonth(ws)]);
     const manage = canManage(roleOf(context));
     return {
       shell: await shellOf(context),
       usage,
+      traffic,
       workspace: context.svc.cfg.workspaces === "many" ? (w?.name ?? null) : null,
       // From the server's extension, when it has any: the workspace's limits, and where to raise them.
       limits,

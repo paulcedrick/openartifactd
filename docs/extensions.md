@@ -25,6 +25,7 @@ part, are in [src/extension.ts](../src/extension.ts).
  request ──> openartifactd ──────────────── asks ──────────────> extension
                invite, join, first sign-in    limits.check(ws, { kind: "member.add" })
                publish, doc version, image    limits.check(ws, { kind: "storage.add", bytes })
+               pages domain sends a file      limits.check(ws, { kind: "traffic.serve", bytes })
                page or API reads versions     limits.historyDays(ws)
                sign-in not on the allow-list  signup.mayCreateAccount(applicant)
                new workspace                  signup.mayCreateWorkspace(user)
@@ -40,12 +41,20 @@ part, are in [src/extension.ts](../src/extension.ts).
 | ------ | ---------- |
 | `member.add` | an invite is made or accepted, a removed person is added back, and someone signs in for the first time on a one-workspace server |
 | `storage.add` with `bytes` | a page version is published, a doc version is saved (by hand, by an agent, or after quiet edits), an image is added to a doc |
+| `traffic.serve` with `bytes` | the pages domain is about to send one of the workspace's published files (a page, or its images, scripts and styles) to a browser or an agent. HEAD requests aren't asked |
 
 It answers `{ ok: true }` or `{ ok: false, reason }`. A refusal stops the change before anything is
 written, and the reason is shown as it is: say what the limit is ("This workspace has room for 3
 people."). The API answers 403 with `error` and, when `links.upgrade` is set, `upgrade_url`; MCP
-tools answer with the reason; the screens show it with an Upgrade button. Quiet doc edits that a
+tools answer with the reason; the screens show it with an Upgrade button. A refused `traffic.serve`
+gives the visitor a 429 "This page is paused" page with the reason and no link, since the visitor may
+not be in the workspace. Quiet doc edits that a
 limit refuses stay in the live doc and are saved as a version once there is room.
+
+`traffic.serve` is asked on every file the pages domain sends, so answer it from memory:
+`services.traffic.thisMonth(ws)` (from the `services` that `routes` receives) gives the bytes served
+for the workspace this calendar month (UTC), from a count kept in memory and written to the
+`page_traffic` table every 30 seconds. The usage screen shows the same number as "Page traffic".
 
 `limits.historyDays(ws)` hides versions older than that many days from the viewer, the API and
 MCP. Nothing is deleted, and the latest version always shows, so raising the limit brings them back.

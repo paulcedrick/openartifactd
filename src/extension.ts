@@ -17,7 +17,13 @@ export type LimitAction =
   /** Someone joins the workspace: an invite made or accepted, a person added back, a first sign-in. */
   | { kind: "member.add" }
   /** Files are stored for the workspace: a page version, a doc version, an image in a doc. */
-  | { kind: "storage.add"; bytes: number };
+  | { kind: "storage.add"; bytes: number }
+  /**
+   * The pages domain is about to send one of the workspace's published pages or files to a browser or an agent.
+   * Asked on every request, so answer from memory (Services.traffic.thisMonth is). Refused, the visitor gets the
+   * reason instead of the page.
+   */
+  | { kind: "traffic.serve"; bytes: number };
 
 /** A line on the usage screen: what is used of what is allowed. A null limit reads "no limit". */
 export type LimitLine = { label: string; used: number; limit: number | null; unit?: "bytes" };

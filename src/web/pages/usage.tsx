@@ -12,6 +12,8 @@ import type { LimitLine, LimitSummary } from "../../extension.ts";
 export type UsageProps = {
   shell: Shell;
   usage: UsageNumbers;
+  /** Bytes the pages domain served for the workspace this month. */
+  traffic: number;
   workspace: string | null;
   /** From the server's extension, when it sets limits: what is used of what is allowed. */
   limits?: LimitSummary | null;
@@ -22,7 +24,7 @@ export type UsageProps = {
 const amount = (n: number, unit?: LimitLine["unit"]) => (unit === "bytes" ? bytes(n) : n.toLocaleString("en-US"));
 
 /** What the workspace holds, counted now: people, agents, pages and the storage they take. */
-export default function Usage({ shell, usage: u, workspace, limits, upgrade, billing }: UsageProps) {
+export default function Usage({ shell, usage: u, traffic, workspace, limits, upgrade, billing }: UsageProps) {
   const tiles: [string, string, string?][] = [
     ["People", String(u.people)],
     ["Agents", String(u.agents), "connected, not revoked"],
@@ -30,6 +32,7 @@ export default function Usage({ shell, usage: u, workspace, limits, upgrade, bil
     ["Docs", String(u.docs)],
     ["Versions", String(u.versions)],
     ["Storage", bytes(u.bytes), u.imageBytes ? `${bytes(u.imageBytes)} of it doc images` : "every version's files"],
+    ["Page traffic", bytes(traffic), "pages served this month"],
   ];
   return (
     <AppShell shell={shell} active="usage">

@@ -1,6 +1,6 @@
 // The extension (src/extension.ts): a fake one that uses every part of it, so a change that breaks the seam fails here
-// first. It allows 3 people per workspace and 5 KB per upload, hides versions older than 30 days, lets anyone not at
-// blocked.test sign up, emails through a list, records events, serves a route and gives the Upgrade and Billing links.
+// first. It allows 3 people per workspace, 5 KB per upload and 300 bytes of page traffic a month, hides versions older
+// than 30 days, lets anyone not at blocked.test sign up, emails through a list, records events, serves a route and gives the Upgrade and Billing links.
 
 import { afterEach, expect, test } from "bun:test";
 import { SQL } from "bun";
@@ -8,8 +8,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { APP, callScreen, json, screenResult, setup } from "./helpers.ts";
-import type { CoreEvent, Extension, Mail } from "../src/extension.ts";
+import { APP, callScreen, contentHost, json, screenResult, setup } from "./helpers.ts";
+import { makeViewToken } from "../src/crypto.ts";
+import type { CoreEvent, Extension, Mail, Services } from "../src/extension.ts";
 import type { Db } from "../src/db.ts";
 import { openDb } from "../src/db.ts";
 import { loadMigrations } from "../src/migrate.ts";
@@ -24,10 +25,11 @@ afterEach(async () => {
 
 const ROOM = "This workspace has room for 3 people. Upgrade for more.";
 const BIG = "Uploads are limited to 5 KB here.";
+const SPENT = "This workspace's pages have used this month's 300 bytes.";
 const upgradeFor = (ws: number) => `https://example.test/upgrade?ws=${ws}`;
 
 function fake(opts: { failEvents?: boolean; noMailer?: boolean } = {}) {
-  const holder: { db?: Db } = {};
+  const holder: { db?: Db; svc?: Services } = {};
   const mail: { to: string; mail: Mail }[] = [];
   const events: CoreEvent[] = [];
   const members = async (ws: number) => {
@@ -39,7 +41,9 @@ function fake(opts: { failEvents?: boolean; noMailer?: boolean } = {}) {
     limits: {
       async check(ws, action) {
         if (action.kind === "member.add") return (await members(ws)) >= 3 ? { ok: false, reason: ROOM } : { ok: true };
-        return action.bytes > 5000 ? { ok: false, reason: BIG } : { ok: true };
+        if (action.kind === "storage.add") return action.bytes > 5000 ? { ok: false, reason: BIG } : { ok: true };
+        if (action.kind === "traffic.serve") return (await holder.svc!.traffic.thisMonth(ws)) + action.bytes > 300 ? { ok: false, reason: SPENT } : { ok: true };
+        throw new Error(`unexpected limit ${JSON.stringify(action)}`);
       },
       historyDays: async () => 30,
       describe: async (ws) => ({ title: "Small", lines: [{ label: "People", used: await members(ws), limit: 3 }] }),
@@ -53,7 +57,8 @@ function fake(opts: { failEvents?: boolean; noMailer?: boolean } = {}) {
       events.push(e);
       if (opts.failEvents) throw new Error("the listener broke");
     },
-    routes: (app) => {
+    routes: (app, svc) => {
+      holder.svc = svc;
       app.get("/ext/hello", (c) => c.json({ user: c.get("user")?.login ?? null, ws: c.get("ws") }));
       // An app route stays the app's.
       app.get("/api/artifacts", (c) => c.json({ replaced: true }));
@@ -127,6 +132,24 @@ test("a fourth member is refused when invited, when an invite is accepted and at
   expect(gh.session).toBeUndefined();
   expect((await t.db`select 1 from users where login = 'newcomer'`).length).toBe(0);
   expect(await people(t.db)).toBe(3);
+});
+
+test("pages past the extension's traffic limit are paused with its reason, and the refused views don't count", async () => {
+  const t = await world();
+  const key = await t.apiKey();
+  const page = `<h1>Small</h1>${"x".repeat(180)}`;
+  const { id } = (await (await t.req("/api/artifacts", json({ title: "Small", html: page }, key))).json()) as { id: string };
+  const open = () => t.req(`/t/${makeViewToken(t.cfg.secret, id, 1)}/index.html`, { host: contentHost(id) });
+
+  expect(await (await open()).text()).toBe(page);
+  const paused = await open();
+  expect(paused.status).toBe(429);
+  expect(paused.headers.get("cache-control")).toBe("no-store");
+  const body = await paused.text();
+  expect(body).toContain("This page is paused");
+  expect(body).toContain(SPENT);
+  expect(body).not.toContain("Small</h1>");
+  expect(await t.app.traffic.thisMonth(W1)).toBe(page.length);
 });
 
 test("an upload over the storage limit is refused with the limit and where to raise it, and nothing is kept", async () => {
