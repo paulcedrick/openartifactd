@@ -32,6 +32,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions/configure-pages@v6
+      # Pages lets browsers cache files for 10 minutes. Name the stylesheet by its content so a new page never
+      # renders with the previous deploy's styles.
+      - name: Stamp the stylesheet URL
+        run: |
+          v=$(sha256sum site/styles.css | cut -c1-12)
+          sed -i "s|href=\"styles.css\"|href=\"styles.css?v=$v\"|" site/index.html
+          grep -q "styles.css?v=$v" site/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
