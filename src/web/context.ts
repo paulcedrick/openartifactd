@@ -53,7 +53,9 @@ export type AccountPage =
   /** Sign-up opened by the extension: the email, then "check your email". */
   | { page: "signup"; email?: string; sent?: boolean; error?: string }
   /** The emailed sign-up link: a name and a password. `email` is null when the link is unknown, used or expired. */
-  | { page: "finish-signup"; token: string; email: string | null; name?: string; error?: string };
+  | { page: "finish-signup"; token: string; email: string | null; name?: string; error?: string }
+  /** An emailed sign-in code: typing it in. `sent` right after asking (said the same whether or not the address can sign in). */
+  | { page: "code"; email: string; code?: string; next: string; sent?: boolean; error?: string };
 
 /** Renders one UI request: a page or a server function call. */
 export type Ui = (request: Request, context: UiContext) => Response | Promise<Response>;

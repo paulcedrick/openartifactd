@@ -29,7 +29,7 @@ part, are in [src/extension.ts](../src/extension.ts).
                page or API reads versions     limits.historyDays(ws)
                sign-in not on the allow-list  signup.mayCreateAccount(applicant)
                new workspace                  signup.mayCreateWorkspace(user)
-               invite, reset, sign-up         mailer.send(to, mail)
+               invite, reset, sign-up, code   mailer.send(to, mail)
              ─────────────── tells, after ────────────────────> onEvent(event)
 ```
 
@@ -77,17 +77,38 @@ workspace; with `WORKSPACES=many` it makes its own or waits for an invite.
 
 `signup.mayCreateWorkspace(user)` is asked before someone makes a workspace (`WORKSPACES=many`).
 
+## Sign-in codes
+
+`signIn: { emailCodes: true }` (with a mailer and email accounts) turns the sign-in page into
+"Email me a sign-in code", with the password form one click away. The person types their email,
+gets a six-digit code, and types it in. A code lasts 10 minutes, works once, and stops working after
+five wrong tries. The email's link opens the form with the code filled in, and signs in only when
+the person presses Sign in, so a mail scanner that opens links can't use it.
+
+An address with an email account gets a code. While `signup.openSignUp` is on, so does a new address
+that `signup.mayCreateAccount` allows, and the code makes the account. Everyone else gets no email,
+and the page says the same either way.
+
+## One account per address
+
+A GitHub or OIDC sign-in whose provider has verified the email address signs in to the email
+account (provider `local`) with that address, instead of making a second account. GitHub sign-in
+asks for the `user:email` scope to read the verified primary address. A GitHub or OIDC account that
+already exists on the server keeps signing in to itself.
+
 ## Email
 
 `mailer.send(to, mail)` sends one email. `mail` has a `kind` (`invite`, `reset`, `signup`,
-`account-exists`), a `subject`, a plain `text` ready to send and the `link` in it, so a mailer can
-send the text as it is or use its own templates. With a mailer:
+`account-exists`, `code`), a `subject`, a plain `text` ready to send and the `link` in it, so a mailer can
+send the text as it is or use its own templates. A `code` email also has the `code` itself. With a
+mailer:
 
 - invites and admins' reset links are emailed, and the People screen says so, with the link to copy
   in case it doesn't arrive;
 - the sign-in page has "Forgot your password?", which emails a reset link if the address has an
   email and password account, and says the same either way;
-- at most three emails an hour go to one address from the sign-up and forgot-password forms.
+- at most three emails an hour go to one address from the sign-up, forgot-password and sign-in
+  code forms.
 
 A failed send is logged and the screen falls back to the link to copy.
 

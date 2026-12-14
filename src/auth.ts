@@ -306,7 +306,8 @@ export class Auth {
       u.searchParams.set("client_id", gh.clientId);
       u.searchParams.set("redirect_uri", this.redirectUri("github"));
       // read:org lets us confirm org membership even when it's private.
-      if (gh.orgs.length) u.searchParams.set("scope", "read:org");
+      // user:email: the verified address, so someone with an email account here signs in to that same account.
+      u.searchParams.set("scope", gh.orgs.length ? "read:org user:email" : "user:email");
       u.searchParams.set("state", this.saveState(c, "github", next));
       u.searchParams.set("allow_signup", "false");
       return c.redirect(u.toString());
@@ -334,6 +335,13 @@ export class Auth {
     if (!st) return { error: "The sign-in link expired. Try again." };
     const got = p === "github" ? await this.githubIdentity(st.code) : await this.oidcIdentity(st.code, st.verifier);
     if ("error" in got) return got;
+    // The provider vouches for the address, and an email account here has it: that account is this person's.
+    const same = await this.emailAccount(got);
+    if (same) {
+      if (this.cfg.workspaces === "one" && (await this.workspaces.removedEverywhere(same.id))) return { error: REMOVED };
+      await this.createSession(c, same.id);
+      return { user: same, next: st.next };
+    }
     if (got.refused) {
       const why = await this.signUpRule(got.identity, got.emailVerified, got.refused);
       if (why) return { error: why };
@@ -348,6 +356,24 @@ export class Auth {
     if (this.cfg.workspaces === "one" && (await this.workspaces.removedEverywhere(user.id))) return { error: REMOVED };
     await this.createSession(c, user.id);
     return { user, next: st.next };
+  }
+
+  /**
+   * The email account (provider local) for a GitHub or OIDC sign-in whose provider verified the address, when that
+   * sign-in has no account of its own yet. One person, one account, whichever way they sign in.
+   */
+  private async emailAccount(got: Checked): Promise<User | null> {
+    const email = got.identity.email?.trim().toLowerCase();
+    if (!got.emailVerified || !email) return null;
+    // any-workspace: accounts are global.
+    const [own] = await this.db`select 1 from users where provider = ${got.identity.provider} and subject = ${got.identity.subject}`;
+    if (own) return null;
+    // any-workspace: accounts are global.
+    const [u] = await this.db`
+      update users set last_login_at = now(), avatar_url = coalesce(avatar_url, ${got.identity.avatar_url}), name = coalesce(name, ${got.identity.name})
+      where provider = 'local' and subject = ${email}
+      returning id, login, name, avatar_url, provider, email, role`;
+    return u ? this.withAdmin(u as UserRow) : null;
   }
 
   // ---- GitHub ----
@@ -380,7 +406,11 @@ export class Auth {
       const mem = memRes.ok ? ((await memRes.json()) as { state?: string }) : {};
       allowed = mem.state === "active";
     }
-    const identity: Identity = { provider: "github", subject: String(me.id), login: me.login, name: me.name, avatar_url: me.avatar_url };
+    // The primary address, when GitHub has verified it (needs the user:email scope; older sign-ins may lack it).
+    const emailsRes = await api("/user/emails").catch(() => null);
+    const emails = emailsRes?.ok ? ((await emailsRes.json().catch(() => [])) as { email: string; primary: boolean; verified: boolean }[]) : [];
+    const primary = Array.isArray(emails) ? emails.find((e) => e.primary && e.verified) : undefined;
+    const identity: Identity = { provider: "github", subject: String(me.id), login: me.login, name: me.name, avatar_url: me.avatar_url, email: primary?.email ?? null };
     let refused: string | null = null;
     if (!allowed) {
       const orgs = gh.orgs.join(" or ");
@@ -388,7 +418,7 @@ export class Auth {
         ? `The GitHub account ${me.login} isn't on this site's list of people who can sign in.`
         : `Only members of the ${orgs} GitHub org${gh.orgs.length > 1 ? "s" : ""} can sign in. If you are a member, grant this app access to ${orgs} on GitHub's sign-in screen, or ask an org owner to approve it.`;
     }
-    return { identity, refused, emailVerified: false };
+    return { identity, refused, emailVerified: !!primary };
   }
 
   // ---- OIDC ----

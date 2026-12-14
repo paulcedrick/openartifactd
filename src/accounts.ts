@@ -63,6 +63,9 @@ const MAIL_WINDOW_MS = 60 * 60_000;
 /** Failed sign-ins for one email within the window before it has to wait. */
 const SIGN_IN_TRIES = 10;
 const SIGN_IN_WINDOW_MS = 15 * 60_000;
+/** An emailed sign-in code: six digits, good for ten minutes and five wrong tries. */
+const CODE_MINUTES = 10;
+const CODE_TRIES = 5;
 // OWASP's minimum for argon2id: 19 MiB, 2 passes. Kept small so a burst of sign-ins can't take much memory.
 const HASH = { algorithm: "argon2id", memoryCost: 19456, timeCost: 2 } as const;
 /** Checked against when the email is unknown, so a wrong email takes as long as a wrong password. */
@@ -395,6 +398,92 @@ export class Accounts {
     this.seam.emit({ type: "account.created", userId: Number(user.id), email: l.email, provider: "local" });
     if (one) this.seam.emit({ type: "member.added", ws: FIRST_WORKSPACE, userId: Number(user.id), role: "member" });
     return this.auth.withAdmin(user);
+  }
+
+  // ---------- with a mailer and the extension's say-so: codes sent by email ----------
+
+  /** Whether the sign-in page offers "Email me a code". */
+  emailCodesOn(): boolean {
+    return this.seam.emailCodes(this.cfg.localAccounts);
+  }
+
+  /**
+   * Emails a sign-in code to an address that has an email account, or that may make one (sign-up open and the
+   * extension agrees). Says nothing either way, so the form can't tell anyone which addresses have accounts.
+   */
+  async sendCode(emailIn: string): Promise<void> {
+    if (!this.emailCodesOn()) throw new AccountError("Sign-in codes aren't on for this server.");
+    const email = normalEmail(emailIn);
+    if (!isEmail(email)) throw new AccountError("Enter an email address, like you@example.com.");
+    // any-workspace: accounts are global.
+    const [u] = await this.db`select 1 from users where provider = 'local' and subject = ${email}`;
+    if (!u && !(this.signUpOpen() && (await this.seam.mayCreateAccount({ provider: "local", login: email, name: null, email, emailVerified: false }))?.ok)) return;
+    if (!this.mayMail(email)) return;
+    const code = String(crypto.getRandomValues(new Uint32Array(1))[0]! % 1_000_000).padStart(6, "0");
+    // any-workspace: a code is for an account, which comes before any workspace; a new one replaces the old.
+    await this.db`
+      insert into sign_in_codes (email, code_hash, expires_at) values (${email}, ${sha256(code)}, now() + make_interval(mins => ${CODE_MINUTES}))
+      on conflict (email) do update set code_hash = excluded.code_hash, tries = 0, created_at = now(), expires_at = excluded.expires_at`;
+    const link = `${this.cfg.appUrl}/auth/code?email=${encodeURIComponent(email)}&code=${code}`;
+    await this.seam.mail(email, {
+      kind: "code",
+      subject: `${code} is your ${this.cfg.siteName} sign-in code`,
+      text: `Your sign-in code for ${this.cfg.siteName} is ${code}. Type it on the sign-in page, or open this link:\n${link}\n\nIt works once, for ${CODE_MINUTES} minutes. If you didn't ask for it, ignore this email.`,
+      link,
+      code,
+    });
+  }
+
+  /**
+   * Signs in with an emailed code. For an address with no account yet (sign-up open), the code makes the account,
+   * after asking the extension again now that the address is proven.
+   */
+  async signInWithCode(emailIn: string, codeIn: string): Promise<User> {
+    if (!this.emailCodesOn()) throw new AccountError("Sign-in codes aren't on for this server.");
+    const email = normalEmail(emailIn);
+    const code = codeIn.replace(/\s+/g, "");
+    const wrong = "That code is wrong or expired. Check the latest email, or ask for a new code.";
+    // any-workspace: codes are for accounts, which are global. One statement counts the try and checks the code, so
+    // two tries at once can't both get past the limit.
+    const [c] = await this.db`
+      update sign_in_codes set tries = tries + 1 where email = ${email} and expires_at > now() and tries < ${CODE_TRIES}
+      returning code_hash, tries`;
+    if (!c) throw new AccountError(wrong);
+    const given = Buffer.from(sha256(code));
+    if (!/^\d{6}$/.test(code) || !timingSafeEqual(given, Buffer.from(c.code_hash as string))) {
+      if (Number(c.tries) >= CODE_TRIES) throw new AccountError("Too many wrong codes. Ask for a new one.");
+      throw new AccountError(wrong);
+    }
+    // any-workspace: used once.
+    const used = await this.db`delete from sign_in_codes where email = ${email} and code_hash = ${c.code_hash} returning email`;
+    if (!used.length) throw new AccountError(wrong);
+    // any-workspace: accounts are global; which workspace they work in is the session's business.
+    const [row] = await this.db`select id, login, name, avatar_url, provider, email, role from users where provider = 'local' and subject = ${email}`;
+    if (row) {
+      if (this.cfg.workspaces === "one" && (await this.auth.workspaces.removedEverywhere(Number(row.id)))) throw new AccountError(REMOVED);
+      await this.db`update users set last_login_at = now() where id = ${row.id}`;
+      return this.auth.withAdmin(row as UserRow);
+    }
+    if (!this.signUpOpen()) throw new AccountError("Sign-up isn't open on this server. Ask an admin for an invite.");
+    const d = (await this.seam.mayCreateAccount({ provider: "local", login: email, name: null, email, emailVerified: true }))!;
+    if (!d.ok) throw new AccountError(d.reason);
+    const one = this.cfg.workspaces === "one";
+    if (one) await this.seam.check(FIRST_WORKSPACE, { kind: "member.add" });
+    const user = await this.db.in(FIRST_WORKSPACE).begin(async (tx) => {
+      const [u] = await tx`
+        insert into users (provider, subject, login, name, email) values ('local', ${email}, ${email}, null, ${email})
+        on conflict (provider, subject) do update set last_login_at = now()
+        returning id, login, name, avatar_url, provider, email, role, (xmax = 0) as made`;
+      if (one && u.made) await tx`insert into memberships (workspace_id, user_id) values (${FIRST_WORKSPACE}, ${u.id})`;
+      return u as UserRow & { made: boolean };
+    });
+    if (user.made) {
+      this.empty = false;
+      this.seam.emit({ type: "account.created", userId: Number(user.id), email, provider: "local" });
+      if (one) this.seam.emit({ type: "member.added", ws: FIRST_WORKSPACE, userId: Number(user.id), role: "member" });
+    }
+    const { made: _, ...rest } = user;
+    return this.auth.withAdmin(rest);
   }
 
   private async makeResetLink(ws: WorkspaceId, userId: number, email: string, by: User | null) {

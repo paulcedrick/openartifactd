@@ -207,7 +207,7 @@ export function createApp(
 
   /** Forms that sign someone in or make an account. They come before any session, so they get their own check. */
   const accountForm = (path: string) =>
-    path === "/setup" || path === "/auth/password" || path === "/forgot" || path === "/signup" || path.startsWith("/invite/") || path.startsWith("/reset/") || path.startsWith("/signup/");
+    path === "/setup" || path === "/auth/password" || path === "/auth/code" || path === "/auth/code/verify" || path === "/forgot" || path === "/signup" || path.startsWith("/invite/") || path.startsWith("/reset/") || path.startsWith("/signup/");
   app.use("*", async (c, next) => {
     // Cookies only count for the app's own pages and for navigations. A request a page on another host sent in the
     // background (same-site included, e.g. from a sibling subdomain) gets no session, whatever the browser attached.
@@ -247,9 +247,11 @@ export function createApp(
     if (loginError) deleteCookie(c, LOGIN_ERROR, { path: "/login" });
     return toUi(c, loginError ? { loginError } : {}, loginError ? 403 : undefined);
   });
-  app.get("/auth/:provider", (c) => {
+  app.get("/auth/:provider", async (c, next) => {
     const p = c.req.param("provider");
-    return isProvider(p) ? auth.start(c, p, c.req.query("next") ?? "/") : c.notFound();
+    if (p === "code") return next(); // the emailed-code form, below
+    if (!isProvider(p)) return c.notFound();
+    return auth.start(c, p, c.req.query("next") ?? "/");
   });
   app.get("/auth/:provider/callback", async (c) => {
     const p = c.req.param("provider");
@@ -287,6 +289,43 @@ export function createApp(
       return c.redirect(next);
     } catch (e) {
       if (e instanceof AccountError) return loginError(c, e.message, next);
+      throw e;
+    }
+  });
+
+  // Sign-in codes sent by email, when the extension turns them on: the email, then the code. The email's link opens the
+  // form with the code filled in; only pressing Sign in uses it, so a mail scanner opening links can't.
+  app.post("/auth/code", async (c) => {
+    if (!accounts.emailCodesOn()) return c.notFound();
+    const f = await form(c);
+    const next = safeNext(f.next ?? c.req.query("next"));
+    const email = (f.email ?? "").trim();
+    try {
+      await accounts.sendCode(email);
+      return accountPage(c, { page: "code", email: email.toLowerCase(), next, sent: true });
+    } catch (e) {
+      if (e instanceof AccountError) return loginError(c, e.message, next);
+      throw e;
+    }
+  });
+  app.get("/auth/code", async (c) => {
+    if (!accounts.emailCodesOn()) return c.notFound();
+    const email = (c.req.query("email") ?? "").trim().toLowerCase();
+    if (!email) return c.redirect("/login");
+    const code = /^\d{6}$/.test(c.req.query("code") ?? "") ? c.req.query("code") : undefined;
+    return accountPage(c, { page: "code", email, code, next: safeNext(c.req.query("next")) });
+  });
+  app.post("/auth/code/verify", async (c) => {
+    if (!accounts.emailCodesOn()) return c.notFound();
+    const f = await form(c);
+    const next = safeNext(f.next);
+    const email = (f.email ?? "").trim().toLowerCase();
+    try {
+      const user = await accounts.signInWithCode(email, f.code ?? "");
+      await auth.createSession(c, user.id);
+      return c.redirect(next);
+    } catch (e) {
+      if (e instanceof AccountError || isLimitError(e)) return accountPage(c, { page: "code", email, next, error: (e as Error).message }, 400);
       throw e;
     }
   });
