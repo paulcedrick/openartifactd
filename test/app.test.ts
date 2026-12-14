@@ -3,6 +3,19 @@ import { loadMigrations } from "../src/migrate.ts";
 import { contentHost, json, setup } from "./helpers.ts";
 import { FIRST_WORKSPACE as W1 } from "../src/workspaces.ts";
 
+describe("app icons", () => {
+  test("pages link a phone icon that the server serves as a PNG file", async () => {
+    // Served from the build, as in production. An icon inlined as a data URL is ignored by some phones.
+    const { req } = await setup({}, { clientDir: new URL("../dist/client/", import.meta.url) });
+    const html = await (await req("/login")).text();
+    const href = html.match(/<link rel="apple-touch-icon" href="([^"]+)"/)?.[1];
+    expect(href).toStartWith("/assets/");
+    const icon = await req(href!);
+    expect(icon.status).toBe(200);
+    expect([...new Uint8Array(await icon.arrayBuffer()).slice(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+  });
+});
+
 const PAGE = `<!doctype html><title>Q1 infra plan</title><link rel="stylesheet" href="assets/app.css"><h1>Plan</h1><p>Move backups to week 2.</p>`;
 
 describe("publish API", () => {

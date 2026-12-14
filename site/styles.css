@@ -46,10 +46,13 @@ p { margin: 0; }
 .muted { color: var(--muted); }
 
 /* Brand */
-.brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; letter-spacing: -.01em; color: inherit; text-decoration: none; }
-.mark { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; background: var(--primary); color: var(--primary-ink); flex: none; }
-.mark svg { width: 14px; height: 14px; }
-.on-pine .mark { background: var(--mint); color: var(--mint-ink); }
+/* The logo: a lowercase a and a block cursor (docs/brand), with the name in Plex Mono. */
+.brand { display: inline-flex; align-items: center; gap: 11px; font: 500 17px/1 var(--mono); letter-spacing: -.02em; color: inherit; text-decoration: none; }
+.mark { height: 16px; width: auto; flex: none; fill: currentColor; }
+.mark .cursor { fill: var(--primary); }
+.on-pine .mark .cursor { fill: var(--mint); }
+@keyframes blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) { .nav .mark .cursor { animation: blink 1.1s steps(1) 4; } }
 
 /* Nav */
 .nav { position: sticky; top: 0; z-index: 10; background: color-mix(in oklab, var(--bg) 90%, transparent); backdrop-filter: saturate(1.4) blur(10px); -webkit-backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--border); }

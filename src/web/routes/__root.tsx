@@ -5,9 +5,11 @@ import Message from "@/pages/message";
 import { THEME_SCRIPT } from "@/lib/theme";
 import { shellData } from "@/server/data";
 import css from "../app.css?url";
+import appleIcon from "../apple-touch-icon.png?no-inline";
 
+// The logo on its pine tile (docs/brand/icon.svg). Phones get the PNG.
 const FAVICON =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b5d55'/%3E%3Cpath d='M10 24V8h7a5 5 0 010 10h-7' stroke='white' stroke-width='3.2' fill='none'/%3E%3C/svg%3E";
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f2622'/%3E%3Cg transform='translate(16 16) scale(.84) translate(-16.25 -16)'%3E%3Cpath fill-rule='evenodd' fill='%23ffffff' d='M11 8.3a7.7 7.7 0 1 0 0 15.4a7.7 7.7 0 1 0 0-15.4zm0 3.4a4.3 4.3 0 1 1 0 8.6a4.3 4.3 0 1 1 0-8.6z'/%3E%3Crect x='15.3' y='8.3' width='3.4' height='15.4' fill='%23ffffff'/%3E%3Crect x='20.6' y='8.3' width='8.6' height='15.4' fill='%232aa898'/%3E%3C/g%3E%3C/svg%3E";
 
 export const Route = createRootRoute({
   // Who is signed in, for the not-found and error screens. Each page loads its own copy with the rest of its data.
@@ -18,6 +20,7 @@ export const Route = createRootRoute({
     links: [
       { rel: "stylesheet", href: css },
       { rel: "icon", href: FAVICON },
+      { rel: "apple-touch-icon", href: appleIcon },
     ],
     // Runs before paint, so a dark page never flashes white.
     scripts: [{ children: THEME_SCRIPT }],

@@ -43,7 +43,7 @@ export function AuthFrame({ shell, children }: { shell: Shell; children: React.R
     <AppShell shell={shell} active={null} bare>
       <div className="grid min-h-svh place-items-center bg-well px-4 py-10">
         <main className="flex w-full max-w-[400px] flex-col gap-5 rounded-lg border bg-card p-7 shadow-sm">
-          <Logo className="size-8 rounded-md bg-primary text-primary-foreground" />
+          <Logo className="h-5 self-start" blink />
           {children}
           {(shell.site.terms || shell.site.privacy) && (
             <p className="flex gap-4 text-xs text-muted-foreground">

@@ -163,6 +163,17 @@
   }
 }
 
+/* The logo's cursor blinks a few times on the sign-in pages, then stays. */
+@keyframes oa-blink {
+  50% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .oa-blink {
+    animation: oa-blink 1.1s steps(1) 4;
+  }
+}
 /* The bar at the top while the next page loads (routes/__root.tsx). */
 @keyframes oa-pending {
   from { transform: translateX(-100%); }
