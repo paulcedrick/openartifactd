@@ -83,7 +83,7 @@ export default function Keys({ shell, keys }: KeysProps) {
       name: "Antigravity",
       // The plugin asks for the address when it's turned on, so the install command is the same for every server.
       intro: `Install the openartifactd plugin with the Antigravity CLI; the Antigravity app and IDE list it too. Turn it on (Customizations → Installed, or /plugin in the CLI) and enter your MCP address, ${app}/mcp. Then press Authenticate (in the CLI: /mcp, pick the server), press Allow here, and paste the code Google's page shows back into Antigravity. No key needed. The plugin brings the publish, edit, doc and slides skills too.`,
-      code: "agy plugin install https://github.com/paulcedrick/openartifactd/tree/main/plugins/openartifactd",
+      code: "agy plugin install \\\n  https://github.com/paulcedrick/openartifactd/tree/main/plugins/openartifactd",
       more: [
         {
           title: "The MCP server only, without the skills",
