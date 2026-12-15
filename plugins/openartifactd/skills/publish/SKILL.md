@@ -15,7 +15,7 @@ You need the openartifactd MCP server. Its tools end in `start_upload`, `read_ar
 `list_artifacts`, `get_artifact` and `publish_artifact` (for example
 `mcp__artifacts__start_upload`). If none of these tools exist, stop and tell the user to
 connect it: see "Connect it" in
-https://github.com/paulcedrick/openartifactd/tree/main/plugins/claude-code
+https://github.com/paulcedrick/openartifactd/tree/main/plugins/openartifactd
 
 ## Steps
 

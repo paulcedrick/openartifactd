@@ -1,0 +1,18 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "openartifactd",
+  "displayName": "openartifactd",
+  "version": "0.6.0",
+  "description": "Publish, read and edit pages, write docs with people, and make slide decks on your openartifactd server",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Publish this as a page on openartifactd",
+    "Write a doc on openartifactd that the team can edit",
+    "Make a slide deck on openartifactd"
+  ],
+  "author": { "name": "openartifactd", "url": "https://github.com/paulcedrick/openartifactd" },
+  "homepage": "https://github.com/paulcedrick/openartifactd",
+  "repository": "https://github.com/paulcedrick/openartifactd",
+  "license": "Elastic-2.0",
+  "keywords": ["artifacts", "publishing", "html", "docs", "slides"]
+}

@@ -79,6 +79,26 @@ export default function Keys({ shell, keys }: KeysProps) {
       code: `${app}/mcp`,
     },
     {
+      id: "antigravity",
+      name: "Antigravity",
+      // The plugin asks for the address when it's turned on, so the install command is the same for every server.
+      intro: `Install the openartifactd plugin with the Antigravity CLI; the Antigravity app and IDE list it too. Turn it on (Customizations → Installed, or /plugin in the CLI) and enter your MCP address, ${app}/mcp. Then press Authenticate (in the CLI: /mcp, pick the server), press Allow here, and paste the code Google's page shows back into Antigravity. No key needed. The plugin brings the publish, edit, doc and slides skills too.`,
+      code: "agy plugin install \\\n  https://github.com/paulcedrick/openartifactd/tree/main/plugins/openartifactd",
+      more: [
+        {
+          title: "The MCP server only, without the skills",
+          text: "This adds the server to ~/.gemini/config/mcp_config.json, which the Antigravity app, IDE and CLI all read. Sign in the same way: Authenticate, Allow, paste the code.",
+          code: `agy mcp add artifacts ${app}/mcp`,
+        },
+        {
+          title: "With an API key instead",
+          open: !!created,
+          text: `For an Antigravity that can't sign in. Create a key above. ${fill} Antigravity saves the key in ~/.gemini/config/mcp_config.json.`,
+          code: `agy mcp add --header "Authorization: Bearer ${key}" artifacts ${app}/mcp`,
+        },
+      ],
+    },
+    {
       id: "codex",
       name: "Codex",
       intro: "Add this to ~/.codex/config.toml, then run codex mcp login artifacts once. Your browser opens here; press Allow. On a machine without a browser, add --no-browser and paste the address you land on back into the terminal.",
