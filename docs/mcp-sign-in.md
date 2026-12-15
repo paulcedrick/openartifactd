@@ -3,7 +3,7 @@
 MCP clients can connect to `<APP_URL>/mcp` by signing in through the browser, with no API key to create, paste
 or keep in an environment variable. The app is its own OAuth 2.1 authorization server for its MCP endpoint, as
 the MCP authorization spec describes, so clients that support it (Claude Code, and others such as claude.ai custom
-connectors, Cursor and VS Code) find everything from the URL alone.
+connectors, Antigravity, Cursor and VS Code) find everything from the URL alone.
 
 ## Connecting Claude Code
 
@@ -19,6 +19,13 @@ On a machine with no browser (SSH, a cloud VM, a container), `claude mcp login a
 instead. Open it on any computer, sign in and press Allow. The browser then fails to load a `localhost` page;
 copy that page's full address from the address bar and paste it back into the prompt. `--no-browser` forces
 this mode.
+
+## Connecting Google Antigravity
+
+Install the plugin, which brings the MCP server and the skills, then turn it on and enter `<APP_URL>/mcp`
+([steps](../plugins/openartifactd/README.md#antigravity)). Antigravity registers itself as "Google Antigravity" with
+the redirect URI `https://antigravity.google/oauth-callback`. After you press Allow, Google's page shows the code;
+paste it into Antigravity, which swaps it for tokens and refreshes them itself.
 
 ## Agents
 

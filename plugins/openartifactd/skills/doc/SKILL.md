@@ -15,7 +15,7 @@ typing at the same moment. Use a doc for writing people will keep working on; us
 You need the openartifactd MCP server. Its doc tools end in `create_doc`, `read_doc` and
 `edit_doc` (for example `mcp__artifacts__create_doc`). If they don't exist, stop and tell the
 user to connect it: see "Connect it" in
-https://github.com/paulcedrick/openartifactd/tree/main/plugins/claude-code
+https://github.com/paulcedrick/openartifactd/tree/main/plugins/openartifactd
 
 ## A new doc
 

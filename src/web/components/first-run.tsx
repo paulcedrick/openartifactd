@@ -25,7 +25,7 @@ export function FirstRun({ appUrl }: { appUrl: string }) {
           <Step n={2} title="Sign in">
             <span className="text-muted-foreground">
               In Claude Code, type <code className="font-mono text-[13px] text-foreground">/mcp</code>, pick artifacts and choose Authenticate, then press Allow in the browser. Using
-              claude.ai, Codex, OpenCode or an API key? The API keys page has those setups.
+              claude.ai, Antigravity, Codex, OpenCode or an API key? The API keys page has those setups.
             </span>
             <Link to="/settings/keys" className={cn(buttonVariants({ variant: "outline" }), "mt-2 self-start")}>
               API keys page

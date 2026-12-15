@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "artifacts": {
+      "serverUrl": "${OPENARTIFACTD_MCP_URL}",
+      "variables": [
+        {
+          "name": "OPENARTIFACTD_MCP_URL",
+          "title": "Your openartifactd MCP address",
+          "description": "Your server's address followed by /mcp, for example https://artifacts.example.com/mcp. You sign in on the next step, so no key is needed.",
+          "link": "https://github.com/paulcedrick/openartifactd/tree/main/plugins/openartifactd#antigravity"
+        }
+      ]
+    }
+  }
+}
