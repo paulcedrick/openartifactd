@@ -5,7 +5,7 @@
   "plugins": [
     {
       "name": "openartifactd",
-      "source": "./plugins/claude-code",
+      "source": "./plugins/openartifactd",
       "description": "Publish, read and edit pages, write docs with people, and make slide decks on your openartifactd server"
     }
   ]

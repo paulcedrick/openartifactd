@@ -7,7 +7,7 @@ description: Read or change a page already published on the user's openartifactd
 
 Uses the openartifactd MCP tools (names ending in `read_artifact`, `start_upload`,
 `list_artifacts`). If they're missing, tell the user to connect the server: see "Connect it"
-in https://github.com/paulcedrick/openartifactd/tree/main/plugins/claude-code
+in https://github.com/paulcedrick/openartifactd/tree/main/plugins/openartifactd
 
 ## Find the artifact
 

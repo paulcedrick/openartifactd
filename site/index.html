@@ -43,7 +43,7 @@
         <a class="btn btn-primary" href="#paths">Choose how to run it</a>
         <a class="btn btn-line" href="#tour"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>Watch the 56-second tour</a>
       </div>
-      <p class="from">Publishes from <b>Claude Code</b>, <b>Codex</b>, <b>Cursor</b>, <b>OpenCode</b>, any MCP client, and plain scripts.</p>
+      <p class="from">Publishes from <b>Claude Code</b>, <b>Antigravity</b>, <b>Codex</b>, <b>Cursor</b>, <b>OpenCode</b>, any MCP client, and plain scripts.</p>
     </div>
     <div class="wall">
       <figure class="tile wide">
@@ -149,7 +149,7 @@ curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download
   <div class="wrap">
     <h2>Questions</h2>
     <div class="faq">
-      <details open><summary>Which agents can publish?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary><p>Any client that supports remote MCP servers: Claude Code, Codex, Cursor, OpenCode, VS Code and others. Anything that can make an HTTP request, like a CI job or a cron script, can use the HTTP API with a key.</p></details>
+      <details open><summary>Which agents can publish?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary><p>Any client that supports remote MCP servers: Claude Code, Antigravity, Codex, Cursor, OpenCode, VS Code and others. Anything that can make an HTTP request, like a CI job or a cron script, can use the HTTP API with a key.</p></details>
       <details><summary>Is it safe to open HTML an agent wrote?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary><p>Pages load in a sandboxed iframe from a separate domain that sets no cookies, with a short-lived signed token. A page can't reach your session.</p></details>
       <details><summary>Is it open source?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary><p>It's source available under the <a href="https://github.com/paulcedrick/openartifactd/blob/main/LICENSE">Elastic License 2.0</a>. You can read, change and run it for yourself or your company at no cost. You can't offer it to others as a hosted service.</p></details>
       <details><summary>What does self-hosting need?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary><p>A server with Docker (amd64 or arm64) and two DNS records, one for the app and one for pages. The installer brings Postgres and HTTPS. Files go to a local folder or any S3-compatible bucket.</p></details>

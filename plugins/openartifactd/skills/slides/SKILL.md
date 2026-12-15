@@ -16,7 +16,7 @@ people read on their own, and `/openartifactd:doc` for writing they will keep ed
 You need the openartifactd MCP server. Its deck tools end in `create_deck`, `read_deck` and
 `edit_deck` (for example `mcp__artifacts__create_deck`). If they don't exist, stop and tell the
 user to connect it: see "Connect it" in
-https://github.com/paulcedrick/openartifactd/tree/main/plugins/claude-code
+https://github.com/paulcedrick/openartifactd/tree/main/plugins/openartifactd
 
 ## A new deck
 

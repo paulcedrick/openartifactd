@@ -154,6 +154,19 @@ url = "https://artifacts.example.com/mcp"
 { "mcp": { "artifacts": { "type": "remote", "url": "https://artifacts.example.com/mcp" } } }
 ```
 
+**Google Antigravity:** install the openartifactd plugin, which brings the MCP server and the
+skills below:
+
+```bash
+agy plugin install https://github.com/paulcedrick/openartifactd/tree/main/plugins/openartifactd
+```
+
+Turn it on (Customizations → Installed in the app, `/plugin` in the CLI) and enter your MCP
+address, `https://artifacts.example.com/mcp`. Then press Authenticate (in the CLI: `/mcp`, pick
+the server, Authenticate), press Allow on your server, and paste the code Google's page shows
+back into Antigravity. For the server alone, run `agy mcp add artifacts
+https://artifacts.example.com/mcp` and sign in the same way.
+
 ### With an API key
 
 For scripts, CI and clients without MCP sign-in, create a key at `<APP_URL>/settings/keys`,
@@ -199,8 +212,8 @@ commit a `.mcp.json` like this to the repository (it holds no key):
 }
 ```
 
-The [Claude Code plugin](plugins/claude-code/) adds `publish` and `edit` skills that teach
-Claude the upload-with-curl workflow:
+The [plugin](plugins/openartifactd/) adds `publish`, `edit`, `doc` and `slides` skills that teach
+the agent the upload-with-curl workflow. In Claude Code:
 
 ```bash
 claude plugin marketplace add paulcedrick/openartifactd
