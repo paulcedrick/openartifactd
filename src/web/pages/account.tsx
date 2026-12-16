@@ -24,6 +24,7 @@ export default function Account({ shell, account, providers, devLogin }: Account
   if (account.page === "forgot") return <Forgot shell={shell} account={account} />;
   if (account.page === "signup") return <SignUp shell={shell} account={account} providers={providers} />;
   if (account.page === "finish-signup") return <FinishSignUp shell={shell} account={account} />;
+  if (account.page === "code") return <EnterCode shell={shell} account={account} />;
   return <FromLink shell={shell} account={account} />;
 }
 
@@ -41,6 +42,50 @@ function Sent({ shell, title, email, children }: { shell: Shell; title: string; 
       <Link to="/login" className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-11")}>
         Back to sign-in
       </Link>
+    </AuthFrame>
+  );
+}
+
+/** Typing in an emailed sign-in code. Reached after asking for one, or from the email's link with the code filled in. */
+function EnterCode({ shell, account }: { shell: Shell; account: Extract<AccountPage, { page: "code" }> }) {
+  return (
+    <AuthFrame shell={shell}>
+      <div>
+        <h1 className="text-xl font-semibold tracking-[-0.01em]">{account.sent ? "Check your email" : "Enter your sign-in code"}</h1>
+        <p className="mt-1.5 text-muted-foreground">
+          {account.sent ? (
+            <>
+              If <span className="font-medium text-foreground">{account.email}</span> can sign in here, a six-digit code is on its way. It works for 10 minutes.
+            </>
+          ) : (
+            <>
+              For <span className="font-medium text-foreground">{account.email}</span>.
+            </>
+          )}
+        </p>
+      </div>
+      <FormError error={account.error} />
+      <form method="post" action="/auth/code/verify" className="flex flex-col gap-3">
+        <input type="hidden" name="email" value={account.email} />
+        <input type="hidden" name="next" value={account.next} />
+        <Field label="Code" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]*" maxLength={7} defaultValue={account.code} required autoFocus className="h-12 text-center font-mono text-2xl tracking-[0.4em]" />
+        <Button type="submit" size="lg" className="mt-1 h-11 text-[15px]">
+          Sign in
+        </Button>
+      </form>
+      <form method="post" action="/auth/code" className="text-xs text-muted-foreground">
+        <input type="hidden" name="email" value={account.email} />
+        <input type="hidden" name="next" value={account.next} />
+        No email?{" "}
+        <button type="submit" className="font-medium text-primary underline-offset-4 hover:underline">
+          Send a new code
+        </button>{" "}
+        or{" "}
+        <Link to="/login" className="font-medium text-primary underline-offset-4 hover:underline">
+          use another address
+        </Link>
+        .
+      </form>
     </AuthFrame>
   );
 }

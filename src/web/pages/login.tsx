@@ -22,6 +22,8 @@ export type LoginProps = {
   forgot?: boolean;
   /** Sign-up is open (the server's extension): a link to it. */
   signUp?: boolean;
+  /** The extension turned on sign-in codes sent by email: the email form comes first, passwords behind a toggle. */
+  emailCode?: boolean;
 };
 
 const GITHUB = (
@@ -105,8 +107,25 @@ export function ProviderButtons({ providers, q }: { providers: LoginProps["provi
   ));
 }
 
-export default function Login({ shell, error, next, providers, access, devLogin, password, setup, forgot, signUp }: LoginProps) {
+export default function Login({ shell, error, next, providers, access, devLogin, password, setup, forgot, signUp, emailCode }: LoginProps) {
   const q = next !== "/" ? `?next=${encodeURIComponent(next)}` : "";
+  const passwordForm = (
+    <form method="post" action="/auth/password" className="flex flex-col gap-3">
+      <input type="hidden" name="next" value={next} />
+      <Field label="Email" name="email" type="email" autoComplete="username" required />
+      <Field label="Password" name="password" type="password" autoComplete="current-password" required />
+      <Button type="submit" size="lg" className="mt-1 h-11 text-[15px]">
+        Sign in
+      </Button>
+      {forgot ? (
+        <a href="/forgot" className="text-xs font-medium text-primary underline-offset-4 hover:underline">
+          Forgot your password?
+        </a>
+      ) : (
+        <p className="text-xs text-muted-foreground">Forgot your password? Ask an admin for a reset link.</p>
+      )}
+    </form>
+  );
   return (
     <AuthFrame shell={shell}>
       <div>
@@ -116,25 +135,30 @@ export default function Login({ shell, error, next, providers, access, devLogin,
       <FormError error={error} />
       <div className="flex flex-col gap-2.5">
         <ProviderButtons providers={providers} q={q} />
-        {password && (
+        {emailCode ? (
           <>
             {providers.length > 0 && <Or />}
-            <form method="post" action="/auth/password" className="flex flex-col gap-3">
+            <form method="post" action="/auth/code" className="flex flex-col gap-3">
               <input type="hidden" name="next" value={next} />
-              <Field label="Email" name="email" type="email" autoComplete="username" required />
-              <Field label="Password" name="password" type="password" autoComplete="current-password" required />
+              <Field label="Email" name="email" type="email" autoComplete="email" required hint={signUp ? "New here? The code makes your account." : undefined} />
               <Button type="submit" size="lg" className="mt-1 h-11 text-[15px]">
-                Sign in
+                Email me a sign-in code
               </Button>
-              {forgot ? (
-                <a href="/forgot" className="text-xs font-medium text-primary underline-offset-4 hover:underline">
-                  Forgot your password?
-                </a>
-              ) : (
-                <p className="text-xs text-muted-foreground">Forgot your password? Ask an admin for a reset link.</p>
-              )}
             </form>
+            {password && (
+              <details className="group text-sm">
+                <summary className="cursor-pointer text-xs font-medium text-primary underline-offset-4 hover:underline">Sign in with a password instead</summary>
+                <div className="mt-3">{passwordForm}</div>
+              </details>
+            )}
           </>
+        ) : (
+          password && (
+            <>
+              {providers.length > 0 && <Or />}
+              {passwordForm}
+            </>
+          )
         )}
         {setup && (
           <p className="text-sm text-muted-foreground">
@@ -145,7 +169,7 @@ export default function Login({ shell, error, next, providers, access, devLogin,
             .
           </p>
         )}
-        {signUp && (
+        {signUp && !emailCode && (
           <p className="text-sm text-muted-foreground">
             New here?{" "}
             <a href="/signup" className="font-medium text-primary underline-offset-4 hover:underline">

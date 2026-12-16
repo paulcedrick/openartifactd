@@ -575,6 +575,7 @@ export const loginData = createServerFn({ method: "GET" })
       error: context.loginError,
       forgot: context.svc.accounts.canSendResets(),
       signUp: context.svc.accounts.signUpOpen(),
+      emailCode: context.svc.accounts.emailCodesOn(),
     };
   });
 

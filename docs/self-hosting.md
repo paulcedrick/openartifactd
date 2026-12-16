@@ -205,6 +205,10 @@ may sign in:
   apps, an org owner approves the app once.
 - `GITHUB_USERS=alice,bob`: these logins, org or not. Enough for a personal server.
 
+The app also asks for the `user:email` scope. When GitHub has verified someone's primary address and
+an email and password account here has it, they sign in to that account instead of getting a second
+one. OpenID Connect does the same with a verified `email` claim.
+
 For GitHub Enterprise Server, also set `GITHUB_OAUTH_BASE` and `GITHUB_API_BASE`.
 
 **OpenID Connect** (Google, Microsoft Entra, Okta, Auth0, Keycloak, Authentik, …). Register a

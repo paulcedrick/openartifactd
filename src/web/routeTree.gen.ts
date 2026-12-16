@@ -19,6 +19,7 @@ import { Route as SetupRouteImport } from './routes/setup'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as TagsRouteImport } from './routes/tags'
 import { Route as AIdRouteImport } from './routes/a.$id'
+import { Route as AuthCodeRouteImport } from './routes/auth.code'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
 import { Route as PProjectRouteImport } from './routes/p.$project'
@@ -33,6 +34,7 @@ import { Route as SignupTokenRouteImport } from './routes/signup_.$token'
 import { Route as TTagRouteImport } from './routes/t.$tag'
 import { Route as WorkspacesNewRouteImport } from './routes/workspaces.new'
 import { Route as AIdPresentRouteImport } from './routes/a.$id_.present'
+import { Route as AuthCodeVerifyRouteImport } from './routes/auth.code_.verify'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -82,6 +84,11 @@ const TagsRoute = TagsRouteImport.update({
 const AIdRoute = AIdRouteImport.update({
   id: '/a/$id',
   path: '/a/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthCodeRoute = AuthCodeRouteImport.update({
+  id: '/auth/code',
+  path: '/auth/code',
   getParentRoute: () => rootRouteImport,
 } as any)
 const InviteTokenRoute = InviteTokenRouteImport.update({
@@ -154,6 +161,11 @@ const AIdPresentRoute = AIdPresentRouteImport.update({
   path: '/a/$id/present',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthCodeVerifyRoute = AuthCodeVerifyRouteImport.update({
+  id: '/auth/code_/verify',
+  path: '/auth/code/verify',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -166,6 +178,7 @@ export interface FileRoutesByFullPath {
   '/signup': typeof SignupRoute
   '/tags': typeof TagsRoute
   '/a/$id': typeof AIdRoute
+  '/auth/code': typeof AuthCodeRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/p/$project': typeof PProjectRoute
@@ -180,6 +193,7 @@ export interface FileRoutesByFullPath {
   '/t/$tag': typeof TTagRoute
   '/workspaces/new': typeof WorkspacesNewRoute
   '/a/$id/present': typeof AIdPresentRoute
+  '/auth/code/verify': typeof AuthCodeVerifyRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -192,6 +206,7 @@ export interface FileRoutesByTo {
   '/signup': typeof SignupRoute
   '/tags': typeof TagsRoute
   '/a/$id': typeof AIdRoute
+  '/auth/code': typeof AuthCodeRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/p/$project': typeof PProjectRoute
@@ -206,6 +221,7 @@ export interface FileRoutesByTo {
   '/t/$tag': typeof TTagRoute
   '/workspaces/new': typeof WorkspacesNewRoute
   '/a/$id/present': typeof AIdPresentRoute
+  '/auth/code/verify': typeof AuthCodeVerifyRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -219,6 +235,7 @@ export interface FileRoutesById {
   '/signup': typeof SignupRoute
   '/tags': typeof TagsRoute
   '/a/$id': typeof AIdRoute
+  '/auth/code': typeof AuthCodeRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/p/$project': typeof PProjectRoute
@@ -233,6 +250,7 @@ export interface FileRoutesById {
   '/t/$tag': typeof TTagRoute
   '/workspaces/new': typeof WorkspacesNewRoute
   '/a/$id_/present': typeof AIdPresentRoute
+  '/auth/code_/verify': typeof AuthCodeVerifyRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -247,6 +265,7 @@ export interface FileRouteTypes {
     | '/signup'
     | '/tags'
     | '/a/$id'
+    | '/auth/code'
     | '/invite/$token'
     | '/oauth/authorize'
     | '/p/$project'
@@ -261,6 +280,7 @@ export interface FileRouteTypes {
     | '/t/$tag'
     | '/workspaces/new'
     | '/a/$id/present'
+    | '/auth/code/verify'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -273,6 +293,7 @@ export interface FileRouteTypes {
     | '/signup'
     | '/tags'
     | '/a/$id'
+    | '/auth/code'
     | '/invite/$token'
     | '/oauth/authorize'
     | '/p/$project'
@@ -287,6 +308,7 @@ export interface FileRouteTypes {
     | '/t/$tag'
     | '/workspaces/new'
     | '/a/$id/present'
+    | '/auth/code/verify'
   id:
     | '__root__'
     | '/'
@@ -299,6 +321,7 @@ export interface FileRouteTypes {
     | '/signup'
     | '/tags'
     | '/a/$id'
+    | '/auth/code'
     | '/invite/$token'
     | '/oauth/authorize'
     | '/p/$project'
@@ -313,6 +336,7 @@ export interface FileRouteTypes {
     | '/t/$tag'
     | '/workspaces/new'
     | '/a/$id_/present'
+    | '/auth/code_/verify'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -326,6 +350,7 @@ export interface RootRouteChildren {
   SignupRoute: typeof SignupRoute
   TagsRoute: typeof TagsRoute
   AIdRoute: typeof AIdRoute
+  AuthCodeRoute: typeof AuthCodeRoute
   InviteTokenRoute: typeof InviteTokenRoute
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute
   PProjectRoute: typeof PProjectRoute
@@ -340,6 +365,7 @@ export interface RootRouteChildren {
   TTagRoute: typeof TTagRoute
   WorkspacesNewRoute: typeof WorkspacesNewRoute
   AIdPresentRoute: typeof AIdPresentRoute
+  AuthCodeVerifyRoute: typeof AuthCodeVerifyRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -412,6 +438,13 @@ declare module '@tanstack/react-router' {
       path: '/a/$id'
       fullPath: '/a/$id'
       preLoaderRoute: typeof AIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth/code': {
+      id: '/auth/code'
+      path: '/auth/code'
+      fullPath: '/auth/code'
+      preLoaderRoute: typeof AuthCodeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/invite/$token': {
@@ -512,6 +545,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AIdPresentRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/auth/code_/verify': {
+      id: '/auth/code_/verify'
+      path: '/auth/code/verify'
+      fullPath: '/auth/code/verify'
+      preLoaderRoute: typeof AuthCodeVerifyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -526,6 +566,7 @@ const rootRouteChildren: RootRouteChildren = {
   SignupRoute: SignupRoute,
   TagsRoute: TagsRoute,
   AIdRoute: AIdRoute,
+  AuthCodeRoute: AuthCodeRoute,
   InviteTokenRoute: InviteTokenRoute,
   OauthAuthorizeRoute: OauthAuthorizeRoute,
   PProjectRoute: PProjectRoute,
@@ -540,6 +581,7 @@ const rootRouteChildren: RootRouteChildren = {
   TTagRoute: TTagRoute,
   WorkspacesNewRoute: WorkspacesNewRoute,
   AIdPresentRoute: AIdPresentRoute,
+  AuthCodeVerifyRoute: AuthCodeVerifyRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -63,7 +63,7 @@ export async function setup(
   shared ??= await openDb(DB_URL!);
   appDb ??= await openAppDb(shared);
   const db = shared;
-  await db`truncate upload_tokens, sessions, versions, artifacts, oauth_clients, api_keys, users restart identity cascade`;
+  await db`truncate upload_tokens, sessions, versions, artifacts, oauth_clients, api_keys, users, sign_in_codes restart identity cascade`;
   // Every server has workspace 1 (the truncate above empties workspaces too, through workspaces.created_by).
   await db`truncate workspaces cascade`;
   await db`insert into workspaces (id, slug, name) values (${FIRST_WORKSPACE}, 'main', 'Main')`;

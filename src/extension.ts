@@ -55,12 +55,14 @@ export type Signup = {
 
 /** An email the app sends. `link` is the one thing to click; `text` says the rest, ready to send as it is. */
 export type Mail = {
-  kind: "invite" | "reset" | "signup" | "account-exists";
+  kind: "invite" | "reset" | "signup" | "account-exists" | "code";
   subject: string;
   text: string;
   link: string;
   /** The workspace an invite is to. */
   workspace?: string;
+  /** A sign-in code: what to type, also in `text`. `link` opens the code form with it filled in. */
+  code?: string;
 };
 export type Mailer = { send(to: string, mail: Mail): Promise<void> };
 
@@ -95,6 +97,11 @@ export type Extension = {
   name?: string;
   limits?: Limits;
   signup?: Signup;
+  /**
+   * Ways to sign in besides passwords and the server's GitHub or OIDC settings. `emailCodes` lets people with an email
+   * account sign in with a code sent to their address (needs a mailer); with sign-up open, a code makes the account.
+   */
+  signIn?: { emailCodes?: boolean };
   mailer?: Mailer;
   onEvent?: (e: CoreEvent) => void | Promise<void>;
   /** Extra routes, mounted after the app's own and before the screens, so they can't replace an app route. */
@@ -192,6 +199,11 @@ export class Seam {
   /** The sign-up screen shows when the extension opens it, email and password accounts are on, and mail can check the email. */
   signUpOpen(localAccounts: boolean): boolean {
     return localAccounts && !!this.ext.signup?.openSignUp && !!this.ext.mailer;
+  }
+
+  /** Sign-in by an emailed code: the extension turns it on, email accounts are on, and there is a mailer to send it. */
+  emailCodes(localAccounts: boolean): boolean {
+    return localAccounts && !!this.ext.signIn?.emailCodes && !!this.ext.mailer;
   }
 
   get terms(): string | null {

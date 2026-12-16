@@ -33,7 +33,7 @@ const sessionCookie = (r: Response) => r.headers.getSetCookie().find((c) => c.st
 
 describe("GitHub", () => {
   /** Pretends to be GitHub. `memberships` maps org name to what /user/memberships/orgs/<org> returns. */
-  function fakeGitHub(memberships: Record<string, { status: number; body?: unknown }>, login = "octo") {
+  function fakeGitHub(memberships: Record<string, { status: number; body?: unknown }>, login = "octo", emails?: { email: string; primary: boolean; verified: boolean }[]) {
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === "https://github.com/login/oauth/access_token") {
@@ -41,6 +41,7 @@ describe("GitHub", () => {
         return Response.json({ access_token: "gho_test" });
       }
       if (url === "https://api.github.com/user") return Response.json({ id: 9999948, login, name: "Octo Cat", avatar_url: null });
+      if (url === "https://api.github.com/user/emails" && emails) return Response.json(emails);
       const m = url.match(/^https:\/\/api\.github\.com\/user\/memberships\/orgs\/(.+)$/);
       if (m && memberships[m[1]!]) return Response.json(memberships[m[1]!]!.body ?? {}, { status: memberships[m[1]!]!.status });
       throw new Error(`unexpected fetch ${url}`);
@@ -51,7 +52,7 @@ describe("GitHub", () => {
     const { req } = await setup();
     const { loc, state, cookie } = await startSignIn(req, "github");
     expect(loc.origin + loc.pathname).toBe("https://github.com/login/oauth/authorize");
-    expect(loc.searchParams.get("scope")).toBe("read:org");
+    expect(loc.searchParams.get("scope")).toBe("read:org user:email");
     expect(loc.searchParams.get("redirect_uri")).toBe("http://localhost:8787/auth/github/callback");
 
     fakeGitHub({ acme: { status: 200, body: { state: "active" } } });
@@ -97,7 +98,7 @@ describe("GitHub", () => {
   test("listed users get in without an org, and without the read:org scope", async () => {
     const { req } = await setup({ GITHUB_ORG: "", GITHUB_USERS: "Octo" });
     const { loc, state, cookie } = await startSignIn(req, "github");
-    expect(loc.searchParams.has("scope")).toBe(false);
+    expect(loc.searchParams.get("scope")).toBe("user:email");
     fakeGitHub({}); // any org lookup would throw
     const r = await req(`/auth/github/callback?code=the-code&state=${state}`, { headers: { cookie } });
     expect(r.status).toBe(302);
@@ -112,6 +113,40 @@ describe("GitHub", () => {
     const page = await refusedPage(req, r);
     expect(page.status).toBe(403);
     expect(await page.text()).toContain("octo isn&#x27;t on this site&#x27;s list");
+  });
+
+  test("someone with an email account signs in to that same account with GitHub, when GitHub verified the address", async () => {
+    const { req, db } = await setup({ GITHUB_ORG: "", GITHUB_USERS: "someone-else" });
+    const [ana] = await db`insert into users (provider, subject, login, name, email) values ('local', 'ana@example.com', 'ana@example.com', 'Ana', 'ana@example.com') returning id`;
+    await db`insert into memberships (workspace_id, user_id) values (1, ${ana.id})`;
+
+    const { state, cookie } = await startSignIn(req, "github");
+    fakeGitHub({}, "octo", [{ email: "Ana@Example.com", primary: true, verified: true }]);
+    const r = await req(`/auth/github/callback?code=the-code&state=${state}`, { headers: { cookie } });
+    expect(r.status).toBe(302);
+    expect(r.headers.get("location")).toBe("/a/abc12345");
+    expect(await db`select user_id::int as id from sessions`).toEqual([{ id: Number(ana.id) }]);
+    expect(await db`select 1 from users where provider = 'github'`).toEqual([]);
+  });
+
+  test("someone who already has a GitHub account here keeps signing in to it, even when an email account has the address", async () => {
+    const { req, db } = await setup({ GITHUB_ORG: "", GITHUB_USERS: "octo" });
+    const [gh] = await db`insert into users (provider, subject, login, email) values ('github', '9999948', 'octo', null) returning id`;
+    await db`insert into users (provider, subject, login, email) values ('local', 'ana@example.com', 'ana@example.com', 'ana@example.com')`;
+    const { state, cookie } = await startSignIn(req, "github");
+    fakeGitHub({}, "octo", [{ email: "ana@example.com", primary: true, verified: true }]);
+    expect((await req(`/auth/github/callback?code=the-code&state=${state}`, { headers: { cookie } })).status).toBe(302);
+    expect(await db`select user_id::int as id from sessions`).toEqual([{ id: Number(gh.id) }]);
+  });
+
+  test("an address GitHub hasn't verified doesn't open the email account that has it", async () => {
+    const { req, db } = await setup({ GITHUB_ORG: "", GITHUB_USERS: "someone-else" });
+    await db`insert into users (provider, subject, login, name, email) values ('local', 'ana@example.com', 'ana@example.com', 'Ana', 'ana@example.com')`;
+    const { state, cookie } = await startSignIn(req, "github");
+    fakeGitHub({}, "octo", [{ email: "ana@example.com", primary: true, verified: false }]);
+    const page = await refusedPage(req, await req(`/auth/github/callback?code=the-code&state=${state}`, { headers: { cookie } }));
+    expect(page.status).toBe(403);
+    expect(await db`select 1 from sessions`).toEqual([]);
   });
 
   test("a callback without the matching state is refused", async () => {
@@ -205,6 +240,8 @@ describe("OIDC", () => {
 
   test("unverified emails and other domains are turned away", async () => {
     const { req, db } = await setup(oidcEnv);
+    // An email account with the unverified address: an unverified claim mustn't open it either.
+    await db`insert into users (provider, subject, login, email) values ('local', 'sam@acme.dev', 'sam@acme.dev', 'sam@acme.dev')`;
     for (const [userinfo, message] of [
       [{ sub: "u-2", email: "sam@acme.dev", email_verified: false }, "hasn&#x27;t verified your email"],
       [{ sub: "u-3", email: "sam@elsewhere.com", email_verified: true }, "sam@elsewhere.com isn&#x27;t on this site&#x27;s list"],
@@ -231,6 +268,17 @@ describe("OIDC", () => {
     fakeIdp({ userinfo: { sub: "u-6" } });
     s = await startSignIn(ctx.req, "oidc");
     expect((await ctx.req(`/auth/oidc/callback?code=the-code&state=${s.state}`, { headers: { cookie: s.cookie } })).status).toBe(302);
+  });
+
+  test("someone with an email account signs in to that same account with a provider that verified the address", async () => {
+    const { req, db } = await setup({ ...oidcEnv, OIDC_ALLOWED_DOMAINS: "elsewhere.com" });
+    const [ana] = await db`insert into users (provider, subject, login, name, email) values ('local', 'ana@acme.dev', 'ana@acme.dev', 'Ana', 'ana@acme.dev') returning id`;
+    await db`insert into memberships (workspace_id, user_id) values (1, ${ana.id})`;
+    fakeIdp({ userinfo: { sub: "g-1", email: "ana@acme.dev", email_verified: true } });
+    const s = await startSignIn(req, "oidc");
+    expect((await req(`/auth/oidc/callback?code=the-code&state=${s.state}`, { headers: { cookie: s.cookie } })).status).toBe(302);
+    expect(await db`select user_id::int as id from sessions`).toEqual([{ id: Number(ana.id) }]);
+    expect(await db`select 1 from users where provider = 'oidc'`).toEqual([]);
   });
 
   test("a GitHub sign-in's state can't finish an OIDC sign-in", async () => {
