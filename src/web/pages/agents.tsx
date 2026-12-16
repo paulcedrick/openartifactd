@@ -1,10 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import { PageLink } from "@/components/links";
-import { PlusIcon } from "lucide-react";
+import { BotIcon, PlusIcon } from "lucide-react";
 import { AppShell } from "@/components/shell";
 import { AgentAvatar, PageHead } from "@/components/bits";
 import { buttonVariants } from "@/components/ui/button";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { EmptyCard } from "@/components/empty-states";
 import { cn } from "@/lib/utils";
 import { ago, day, plural, type When } from "@/lib/format";
 import type { Shell } from "@/types";
@@ -43,17 +43,17 @@ export default function Agents({ shell, agents }: AgentsProps) {
         </PageHead>
 
         {agents.length === 0 ? (
-          <Empty className="rounded-lg border bg-card">
-            <EmptyHeader>
-              <EmptyTitle>No agents yet</EmptyTitle>
-              <EmptyDescription>Create an API key for each agent that publishes here.</EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Link to="/settings/keys" className={buttonVariants()}>
-                Create a key
+          <EmptyCard
+            icon={<BotIcon />}
+            title="No agents yet"
+            actions={
+              <Link to="/settings/keys" className={cn(buttonVariants({ variant: "outline" }))}>
+                See the setups
               </Link>
-            </EmptyContent>
-          </Empty>
+            }
+          >
+            Each agent that publishes here signs in or uses its own API key. Connect one and it shows up here with what it published.
+          </EmptyCard>
         ) : (
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-4">
             {active.map((g) => {
