@@ -673,7 +673,7 @@ function useMarkdownActions(id: string, version: number, frameUrl: string): Mark
       try {
         const r = await toDoc({ data: { id, version } });
         if ("error" in r) throw new Error(r.error);
-        toast.success("Copied to a new doc");
+        toast.success(`Copied ${r.title} to a new doc`);
         await navigate({ to: "/a/$id", params: { id: r.id } });
       } catch (e) {
         toast.error((e as Error).message || "Couldn't make the doc.");

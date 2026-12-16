@@ -52,6 +52,7 @@ async function world() {
   const page = (await (await req("/api/artifacts", json({ title: `${MARK} roadmap`, html: "<h1>kiwi</h1>", project: `${MARK}-proj`, tags: [`${MARK}tag`] }, yukiKey))).json()) as { id: string };
   // A second version, so there is an old one to try deleting.
   await req(`/api/artifacts/${page.id}/versions`, json({ html: "<h1>kiwi two</h1>" }, yukiKey));
+  const md = (await (await req("/api/artifacts", json({ markdown: `# ${MARK} readme\n\nkiwi ${MARK} text`, project: `${MARK}-proj` }, yukiKey))).json()) as { id: string };
   const doc = (await (await req("/api/docs", json({ markdown: `# ${MARK} notes\n\nkiwi ${MARK} paragraph`, project: `${MARK}-proj` }, yukiKey))).json()) as { id: string };
   const read = (await (await req(`/api/docs/${doc.id}`, { headers: { authorization: `Bearer ${yukiKey}` } })).json()) as { blocks: { id: string; hash: string }[] };
   const block = read.blocks[1]!;
@@ -77,7 +78,7 @@ async function world() {
     w2: w2.id,
     yuki: { cookie: yukiCookie, key: yukiKey } as Who,
     mallory: { cookie: malloryCookie, key: malloryKey } as Who,
-    ids: { page: page.id, doc: doc.id, deck: deck.id, slide: slide.id, slideHash: slide.hash, deckThread: deckThread.thread, block: block.id, hash: block.hash, thread: thread.thread, key: keyId, invite: inviteId, member: Number(member.id), removed: Number(removed.id) },
+    ids: { page: page.id, md: md.id, doc: doc.id, deck: deck.id, slide: slide.id, slideHash: slide.hash, deckThread: deckThread.thread, block: block.id, hash: block.hash, thread: thread.thread, key: keyId, invite: inviteId, member: Number(member.id), removed: Number(removed.id) },
     imagePath: new URL(imageUrl).pathname,
     inviteToken: invite.link.split("/").pop()!,
   };
@@ -321,6 +322,7 @@ const SCREENS: Record<string, Row> = {
   // After every screen that reads: it files a doc under workspace 1's project name, in Mallory's own workspace, and
   // the sidebar on any later screen would rightly list that project as Mallory's own.
   createDoc: [{ call: screen("createDoc", () => ({ project: `${MARK}-proj` })) }],
+  docFromMarkdown: [{ call: screen("docFromMarkdown", (c) => ({ id: c.ids.md, version: 1 })) }],
   setupCheckData: { reason: "The server's own setup (domains, sign-in settings): no workspace data." },
 };
 

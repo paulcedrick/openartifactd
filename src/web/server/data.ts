@@ -524,7 +524,8 @@ export const docFromMarkdown = createServerFn({ method: "POST" })
     // Callouts (> [!NOTE]) have no block of their own in a doc: they stay quotes, led by their name in bold.
     const text = fm.body.replace(/^(\s*>\s*)\[!(note|tip|important|warning|caution)\][ \t]*$/gim, (_m, q: string, k: string) => `${q}**${k[0]!.toUpperCase()}${k.slice(1).toLowerCase()}**`);
     const body = /^#\s/m.test(text) ? text : `# ${a.title}\n\n${text}`;
-    return context.svc.docs.create(ws, { markdown: body, project: a.project, tags: a.tags, note: `Copied from ${a.title} (v${v.version}, Markdown)` }, { userId: context.user!.id });
+    const made = await context.svc.docs.create(ws, { markdown: body, project: a.project, tags: a.tags, note: `Copied from ${a.title} (v${v.version}, Markdown)` }, { userId: context.user!.id });
+    return { ...made, title: a.title };
   });
 
 export const keysData = createServerFn({ method: "GET" })
