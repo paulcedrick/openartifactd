@@ -4,7 +4,7 @@ import type { Db } from "./db.ts";
 import { asWorkspace, type WorkspaceId } from "./workspaces.ts";
 
 /** What start_upload was called with. Fields sent with the upload itself win over these. */
-export type UploadMeta = { id?: string; kind?: "page" | "deck"; title?: string; project?: string | null; tags?: string[]; note?: string | null };
+export type UploadMeta = { id?: string; kind?: "page" | "deck" | "markdown"; title?: string; project?: string | null; tags?: string[]; note?: string | null };
 
 export const UPLOAD_TTL_MINUTES = 10;
 

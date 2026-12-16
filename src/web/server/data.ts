@@ -9,6 +9,7 @@ import type { UiContext } from "../context";
 import { layoutCookie, type Layout } from "../lib/urls";
 import { everythingSearch, homeSearch, loginSearch, projectSearch, tagSearch, tagsSearch, viewerSearch } from "../lib/search";
 import { similarTags } from "../../artifacts.ts";
+import { frontMatter } from "../../markdown.ts";
 import type { Shell } from "../types";
 import type { KeyRow } from "../pages/keys";
 import { isAccountError, type Role } from "../../accounts.ts";
@@ -502,6 +503,29 @@ export const createDoc = createServerFn({ method: "POST" })
   .middleware([signedIn])
   .validator((input: { project?: string | null }) => ({ project: input.project ? String(input.project).slice(0, 100) : null }))
   .handler(({ context, data }) => context.svc.docs.create(wsOf(context), { title: "Untitled doc", markdown: "", project: data.project }, { userId: context.user!.id }));
+
+/**
+ * "Copy to an editable doc" on a markdown artifact: a new doc made from the version's .md file, in the same project
+ * with the same tags. The markdown artifact stays as it is.
+ */
+export const docFromMarkdown = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .validator((input: { id: string; version: number }) => ({ id: String(input.id ?? ""), version: Number(input.version) }))
+  .handler(async ({ context, data }) => {
+    const ws = wsOf(context);
+    const a = await context.svc.artifacts.get(ws, data.id);
+    const v = a?.versions.find((x) => x.version === data.version);
+    if (!a || a.kind !== "markdown" || !v) throw notFound();
+    const raw = await context.svc.storage.get(fileKey(a.id, v.version, v.entry));
+    if (!raw) return { error: "The Markdown file is missing from storage." };
+    const md = new TextDecoder().decode(raw);
+    const fm = frontMatter(md);
+    // The doc's title is its first heading: keep the artifact's title when the text has no level-1 heading of its own.
+    // Callouts (> [!NOTE]) have no block of their own in a doc: they stay quotes, led by their name in bold.
+    const text = fm.body.replace(/^(\s*>\s*)\[!(note|tip|important|warning|caution)\][ \t]*$/gim, (_m, q: string, k: string) => `${q}**${k[0]!.toUpperCase()}${k.slice(1).toLowerCase()}**`);
+    const body = /^#\s/m.test(text) ? text : `# ${a.title}\n\n${text}`;
+    return context.svc.docs.create(ws, { markdown: body, project: a.project, tags: a.tags, note: `Copied from ${a.title} (v${v.version}, Markdown)` }, { userId: context.user!.id });
+  });
 
 export const keysData = createServerFn({ method: "GET" })
   .middleware([signedIn])

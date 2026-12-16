@@ -24,8 +24,8 @@ export type Shell = {
   now: number;
 };
 
-/** page: HTML files; doc: a live block document; deck: slides. */
-export type Kind = "page" | "doc" | "deck";
+/** page: HTML files; doc: a live block document; deck: slides; markdown: a .md file shown as a reading page. */
+export type Kind = "page" | "doc" | "deck" | "markdown";
 
 /** Dates become strings in JSON; page props use these shapes. */
 export type Page = {
