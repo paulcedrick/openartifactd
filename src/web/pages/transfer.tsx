@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import { CheckIcon, DownloadIcon, TriangleAlertIcon, UploadIcon } from "lucide-react";
 import { AppShell } from "@/components/shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -65,6 +65,7 @@ type State =
   | { step: "running" | "stopped" | "done" | "failed"; file: File; header: ExportHeader; progress: Progress; renamed: Renamed[]; missing?: string[]; error?: string };
 
 function Import({ where }: { where: string }) {
+  const router = useRouter();
   const [state, setState] = useState<State>({ step: "pick" });
   const [pickError, setPickError] = useState<string | null>(null);
   const stop = useRef(false);
@@ -129,6 +130,8 @@ function Import({ where }: { where: string }) {
       }
       if (!end) throw new Error("The file stops before its end: it was cut short while downloading. Export it again.");
       show("done", { missing: end.missing });
+      // The counts above and the sidebar's projects now include what came in.
+      await router.invalidate();
     } catch (e) {
       show("failed", { error: e instanceof Error ? e.message : String(e) });
     }
