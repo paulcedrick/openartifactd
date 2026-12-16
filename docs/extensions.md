@@ -31,6 +31,7 @@ part, are in [src/extension.ts](../src/extension.ts).
                new workspace                  signup.mayCreateWorkspace(user)
                invite, reset, sign-up, code   mailer.send(to, mail)
              ─────────────── tells, after ────────────────────> onEvent(event)
+             ─────────────── unexpected errors ───────────────> onError(report)
 ```
 
 ## Limits
@@ -117,6 +118,34 @@ A failed send is logged and the screen falls back to the link to copy.
 `onEvent(event)` is told after something happened: `account.created`, `workspace.created`,
 `workspace.deleted`, `member.added`, `member.removed` and `usage.changed` (a page, version or file
 added or deleted). It isn't awaited, and what it throws is logged and changes nothing.
+
+## Errors
+
+`onError(report)` is told about errors nobody planned for, to send them to an error tracker such as
+Sentry or Better Stack. Like `onEvent`, it isn't awaited, and what it throws is logged and changes
+nothing. The app still logs server errors to its console as before.
+
+```
+ server: a request throws ─────────────┐
+ server: a screen's data throws ───────┼──> onError({ side, error, where, userId, ws, userAgent? })
+ browser: a screen throws ── POST /_errors ┘
+```
+
+| `side` | When | `where` |
+| ------ | ---- | ------- |
+| `server` | a request failed with "Something went wrong on our side" (500) | `method`, `path` |
+| `server` | a screen's server function threw something other than a redirect or a not-found | `method`, `path`, `fn` (its name) |
+| `browser` | one of the app's screens threw in a browser: an error nothing caught, or the "Something went wrong" screen | `path` |
+
+Refusals (limits, wrong passwords, a taken name) come back as values and aren't reported. Paths never
+carry the query, and people are known by `userId` only. From a browser, `error` is an `Error` rebuilt
+from its name, message and stack, and `userAgent` is the browser's.
+
+The screens send their errors only while the extension has `onError`; without it `POST /_errors`
+answers 404. A browser sends at most five per page load. The app takes them only from its own
+pages (the `Origin` must be `APP_URL`), up to 16 KB each, ten a minute from one person (or address
+when signed out) and 300 a minute in all, so a page elsewhere can't flood the tracker. Browser stacks
+point at the built, minified assets.
 
 ## Routes and links
 

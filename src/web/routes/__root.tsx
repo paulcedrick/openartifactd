@@ -1,8 +1,9 @@
 /// <reference types="vite/client" />
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { HeadContent, Outlet, Scripts, createRootRoute, useRouter, useRouterState, type ErrorComponentProps } from "@tanstack/react-router";
 import Message from "@/pages/message";
 import { THEME_SCRIPT } from "@/lib/theme";
+import { reportError, reportUncaught } from "@/lib/report-errors";
 import { shellData } from "@/server/data";
 import css from "../app.css?url";
 import appleIcon from "../apple-touch-icon.png?no-inline";
@@ -28,6 +29,7 @@ export const Route = createRootRoute({
   shellComponent: Document,
   component: () => (
     <>
+      <ReportErrors />
       <PendingBar />
       <Outlet />
     </>
@@ -51,6 +53,15 @@ function Document({ children }: { children: ReactNode }) {
   );
 }
 
+/** When the server's extension tracks errors, the screens send theirs to it. */
+function ReportErrors() {
+  const on = Route.useLoaderData()?.site.reportErrors;
+  useEffect(() => {
+    if (on) reportUncaught();
+  }, [on]);
+  return null;
+}
+
 /** A thin bar at the top while the next page's data loads (only when it takes a moment). */
 function PendingBar() {
   const pending = useRouterState({ select: (s) => s.status === "pending" });
@@ -70,6 +81,9 @@ function Failure({ error }: ErrorComponentProps) {
   const shell = Route.useLoaderData();
   const router = useRouter();
   if (import.meta.env.DEV) console.error(error);
+  useEffect(() => {
+    if (shell?.site.reportErrors) reportError(error);
+  }, [error, shell?.site.reportErrors]);
   return (
     <Message
       shell={shell ?? { site: { name: "openartifactd", appUrl: "", version: "" }, user: null, update: null, now: Date.now() }}

@@ -76,6 +76,30 @@ export type CoreEvent =
   /** Pages, versions or files were added or deleted. */
   | { type: "usage.changed"; ws: WorkspaceId };
 
+/**
+ * Something broke that nobody planned for: an error the app didn't expect, on the server or in a browser showing the
+ * app. Refusals (limits, wrong passwords, a taken name) aren't errors and aren't reported.
+ */
+export type ErrorReport = {
+  /**
+   * `server`: a request to the app or a screen's data failed. `browser`: the app's screens failed in someone's
+   * browser, which sent it to the app (only while the extension has onError).
+   */
+  side: "server" | "browser";
+  /** What was thrown. From a browser it's an Error rebuilt from what the browser sent: name, message and stack. */
+  error: unknown;
+  /**
+   * Server: the request (method and path, never the query or the body) and, for a screen's data, its server function.
+   * Browser: the screen's path, without the query.
+   */
+  where: { method?: string; path: string; fn?: string };
+  /** Who was signed in, by id; never their name or email. */
+  userId: number | null;
+  ws: WorkspaceId | null;
+  /** Browser only: the browser's user-agent. */
+  userAgent?: string | null;
+};
+
 /** The app's services, for extra routes. */
 export type Services = UiContext["svc"];
 
@@ -104,6 +128,12 @@ export type Extension = {
   signIn?: { emailCodes?: boolean };
   mailer?: Mailer;
   onEvent?: (e: CoreEvent) => void | Promise<void>;
+  /**
+   * Told about errors nobody planned for (ErrorReport), to send them to an error tracker. The app still logs server
+   * errors as before. With it, the app's screens also send their own errors from the browser to the app. Like
+   * onEvent, it isn't awaited and what it throws changes nothing.
+   */
+  onError?: (r: ErrorReport) => void | Promise<void>;
   /** Extra routes, mounted after the app's own and before the screens, so they can't replace an app route. */
   routes?: (app: Hono<AppEnv>, services: Services) => void;
   links?: Links;
@@ -168,6 +198,22 @@ export class Seam {
       void Promise.resolve(on(e)).catch((err) => this.log(`Extension: onEvent failed for ${e.type}:`, err));
     } catch (err) {
       this.log(`Extension: onEvent failed for ${e.type}:`, err);
+    }
+  }
+
+  /** Whether the extension wants errors: the screens send theirs from the browser only then. */
+  get reportsErrors(): boolean {
+    return !!this.ext.onError;
+  }
+
+  /** Hands an unexpected error to the extension, without waiting for it or letting its errors reach the caller. */
+  error(r: ErrorReport): void {
+    const on = this.ext.onError;
+    if (!on) return;
+    try {
+      void Promise.resolve(on(r)).catch((err) => this.log("Extension: onError failed:", err));
+    } catch (err) {
+      this.log("Extension: onError failed:", err);
     }
   }
 
