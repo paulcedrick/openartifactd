@@ -254,7 +254,8 @@ code,kbd,pre{font-family:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monos
 kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:.05em .4em;background:var(--well)}
 pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:14px 16px;overflow:auto;line-height:1.55;font-size:.85em;position:relative}
 pre code{font-size:inherit;background:none;border:0;padding:0}
-pre.code[data-lang]::before{content:attr(data-lang);position:absolute;top:6px;right:10px;font-size:11px;color:var(--muted);letter-spacing:.04em}
+pre.code[data-lang]{padding-top:28px}
+pre.code[data-lang]::before{content:attr(data-lang);position:absolute;top:7px;left:16px;font-size:11px;color:var(--muted);letter-spacing:.04em}
 pre.mermaid{background:none;border:0;padding:0;text-align:center;font-family:inherit;overflow-x:auto}
 pre.mermaid.wide{border:1px solid var(--line);border-radius:8px;padding:14px;text-align:left}
 pre.mermaid:not([data-processed]){white-space:pre-wrap;background:var(--code);border:1px solid var(--line);padding:14px 16px;text-align:left;font-family:"IBM Plex Mono",monospace;color:var(--muted)}
