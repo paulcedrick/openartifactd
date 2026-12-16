@@ -35,7 +35,7 @@ const updateFor = (c: UiContext): Shell["update"] => {
 };
 
 const shellOf = async (c: UiContext): Promise<Shell> => ({
-  site: { name: c.svc.cfg.siteName, appUrl: c.svc.cfg.appUrl, version: c.svc.cfg.version, terms: c.svc.seam.terms, privacy: c.svc.seam.privacy },
+  site: { name: c.svc.cfg.siteName, appUrl: c.svc.cfg.appUrl, version: c.svc.cfg.version, terms: c.svc.seam.terms, privacy: c.svc.seam.privacy, reportErrors: c.svc.seam.reportsErrors },
   billing: c.ws !== null && c.role && canManage(c.role) ? c.svc.seam.billing(c.ws) : null,
   user: c.user ? { login: c.user.login, name: c.user.name, avatar_url: c.user.avatar_url, admin: c.user.admin, manage: !!c.role && canManage(c.role) } : null,
   // The switcher in the header: only with many workspaces, the only time the app loads the person's list.

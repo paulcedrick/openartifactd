@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { APP, callScreen, contentHost, json, screenResult, setup } from "./helpers.ts";
 import { makeViewToken } from "../src/crypto.ts";
-import type { CoreEvent, Extension, Mail, Services } from "../src/extension.ts";
+import type { CoreEvent, ErrorReport, Extension, Mail, Services } from "../src/extension.ts";
 import type { Db } from "../src/db.ts";
 import { openDb } from "../src/db.ts";
 import { loadMigrations } from "../src/migrate.ts";
@@ -28,10 +28,11 @@ const BIG = "Uploads are limited to 5 KB here.";
 const SPENT = "This workspace's pages have used this month's 300 bytes.";
 const upgradeFor = (ws: number) => `https://example.test/upgrade?ws=${ws}`;
 
-function fake(opts: { failEvents?: boolean; noMailer?: boolean } = {}) {
+function fake(opts: { failEvents?: boolean; noMailer?: boolean; noErrors?: boolean } = {}) {
   const holder: { db?: Db; svc?: Services } = {};
   const mail: { to: string; mail: Mail }[] = [];
   const events: CoreEvent[] = [];
+  const errors: ErrorReport[] = [];
   const members = async (ws: number) => {
     const [r] = await holder.db!`select count(*)::int as n from memberships where workspace_id = ${ws} and removed_at is null`;
     return r.n as number;
@@ -57,18 +58,22 @@ function fake(opts: { failEvents?: boolean; noMailer?: boolean } = {}) {
       events.push(e);
       if (opts.failEvents) throw new Error("the listener broke");
     },
+    onError: opts.noErrors ? undefined : (r) => void errors.push(r),
     routes: (app, svc) => {
       holder.svc = svc;
       app.get("/ext/hello", (c) => c.json({ user: c.get("user")?.login ?? null, ws: c.get("ws") }));
+      app.get("/ext/boom", () => {
+        throw new Error("the route broke");
+      });
       // An app route stays the app's.
       app.get("/api/artifacts", (c) => c.json({ replaced: true }));
     },
     links: { upgrade: (ws) => upgradeFor(ws), billing: (ws) => `https://example.test/billing?ws=${ws}`, terms: "https://example.test/terms", privacy: "https://example.test/privacy" },
   };
-  return { extension, holder, mail, events };
+  return { extension, holder, mail, events, errors };
 }
 
-async function world(env: Record<string, string> = {}, opts: { failEvents?: boolean; noMailer?: boolean; extension?: boolean } = {}) {
+async function world(env: Record<string, string> = {}, opts: { failEvents?: boolean; noMailer?: boolean; noErrors?: boolean; extension?: boolean } = {}) {
   const f = fake(opts);
   const t = await setup(env, opts.extension === false ? {} : { extension: f.extension });
   f.holder.db = t.db;
@@ -353,4 +358,73 @@ test("an extension's migrations run after the app's, in their own table, and MIG
     await admin.unsafe(`drop role if exists ${role}`);
     await admin.close();
   }
+});
+
+test("a request that fails is reported to the extension with where and who, and the person still gets the usual 500", async () => {
+  const t = await world();
+  const cookie = await t.session("yuki");
+  const r = await t.req("/ext/boom?secret=x", { headers: { cookie } });
+  expect(r.status).toBe(500);
+  expect(await r.text()).toBe("Something went wrong on our side. Try again in a moment.");
+  const [user] = await t.db`select id from users where login = 'yuki'`;
+  expect(t.errors).toHaveLength(1);
+  expect(t.errors[0]).toMatchObject({ side: "server", where: { method: "GET", path: "/ext/boom" }, userId: Number(user.id), ws: W1 });
+  expect((t.errors[0]!.error as Error).message).toBe("the route broke");
+});
+
+test("a screen's data that fails is reported with its server function; sign-in redirects, not-founds and refusals aren't", async () => {
+  const t = await world();
+  const cookie = await t.session("yuki");
+  // Signed out, the screen sends the browser to sign in: not an error.
+  expect((await callScreen(t.req, "homeData", "", {})).status).not.toBe(200);
+  // A page that isn't there for this person: not an error either.
+  await t.screen(cookie, "viewerData", { id: "nothere", search: {} });
+  // A refusal comes back as a value: not an error.
+  for (const who of ["ana", "bo", "cy"]) await t.screen(cookie, "inviteSomeone", { email: `${who}@example.com`, role: "member" });
+  expect(t.errors).toEqual([]);
+
+  t.holder.svc!.artifacts.search = async () => {
+    throw new Error("the database went away");
+  };
+  expect(await t.screen(cookie, "homeData", {})).toEqual({ thrown: "the database went away" });
+  expect(t.errors).toHaveLength(1);
+  expect(t.errors[0]).toMatchObject({ side: "server", where: { fn: "homeData" }, ws: W1 });
+  expect((t.errors[0]!.error as Error).message).toBe("the database went away");
+});
+
+test("the screens send their browser errors to the extension: from the app's own pages only, small, a few a minute", async () => {
+  const t = await world();
+  const cookie = await t.session("yuki");
+  expect(((await t.screen(cookie, "shellData")) as { site: { reportErrors: boolean } }).site.reportErrors).toBe(true);
+  const send = (body: unknown, headers: Record<string, string> = {}) =>
+    t.req("/_errors", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body), headers: { "content-type": "application/json", origin: APP, "user-agent": "TestBrowser/1", ...headers } });
+  const report = { name: "TypeError", message: "x is undefined", stack: "TypeError: x is undefined\n    at render (http://localhost:8787/assets/main-abc.js:1:200)", path: "/p/Plans?q=salaries" };
+
+  // Signed out too (the sign-in page can break), without the page's query.
+  expect((await send(report)).status).toBe(204);
+  expect(t.errors).toHaveLength(1);
+  expect(t.errors[0]).toMatchObject({ side: "browser", where: { path: "/p/Plans" }, userId: null, userAgent: "TestBrowser/1" });
+  const err = t.errors[0]!.error as Error;
+  expect([err.name, err.message, err.stack]).toEqual(["TypeError", "x is undefined", report.stack]);
+
+  // Not from another site, not too big, not without a message.
+  expect((await send(report, { origin: "https://elsewhere.example" })).status).toBe(403);
+  expect((await send({ ...report, stack: "s".repeat(20_000) })).status).toBe(413);
+  expect((await send({ path: "/" })).status).toBe(400);
+  expect(t.errors).toHaveLength(1);
+
+  // Ten a minute from one person.
+  const statuses: number[] = [];
+  for (let i = 0; i < 11; i++) statuses.push((await send({ ...report, message: `boom ${i}` }, { cookie })).status);
+  expect(statuses.filter((s) => s === 204)).toHaveLength(10);
+  expect(statuses.at(-1)).toBe(429);
+  expect(t.errors.at(-1)!.userId).not.toBeNull();
+});
+
+test("without onError the screens don't send their errors and the app takes none", async () => {
+  const t = await world({}, { noErrors: true });
+  const cookie = await t.session("yuki");
+  expect(((await t.screen(cookie, "shellData")) as { site: { reportErrors: boolean } }).site.reportErrors).toBe(false);
+  const r = await t.req("/_errors", { method: "POST", body: JSON.stringify({ message: "x" }), headers: { "content-type": "application/json", origin: APP } });
+  expect(r.status).toBe(404);
 });

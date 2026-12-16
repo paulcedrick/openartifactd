@@ -37,6 +37,23 @@ const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
  */
 export type Web = { ui: Ui; clientDir?: URL };
 
+/** What a browser may send about one error, and how many a minute from one person (or address) and from everyone. */
+const BROWSER_ERROR_BYTES = 16_000;
+class PerMinute {
+  private minute = 0;
+  private counts = new Map<string, number>();
+  private total = 0;
+  take(key: string, each = 10, all = 300): boolean {
+    const now = Math.floor(Date.now() / 60_000);
+    if (now !== this.minute) [this.minute, this.counts, this.total] = [now, new Map(), 0];
+    const n = this.counts.get(key) ?? 0;
+    if (n >= each || this.total >= all) return false;
+    this.counts.set(key, n + 1);
+    this.total++;
+    return true;
+  }
+}
+
 export function createApp(
   cfg: Config,
   db: Db,
@@ -1091,6 +1108,34 @@ export function createApp(
   });
   app.on(["GET", "DELETE"], "/mcp", (c) => c.body(null, 405, { allow: "POST" }));
 
+  // ----- errors from the app's screens in a browser, for the extension's error tracker -----
+  // Only while the extension wants them (the screens only send them then). Signed out too: the sign-in page can
+  // break as well. Only from the app's own pages, small, and a few a minute, so it can't be used to flood the tracker.
+  const browserErrors = new PerMinute();
+  app.post("/_errors", async (c) => {
+    if (!seam.reportsErrors) return c.text("Not found", 404);
+    if (c.req.header("origin") !== cfg.appUrl) return c.text("Cross-site request refused", 403);
+    const raw = await c.req.text();
+    if (raw.length > BROWSER_ERROR_BYTES) return c.text("Too large", 413);
+    const user = c.get("user");
+    if (!browserErrors.take(user ? `u${user.id}` : (c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "anon"))) return c.body(null, 429);
+    let body: Record<string, unknown>;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return c.text("Not JSON", 400);
+    }
+    const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+    const message = text(body.message, 2000);
+    if (!message) return c.text("No message", 400);
+    const error = new Error(message);
+    error.name = text(body.name, 100) || "Error";
+    error.stack = text(body.stack, 8000) || undefined;
+    const path = text(body.path, 500).split(/[?#]/)[0]!;
+    seam.error({ side: "browser", error, where: { path: path.startsWith("/") ? path : "/" }, userId: user?.id ?? null, ws: c.get("ws"), userAgent: c.req.header("user-agent")?.slice(0, 300) ?? null });
+    return c.body(null, 204);
+  });
+
   // ----- the extension's own routes: after the app's, so they can't replace one -----
   deps.extension?.routes?.(app, svc);
 
@@ -1118,6 +1163,7 @@ export function createApp(
 
   app.notFound((c) => (isApi(c.req.path) ? c.json({ error: "Not found" }, 404) : c.text("Not found", 404)));
   app.onError((err, c) => {
+    seam.error({ side: "server", error: err, where: { method: c.req.method, path: c.req.path }, userId: c.get("user")?.id ?? null, ws: c.get("ws") ?? null });
     console.error(err);
     return isApi(c.req.path) ? c.json({ error: "Something went wrong on our side." }, 500) : c.text("Something went wrong on our side. Try again in a moment.", 500);
   });

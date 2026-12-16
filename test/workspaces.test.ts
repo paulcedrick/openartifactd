@@ -142,6 +142,7 @@ const ROUTES: Record<string, Row> = {
   "GET /setup": SIGN_IN,
   "POST /setup": SIGN_IN,
   "POST /logout": SIGN_IN,
+  "POST /_errors": { reason: "Takes a browser's error report for the extension's error tracker; reads and writes no workspace data." },
   "GET /invite/:token": { reason: "The invite's token is the credential, and the invite names its workspace: whoever holds it may join." },
   "POST /invite/:token": { reason: "The invite's token is the credential, and the invite names its workspace: whoever holds it may join." },
   "GET /reset/:token": { reason: "A reset link's token is the credential, for one account's password." },
