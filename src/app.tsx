@@ -22,6 +22,7 @@ import type { AccountPage, Ui, UiContext } from "./web/context.ts";
 import { asWorkspace, canManage, type WorkspaceId, type WorkspaceRole } from "./workspaces.ts";
 import { isLimitError, Seam, type AppEnv, type Extension } from "./extension.ts";
 import { Traffic } from "./traffic.ts";
+import { isTransferError, Transfer } from "./transfer.ts";
 
 /** The signed-in person, and the workspace their session works in (null when nobody is signed in). */
 type Env = AppEnv;
@@ -65,6 +66,7 @@ export function createApp(
   const artifacts = new Artifacts(db, storage, cfg.maxUploadBytes, seam);
   const docs = deps.docs ?? new Docs(db, storage, artifacts);
   const decks = new Decks(artifacts, storage, db);
+  const transfer = new Transfer(db, storage, artifacts, { appUrl: cfg.appUrl, version: cfg.version, maxBytes: cfg.maxUploadBytes }, (id) => docs.liveState(id));
   const auth = new Auth(db, cfg, seam);
   const workspaces = auth.workspaces;
   const accounts = new Accounts(db, cfg, auth, deps.log);
@@ -915,6 +917,42 @@ export function createApp(
     }
     return c.json({ url: `${cfg.appUrl}/docs/${id}/files/${name}` }, 201);
   });
+  // ---------- export and import (src/transfer.ts) ----------
+  // The workspace's owners and admins, in the browser: the export is everything in the workspace, and the import adds
+  // to it. Agents can't do either.
+  const manager = (c: Context<Env>, what: string) => {
+    const user = c.get("user");
+    const ws = c.get("ws");
+    if (!user || ws === null || c.req.header("authorization")) return { refused: c.json({ error: `Sign in to ${what}.` }, 401) };
+    if (!canManage(c.get("role") ?? "member")) return { refused: c.json({ error: `Only the workspace's owners and admins can ${what} it.` }, 403) };
+    return { user, ws };
+  };
+  app.get("/api/export", async (c) => {
+    const m = manager(c, "export");
+    if ("refused" in m) return m.refused;
+    const w = (await workspaces.get(m.ws))!;
+    const file = `openartifactd-${w.slug}-${new Date().toISOString().slice(0, 10)}.ndjson.gz`;
+    return new Response(transfer.stream(m.ws, { name: w.name, slug: w.slug }), {
+      headers: { "content-type": "application/gzip", "content-disposition": `attachment; filename="${file}"`, "cache-control": "no-store" },
+    });
+  });
+  // One version or doc image per request, with its artifact's line: about the size of one publish.
+  app.post("/api/import", async (c) => {
+    const m = manager(c, "import into");
+    if ("refused" in m) return m.refused;
+    if (Number(c.req.header("content-length") ?? 0) > cfg.maxUploadBytes * 1.4 + 1048576) {
+      return c.json({ error: `Too large for one import request (limit ${cfg.maxUploadBytes / 1048576} MB a version).` }, 413);
+    }
+    const body = await c.req.json().catch(() => null);
+    if (body === null) return c.json({ error: "Send one line of the export as JSON." }, 400);
+    try {
+      return c.json(await transfer.import(m.ws, body, { userId: m.user.id }));
+    } catch (e) {
+      if (isTransferError(e)) return c.json({ error: e.message }, e.status);
+      return publishError(c, e);
+    }
+  });
+
   app.get("/docs/:id/files/:name", async (c) => {
     const user = c.get("user");
     if (!user) return c.text("Sign in to see this image.", 401);

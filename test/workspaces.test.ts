@@ -196,6 +196,28 @@ const ROUTES: Record<string, Row> = {
   "POST /api/decks/:id/comments": [{ call: post((c) => `/api/decks/${c.ids.deck}/comments`, (c) => ({ slide: c.ids.slide, markdown: "mine" })) }],
   "POST /api/decks/:id/comments/:thread/replies": [{ call: post((c) => `/api/decks/${c.ids.deck}/comments/${c.ids.deckThread}/replies`, () => ({ markdown: "mine" })) }],
   "POST /api/decks/:id/comments/:thread/resolve": [{ call: post((c) => `/api/decks/${c.ids.deck}/comments/${c.ids.deckThread}/resolve`, () => ({})) }],
+  // The export is gzipped: unzipped here, so the mark can be looked for.
+  "GET /api/export": [
+    {
+      call: async (who, c) => {
+        const r = await c.req("/api/export", { headers: { cookie: who.cookie } });
+        return new Response(r.ok ? Bun.gunzipSync(new Uint8Array(await r.arrayBuffer())) : await r.text(), { status: r.status });
+      },
+      reads: true,
+    },
+  ],
+  // Workspace 1's page id and its exact date, so only the workspace check tells it apart from a page being imported again.
+  "POST /api/import": [
+    {
+      call: async (who, c) => {
+        const [p] = await c.db`select created_at from artifacts where id = ${c.ids.page}`;
+        const at = new Date(p.created_at).toISOString();
+        const artifact = { type: "artifact", id: c.ids.page, kind: "page", title: "taken over", summary: "", body: "", project: null, tags: [], latest_version: 3, created_at: at, updated_at: at, agent: null, user: null, doc: null, threads: [], versions: [3], images: [] };
+        const item = { type: "version", artifact: c.ids.page, version: 3, entry: "index.html", note: null, created_at: at, agent: null, user: null, files: [{ path: "index.html", data: btoa("<h1>taken over</h1>") }] };
+        return c.req("/api/import", { method: "POST", headers: { cookie: who.cookie, origin: APP, "content-type": "application/json" }, body: JSON.stringify({ source: APP, artifact, item }) });
+      },
+    },
+  ],
   "GET /docs/:id/files/:name": [{ call: (who, c) => c.req(c.imagePath, { headers: { cookie: who.cookie } }), reads: true }],
   "GET /collab/:id": [{ call: (who, c) => c.req(`/collab/${c.ids.doc}`, { headers: { cookie: who.cookie, origin: APP } }) }],
   "OPTIONS /.well-known/oauth-protected-resource": { reason: "MCP sign-in metadata: the same for everyone." },
@@ -269,6 +291,7 @@ const SCREENS: Record<string, Row> = {
   restoreDocVersion: [{ call: screen("restoreDocVersion", (c) => ({ id: c.ids.doc, version: 1 })) }],
   deletePage: [{ call: screen("deletePage", (c) => ({ id: c.ids.page, version: 1 })) }, { call: screen("deletePage", (c) => ({ id: c.ids.doc })) }],
   usageData: [{ call: screen("usageData"), reads: true }],
+  transferData: [{ call: screen("transferData"), reads: true }],
   keysData: [{ call: screen("keysData"), reads: true }],
   createKey: [{ call: screen("createKey", () => ({ label: "mallory-second" })) }],
   revokeKey: [{ call: screen("revokeKey", (c) => ({ id: c.ids.key })) }],

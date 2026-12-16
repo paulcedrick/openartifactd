@@ -448,6 +448,21 @@ export const usageData = createServerFn({ method: "GET" })
     };
   });
 
+/** Export and import: what the workspace holds, for its owners and admins to take elsewhere or add to. */
+export const transferData = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .handler(async ({ context }) => {
+    const ws = wsOf(context);
+    const manage = canManage(roleOf(context));
+    const [usage, w] = await Promise.all([manage ? context.svc.artifacts.usage(ws) : null, context.svc.workspaces.get(ws)]);
+    return {
+      shell: await shellOf(context),
+      manage,
+      workspace: context.svc.cfg.workspaces === "many" ? (w?.name ?? null) : null,
+      holds: usage ? { pages: usage.pages, docs: usage.docs, versions: usage.versions, bytes: usage.bytes } : null,
+    };
+  });
+
 /** "Save version" on a doc: the live doc as the next version, with the person's note. */
 export const saveDocVersion = createServerFn({ method: "POST" })
   .middleware([signedIn])
