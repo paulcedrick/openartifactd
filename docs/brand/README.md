@@ -13,3 +13,7 @@ A lowercase a and a terminal's block cursor: the cursor waits for the next thing
 - The name is set in IBM Plex Mono Medium, lowercase. In these files it is outlined, so they need no font. IBM Plex is under the SIL Open Font License.
 - Where the page can animate, the cursor may blink like a terminal cursor (`steps(1)`, every 1.1 s, never with reduced motion). The website header and the sign-in pages do; the app sidebar stays still.
 - The app draws the mark in `src/web/components/shell.tsx` (`Logo`); the website in `site/index.html`.
+
+## Share image
+
+`site/img/og.png` (1200×630) is the picture X, LinkedIn, Slack and others show when someone pastes a link to openartifactd.dev. Its source is `share-card.html`, which uses the website's fonts and hero images. To redraw it, open that file in a 1200×630 browser window at 2× and screenshot it, then scale the capture down to 1200×630. The Pages deploy adds `?v=<hash>` to the image URL, so a new image shows the next time the link is pasted.
