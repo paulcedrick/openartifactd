@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { ArrowUpCircleIcon, BotIcon, CheckIcon, ChevronsUpDownIcon, CreditCardIcon, DownloadIcon, FolderIcon, GaugeIcon, KeyRoundIcon, LayersIcon, ListChecksIcon, LogOutIcon, MenuIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, Settings2Icon, SunIcon, TagIcon, UsersIcon } from "lucide-react";
+import { ArrowLeftRightIcon, ArrowUpCircleIcon, BotIcon, CheckIcon, ChevronsUpDownIcon, CreditCardIcon, DownloadIcon, FolderIcon, GaugeIcon, KeyRoundIcon, LayersIcon, ListChecksIcon, LogOutIcon, MenuIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, Settings2Icon, SunIcon, TagIcon, UsersIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Kbd } from "@/components/ui/kbd";
@@ -26,7 +26,7 @@ import type { Shell } from "@/types";
 import { CommandMenu } from "./command-menu";
 import { switchWorkspace } from "@/server/data";
 
-export type Section = "projects" | "tags" | "everything" | "agents" | "keys" | "updates" | "people" | "setup" | "workspace" | "usage" | null;
+export type Section = "projects" | "tags" | "everything" | "agents" | "keys" | "updates" | "people" | "setup" | "workspace" | "usage" | "transfer" | null;
 
 /** The logo: a lowercase a and a terminal's block cursor. The a takes the text colour, the cursor is teal. */
 export function Logo({ className, cursor = "fill-primary", blink = false }: { className?: string; cursor?: string; blink?: boolean }) {
@@ -81,10 +81,16 @@ function AccountMenu({ user, version, billing }: { user: NonNullable<Shell["user
           </DropdownMenuItem>
         )}
         {user.manage && (
-          <DropdownMenuItem render={<Link to="/settings/people" />}>
-            <UsersIcon />
-            People
-          </DropdownMenuItem>
+          <>
+            <DropdownMenuItem render={<Link to="/settings/people" />}>
+              <UsersIcon />
+              People
+            </DropdownMenuItem>
+            <DropdownMenuItem render={<Link to="/settings/transfer" />}>
+              <ArrowLeftRightIcon />
+              Export and import
+            </DropdownMenuItem>
+          </>
         )}
         {user.admin && (
           <>

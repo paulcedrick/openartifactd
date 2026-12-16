@@ -391,6 +391,12 @@ export class Docs {
 
     // ----- live documents in memory -----
 
+  /** The doc as it is open here right now, changes not yet saved included; null when it isn't open. */
+  liveState(id: string): { state: Uint8Array; rev: number } | null {
+    const r = this.loaded(id);
+    return r ? { state: Y.encodeStateAsUpdate(r.doc), rev: r.rev } : null;
+  }
+
   private loaded(id: string): Room | null {
     const p = this.rooms.get(id) as (Promise<Room> & { value?: Room }) | undefined;
     return p?.value ?? null;
