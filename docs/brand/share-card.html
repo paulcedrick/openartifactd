@@ -1,0 +1,70 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+@font-face{font-family:"Plex Sans";font-weight:400;src:url(../../site/fonts/ibm-plex-sans-latin-400-normal.woff2)}
+@font-face{font-family:"Plex Sans";font-weight:500;src:url(../../site/fonts/ibm-plex-sans-latin-500-normal.woff2)}
+@font-face{font-family:"Plex Sans";font-weight:600;src:url(../../site/fonts/ibm-plex-sans-latin-600-normal.woff2)}
+@font-face{font-family:"Plex Mono";font-weight:400;src:url(../../site/fonts/ibm-plex-mono-latin-400-normal.woff2)}
+@font-face{font-family:"Plex Mono";font-weight:500;src:url(../../site/fonts/ibm-plex-mono-latin-500-normal.woff2)}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1200px;height:630px;overflow:hidden}
+body{position:relative;background:#0f2622;color:#e6eeea;font-family:"Plex Sans",sans-serif;
+  background-image:
+    radial-gradient(900px 520px at 100% 0%, rgba(42,168,152,.20), transparent 60%),
+    radial-gradient(700px 420px at 0% 100%, rgba(10,40,34,.9), transparent 70%);
+}
+.grid{position:absolute;inset:0;opacity:.07;
+  background-image:linear-gradient(#c3d6d0 1px,transparent 1px),linear-gradient(90deg,#c3d6d0 1px,transparent 1px);
+  background-size:40px 40px;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 45%,#000 100%);}
+.left{position:absolute;left:72px;top:64px;width:560px}
+.brand{display:flex;align-items:center;gap:16px;font-family:"Plex Mono";font-weight:500;font-size:30px;color:#fff;letter-spacing:-.2px}
+.brand svg{height:30px}
+h1{margin-top:58px;font-weight:600;font-size:64px;line-height:1.06;letter-spacing:-1.6px;color:#fff}
+h1 em{font-style:normal;color:#5fd3c2}
+.sub{margin-top:28px;font-size:25px;line-height:1.4;color:#c3d6d0;max-width:520px}
+.kinds{position:absolute;left:72px;bottom:64px;display:flex;gap:10px;font-family:"Plex Mono";font-weight:500;font-size:19px}
+.kinds span{padding:8px 14px;border:1px solid #2b4c45;border-radius:999px;color:#c3d6d0;background:rgba(255,255,255,.03)}
+.kinds span b{color:#5fd3c2;font-weight:500}
+
+/* artifact cards */
+.stage{position:absolute;left:680px;top:0;width:620px;height:630px}
+.card{position:absolute;background:#fafaf9;border-radius:14px;overflow:hidden;
+  box-shadow:0 1px 0 rgba(255,255,255,.08) inset,0 24px 60px rgba(0,0,0,.45),0 4px 12px rgba(0,0,0,.25)}
+.card img{display:block;width:100%}
+.card .foot{display:flex;justify-content:space-between;align-items:center;padding:11px 16px;border-top:1px solid #e5e7e6;background:#fff;
+  font-family:"Plex Sans";font-weight:500;font-size:17px;color:#101a16}
+.card .foot i{font-style:normal;font-family:"Plex Mono";font-weight:400;font-size:15px;color:#5d6c65}
+.c1{left:0;top:66px;width:560px}
+.c1 .crop{height:226px;overflow:hidden}
+.c1 .foot{padding-right:58px}
+.c2{left:-40px;top:372px;width:262px}
+.c3{left:236px;top:352px;width:272px}
+.c2 .crop,.c3 .crop{height:164px;overflow:hidden}
+.c2 img,.c3 img{width:100%}
+
+.agent{position:absolute;display:flex;align-items:center;gap:8px;padding:8px 14px 8px 10px;border-radius:999px;
+  background:#14302b;border:1px solid #2b4c45;font-family:"Plex Mono";font-weight:500;font-size:16px;color:#e6eeea;
+  box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.agent:before{content:"";width:9px;height:9px;border-radius:50%;background:#2aa898;box-shadow:0 0 0 4px rgba(42,168,152,.2)}
+.a1{left:356px;top:40px}
+.a2{left:-6px;top:340px}
+.a3{left:352px;top:322px}
+</style></head>
+<body>
+<div class="grid"></div>
+<div class="left">
+  <div class="brand"><svg viewBox="3.3 8.3 25.9 15.4"><path fill-rule="evenodd" fill="#fff" d="M11 8.3a7.7 7.7 0 1 0 0 15.4a7.7 7.7 0 1 0 0-15.4zm0 3.4a4.3 4.3 0 1 1 0 8.6a4.3 4.3 0 1 1 0-8.6z"/><rect x="15.3" y="8.3" width="3.4" height="15.4" fill="#fff"/><rect x="20.6" y="8.3" width="8.6" height="15.4" fill="#2aa898"/></svg>openartifactd</div>
+  <h1>Everything your agents make, in one <em>private place.</em></h1>
+  <p class="sub">Pages, docs and decks from any agent, always the latest version, behind one private link.</p>
+</div>
+
+<div class="stage">
+  <div class="card c1"><div class="crop"><img src="../../site/img/page-light.webp"></div><div class="foot">Q1 launch plan <i>page · v3</i></div></div>
+  <div class="card c2"><div class="crop"><img src="../../site/img/doc-light.webp"></div><div class="foot">Runbook <i>doc</i></div></div>
+  <div class="card c3"><div class="crop"><img src="../../site/img/deck-light.webp"></div><div class="foot">Q1 review <i>deck</i></div></div>
+  <div class="agent a1">claude-code</div>
+  <div class="agent a2">codex</div>
+  <div class="agent a3">opencode</div>
+</div>
+</body></html>

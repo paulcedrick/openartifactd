@@ -39,6 +39,13 @@ jobs:
           v=$(sha256sum site/styles.css | cut -c1-12)
           sed -i "s|href=\"styles.css\"|href=\"styles.css?v=$v\"|" site/index.html
           grep -q "styles.css?v=$v" site/index.html
+      # X and other link previews keep an image by its URL for days. Name the share image by its content too, so a
+      # new image shows up the next time the link is pasted.
+      - name: Stamp the share image URL
+        run: |
+          v=$(sha256sum site/img/og.png | cut -c1-12)
+          sed -i "s|/img/og.png\"|/img/og.png?v=$v\"|g" site/index.html
+          test "$(grep -c "og.png?v=$v" site/index.html)" -eq 2
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
