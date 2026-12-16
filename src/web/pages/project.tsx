@@ -5,7 +5,7 @@ import { AppShell } from "@/components/shell";
 import { AvatarStack, LayoutToggle, PageGrid, PageHead, PageRows, Pager, ProjectSwatch, SortMenu, sortIn, sortParam, sortsFor, useLayout } from "@/components/bits";
 import { CheckList, SearchBox, TagChips, toggle } from "@/components/filters";
 import { NewDocButton } from "@/components/new-doc";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { EmptyProject, NoMatches, clearClass } from "@/components/empty-states";
 import { ago, atLeast, list, plural } from "@/lib/format";
 import type { Layout } from "@/lib/urls";
 import type { ProjectSearch } from "@/lib/search";
@@ -42,6 +42,8 @@ export default function ProjectPage(props: ProjectProps) {
   /** The search for the same screen with some filters changed; any change goes back to the first page. */
   const search = (over: ProjectSearch): ProjectSearch => ({ ...f, offset: undefined, ...over });
   const filtered = !!(f.q || agents.length || tags.length);
+  /** Nothing in it at all: no search, filters or changes to show, only the way to start. */
+  const blank = p.pages === 0;
   const scope = [tags.length ? tags.map((t) => `#${t}`).join(", ") : "all tags", agents.length ? list(agents) : "any agent"].join(", ");
 
   return (
@@ -65,10 +67,13 @@ export default function ProjectPage(props: ProjectProps) {
                 <span className="max-w-60 truncate">{p.agents.join(", ")}</span>
               </span>
             )}
-            <NewDocButton project={p.name} />
+            {!blank && <NewDocButton project={p.name} />}
           </PageHead>
         </div>
 
+        {blank ? (
+          <EmptyProject name={p.name} />
+        ) : (
         <div className="flex flex-wrap items-start gap-6">
         <aside aria-label="Filters and recent changes" className="flex w-full flex-col gap-5 max-lg:order-last lg:w-72 lg:shrink-0">
           <div className="flex flex-col gap-5 max-lg:rounded-lg max-lg:border max-lg:bg-card max-lg:p-4">
@@ -101,20 +106,16 @@ export default function ProjectPage(props: ProjectProps) {
             </div>
           </div>
           {items.length === 0 ? (
-            <Empty className="rounded-lg border bg-card">
-              <EmptyHeader>
-                <EmptyTitle>Nothing matches</EmptyTitle>
-                <EmptyDescription>
-                  {filtered ? (
-                    <SearchLink search={{ sort: f.sort }} className="text-primary underline">
-                      Clear the filters
-                    </SearchLink>
-                  ) : (
-                    "No pages here yet."
-                  )}
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
+            <NoMatches
+              q={f.q}
+              clear={
+                filtered && (
+                  <SearchLink search={{ sort: f.sort }} className={clearClass}>
+                    Clear filters
+                  </SearchLink>
+                )
+              }
+            />
           ) : layout === "grid" ? (
             <PageGrid items={items} now={now} />
           ) : (
@@ -130,6 +131,7 @@ export default function ProjectPage(props: ProjectProps) {
           />
         </main>
         </div>
+        )}
       </div>
     </AppShell>
   );

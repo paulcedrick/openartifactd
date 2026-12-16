@@ -3,7 +3,7 @@ import { AppShell } from "@/components/shell";
 import { LayoutToggle, PageGrid, PageHead, PageRows, Pager, SortMenu, sortIn, sortParam, sortsFor, useLayout } from "@/components/bits";
 import { ActiveFilter, CheckList, SearchBox, TagChips, toggle } from "@/components/filters";
 import { NewDocButton } from "@/components/new-doc";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { NoMatches, NothingPublished, clearClass } from "@/components/empty-states";
 import { atLeast, list, plural } from "@/lib/format";
 import type { Layout } from "@/lib/urls";
 import type { EverythingSearch } from "@/lib/search";
@@ -43,6 +43,8 @@ export default function Everything(props: EverythingProps) {
   const toggleProject = (v: string) => (v === NONE ? search({ none: !f.none || undefined }) : search({ project: toggle(projects, v) }));
   const projectLabels = [...projects, ...(f.none ? ["No project"] : [])];
   const filtered = !!(f.q || kinds.length || projectsOn.length || agents.length || tags.length);
+  /** Nothing published anywhere: no search, filters or sort to offer, only the way to start. */
+  const blank = facets.total === 0;
 
   return (
     <AppShell shell={shell} active="everything">
@@ -51,10 +53,17 @@ export default function Everything(props: EverythingProps) {
           title="Everything"
           sub={`${plural(facets.total, "page")} across projects, ${sort === "title" ? "by title" : sort === "created" ? "newest first" : sort === "relevance" ? "best match first" : "most recently updated first"}`}
         >
-          <LayoutToggle value={layout} onChange={setLayout} />
-          <SortMenu value={sort} options={sortsFor(!!f.q)} searchFor={(s) => search({ sort: sortParam(s, !!f.q) })} />
-          <NewDocButton />
+          {!blank && (
+            <>
+              <LayoutToggle value={layout} onChange={setLayout} />
+              <SortMenu value={sort} options={sortsFor(!!f.q)} searchFor={(s) => search({ sort: sortParam(s, !!f.q) })} />
+            </>
+          )}
+          {!blank && <NewDocButton />}
         </PageHead>
+        {blank ? (
+          <NothingPublished />
+        ) : (
         <div className="flex flex-wrap items-start gap-6">
         <aside aria-label="Filters" className="flex w-full flex-col gap-5 max-lg:order-last max-lg:rounded-lg max-lg:border max-lg:bg-card max-lg:p-4 lg:sticky lg:top-6 lg:w-52 lg:shrink-0">
           {facets.kinds.some(([k]) => k !== "page") && (
@@ -94,20 +103,16 @@ export default function Everything(props: EverythingProps) {
             {tags.length > 0 && <ActiveFilter label={`Tags: ${tags.map((t) => `#${t}`).join(" ")}`} clear={search({ tag: undefined })} />}
           </div>
           {items.length === 0 ? (
-            <Empty className="rounded-lg border bg-card">
-              <EmptyHeader>
-                <EmptyTitle>Nothing matches</EmptyTitle>
-                <EmptyDescription>
-                  {filtered ? (
-                    <Link to="/everything" className="text-primary underline">
-                      Clear filters
-                    </Link>
-                  ) : (
-                    "Nothing has been published yet."
-                  )}
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
+            <NoMatches
+              q={f.q}
+              clear={
+                filtered && (
+                  <Link to="/everything" className={clearClass}>
+                    Clear filters
+                  </Link>
+                )
+              }
+            />
           ) : layout === "grid" ? (
             <PageGrid items={items} now={shell.now} showProject />
           ) : (
@@ -131,6 +136,7 @@ export default function Everything(props: EverythingProps) {
           )}
         </main>
         </div>
+        )}
       </div>
     </AppShell>
   );

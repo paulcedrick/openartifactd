@@ -3,7 +3,8 @@ import { AppShell } from "@/components/shell";
 import { LayoutToggle, PageHead, SortMenu, useLayout } from "@/components/bits";
 import { SearchBox } from "@/components/filters";
 import { SearchLink } from "@/components/links";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { TagIcon } from "lucide-react";
+import { EmptyCard, NoMatches, NothingPublished, clearClass, nothingPublished } from "@/components/empty-states";
 import { ago, plural } from "@/lib/format";
 import type { Layout } from "@/lib/urls";
 import type { TagsSearch, TagsSort } from "@/lib/search";
@@ -29,11 +30,23 @@ export default function TagsPage({ shell, tags, total, filter: f, layout: initia
     <AppShell shell={shell} active="tags">
       <div className="mx-auto flex max-w-[1200px] flex-col gap-5 px-4 pt-6 pb-14 sm:px-8">
         <PageHead title="Tags" sub="Every tag, across projects. Open one to see everything made for it.">
-          <div className="w-full sm:w-64">
-            <SearchBox value={f.q} label="Find a tag" placeholder="Find a tag" base={{ sort: f.sort }} />
-          </div>
+          {total > 0 && (
+            <div className="w-full sm:w-64">
+              <SearchBox value={f.q} label="Find a tag" placeholder="Find a tag" base={{ sort: f.sort }} />
+            </div>
+          )}
         </PageHead>
 
+        {total === 0 ? (
+          nothingPublished(shell) ? (
+            <NothingPublished />
+          ) : (
+            <EmptyCard icon={<TagIcon />} title="No tags yet">
+              Tags show up here when an agent or a person publishes with them.
+            </EmptyCard>
+          )
+        ) : (
+        <>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-3">
           <span className="font-semibold">{f.q ? `${tags.length} of ${plural(total, "tag")}` : plural(total, "tag")}</span>
           {f.q && <span className="text-muted-foreground">· matching “{f.q}”</span>}
@@ -44,20 +57,14 @@ export default function TagsPage({ shell, tags, total, filter: f, layout: initia
         </div>
 
         {tags.length === 0 ? (
-          <Empty className="rounded-lg border bg-card">
-            <EmptyHeader>
-              <EmptyTitle>{total ? "No tags match" : "No tags yet"}</EmptyTitle>
-              <EmptyDescription>
-                {total ? (
-                  <SearchLink search={{ sort: f.sort }} className="text-primary underline">
-                    Show all tags
-                  </SearchLink>
-                ) : (
-                  "Tags show up here when an agent or a person publishes with them."
-                )}
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <NoMatches
+            q={f.q}
+            clear={
+              <SearchLink search={{ sort: f.sort }} className={clearClass}>
+                Show all tags
+              </SearchLink>
+            }
+          />
         ) : layout === "grid" ? (
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,220px),1fr))] gap-3">
             {tags.map((t) => (
@@ -94,6 +101,8 @@ export default function TagsPage({ shell, tags, total, filter: f, layout: initia
               </li>
             ))}
           </ul>
+        )}
+        </>
         )}
       </div>
     </AppShell>

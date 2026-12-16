@@ -8,7 +8,7 @@ import { PageThumb } from "./bits";
 export function FirstRun({ appUrl }: { appUrl: string }) {
   const cmd = `claude mcp add --transport http artifacts ${appUrl}/mcp --scope user`;
   return (
-    <main className="mx-auto grid max-w-[1080px] items-center gap-12 px-4 pt-10 pb-16 sm:px-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+    <main className="mx-auto grid max-w-[1200px] items-center gap-12 px-4 pt-6 pb-16 sm:px-8 lg:grid-cols-[minmax(0,1fr)_340px]">
       <div className="flex flex-col gap-6">
         <div>
           <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.01em]">Nothing published yet</h1>
