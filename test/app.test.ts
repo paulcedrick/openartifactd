@@ -254,6 +254,39 @@ describe("viewing", () => {
     expect(projects.projects.map((p) => p.name).sort()).toEqual(["infra", "metrics", null].sort());
   });
 
+  test("with nothing published, the listings offer a way to start instead of empty filters and search", async () => {
+    const { req, session } = await setup();
+    const cookie = await session();
+    const get = async (path: string) => (await req(path, { headers: { cookie } })).text();
+
+    for (const path of ["/everything", "/everything?q=plan", "/tags"]) {
+      const html = await get(path);
+      expect(html).toContain("Nothing published yet");
+      expect(html).toContain("Connect an agent");
+      // No filter column (it pushed the empty state aside) and no search box over nothing.
+      expect(html).not.toContain('aria-label="Filters"');
+      expect(html).not.toContain('role="search"');
+    }
+    const loose = await get("/no-project");
+    expect(loose).toContain("No pages without a project");
+    expect(loose).not.toContain("Recent changes");
+  });
+
+  test("a search that finds nothing names the search and offers to clear it, keeping the filters", async () => {
+    const { req, session, key } = await published();
+    await req("/api/artifacts", json({ title: "Weekly metrics report", html: "<p>Report</p>", project: "metrics", tags: ["report"] }, key));
+    const cookie = await session();
+    const get = async (path: string) => (await req(path, { headers: { cookie } })).text();
+
+    const everything = await get("/everything?q=zzzz");
+    expect(everything).toContain("Nothing matches “zzzz”");
+    expect(everything).toMatch(/href="\/everything"[^>]*>Clear filters/);
+    expect(everything).toContain('aria-label="Filters"');
+    expect(everything).not.toContain("Nothing published yet");
+    // Pages exist but none is tagged with this: still not "nothing published".
+    expect(await get("/tags?q=zzzz")).toContain("Nothing matches “zzzz”");
+  });
+
   test("the sidebar lists the workspace's projects, newest activity first, and marks the one open", async () => {
     const { req, session, key, id } = await published();
     await req(`/api/artifacts/${id}/versions`, json({ html: PAGE, project: "infra" }, key));

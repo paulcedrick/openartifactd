@@ -5,7 +5,7 @@ import { AvatarStack, LayoutToggle, PageGrid, PageHead, PageRows, Pager, Panel, 
 import { RecentChanges } from "@/components/changes";
 import { CheckList, SearchBox, TagChips, toggle } from "@/components/filters";
 import { MergeTag, RenameTag } from "@/components/rename-tag";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { NoMatches, clearClass } from "@/components/empty-states";
 import { ago, atLeast, list, plural } from "@/lib/format";
 import type { Layout } from "@/lib/urls";
 import type { TagSearch } from "@/lib/search";
@@ -132,20 +132,16 @@ export default function TagPage(props: TagProps) {
             </div>
           </div>
           {items.length === 0 ? (
-            <Empty className="rounded-lg border bg-card">
-              <EmptyHeader>
-                <EmptyTitle>Nothing matches</EmptyTitle>
-                <EmptyDescription>
-                  {filtered ? (
-                    <SearchLink search={{ sort: f.sort }} className="text-primary underline">
-                      Clear the filters
-                    </SearchLink>
-                  ) : (
-                    "No pages with this tag."
-                  )}
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
+            <NoMatches
+              q={f.q}
+              clear={
+                filtered && (
+                  <SearchLink search={{ sort: f.sort }} className={clearClass}>
+                    Clear filters
+                  </SearchLink>
+                )
+              }
+            />
           ) : layout === "grid" ? (
             <PageGrid items={items} now={now} showProject />
           ) : (
