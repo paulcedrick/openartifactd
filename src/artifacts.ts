@@ -222,7 +222,8 @@ const TYPES: Record<string, string> = {
 export const typeFor = (path: string) => TYPES[path.split(".").pop()!.toLowerCase()];
 
 const MAX_FILES = 200;
-const PATH_RE = /^(?!.*\.\.)(?!\/)[A-Za-z0-9._\-/ ]{1,200}$/;
+/** A file path inside a page: no leading slash, no "..", plain characters. */
+export const PATH_RE = /^(?!.*\.\.)(?!\/)[A-Za-z0-9._\-/ ]{1,200}$/;
 
 /** One spelling per tag: lowercase, with spaces and underscores as hyphens ("Managed Cloud", "managed_cloud": managed-cloud). */
 export const normalizeTag = (t: string) =>

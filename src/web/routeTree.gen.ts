@@ -27,6 +27,7 @@ import { Route as ResetTokenRouteImport } from './routes/reset.$token'
 import { Route as SettingsKeysRouteImport } from './routes/settings.keys'
 import { Route as SettingsPeopleRouteImport } from './routes/settings.people'
 import { Route as SettingsSetupRouteImport } from './routes/settings.setup'
+import { Route as SettingsTransferRouteImport } from './routes/settings.transfer'
 import { Route as SettingsUpdatesRouteImport } from './routes/settings.updates'
 import { Route as SettingsUsageRouteImport } from './routes/settings.usage'
 import { Route as SettingsWorkspaceRouteImport } from './routes/settings.workspace'
@@ -126,6 +127,11 @@ const SettingsSetupRoute = SettingsSetupRouteImport.update({
   path: '/settings/setup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SettingsTransferRoute = SettingsTransferRouteImport.update({
+  id: '/settings/transfer',
+  path: '/settings/transfer',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsUpdatesRoute = SettingsUpdatesRouteImport.update({
   id: '/settings/updates',
   path: '/settings/updates',
@@ -186,6 +192,7 @@ export interface FileRoutesByFullPath {
   '/settings/keys': typeof SettingsKeysRoute
   '/settings/people': typeof SettingsPeopleRoute
   '/settings/setup': typeof SettingsSetupRoute
+  '/settings/transfer': typeof SettingsTransferRoute
   '/settings/updates': typeof SettingsUpdatesRoute
   '/settings/usage': typeof SettingsUsageRoute
   '/settings/workspace': typeof SettingsWorkspaceRoute
@@ -214,6 +221,7 @@ export interface FileRoutesByTo {
   '/settings/keys': typeof SettingsKeysRoute
   '/settings/people': typeof SettingsPeopleRoute
   '/settings/setup': typeof SettingsSetupRoute
+  '/settings/transfer': typeof SettingsTransferRoute
   '/settings/updates': typeof SettingsUpdatesRoute
   '/settings/usage': typeof SettingsUsageRoute
   '/settings/workspace': typeof SettingsWorkspaceRoute
@@ -243,6 +251,7 @@ export interface FileRoutesById {
   '/settings/keys': typeof SettingsKeysRoute
   '/settings/people': typeof SettingsPeopleRoute
   '/settings/setup': typeof SettingsSetupRoute
+  '/settings/transfer': typeof SettingsTransferRoute
   '/settings/updates': typeof SettingsUpdatesRoute
   '/settings/usage': typeof SettingsUsageRoute
   '/settings/workspace': typeof SettingsWorkspaceRoute
@@ -273,6 +282,7 @@ export interface FileRouteTypes {
     | '/settings/keys'
     | '/settings/people'
     | '/settings/setup'
+    | '/settings/transfer'
     | '/settings/updates'
     | '/settings/usage'
     | '/settings/workspace'
@@ -301,6 +311,7 @@ export interface FileRouteTypes {
     | '/settings/keys'
     | '/settings/people'
     | '/settings/setup'
+    | '/settings/transfer'
     | '/settings/updates'
     | '/settings/usage'
     | '/settings/workspace'
@@ -329,6 +340,7 @@ export interface FileRouteTypes {
     | '/settings/keys'
     | '/settings/people'
     | '/settings/setup'
+    | '/settings/transfer'
     | '/settings/updates'
     | '/settings/usage'
     | '/settings/workspace'
@@ -358,6 +370,7 @@ export interface RootRouteChildren {
   SettingsKeysRoute: typeof SettingsKeysRoute
   SettingsPeopleRoute: typeof SettingsPeopleRoute
   SettingsSetupRoute: typeof SettingsSetupRoute
+  SettingsTransferRoute: typeof SettingsTransferRoute
   SettingsUpdatesRoute: typeof SettingsUpdatesRoute
   SettingsUsageRoute: typeof SettingsUsageRoute
   SettingsWorkspaceRoute: typeof SettingsWorkspaceRoute
@@ -496,6 +509,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsSetupRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/settings/transfer': {
+      id: '/settings/transfer'
+      path: '/settings/transfer'
+      fullPath: '/settings/transfer'
+      preLoaderRoute: typeof SettingsTransferRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings/updates': {
       id: '/settings/updates'
       path: '/settings/updates'
@@ -574,6 +594,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsKeysRoute: SettingsKeysRoute,
   SettingsPeopleRoute: SettingsPeopleRoute,
   SettingsSetupRoute: SettingsSetupRoute,
+  SettingsTransferRoute: SettingsTransferRoute,
   SettingsUpdatesRoute: SettingsUpdatesRoute,
   SettingsUsageRoute: SettingsUsageRoute,
   SettingsWorkspaceRoute: SettingsWorkspaceRoute,

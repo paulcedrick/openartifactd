@@ -343,3 +343,21 @@ leaves a notice in the Postgres log).
 The updater also takes a `pg_dump -Fc` before every update and keeps the last 5 in the `backups` volume. To
 restore one: stop the app, then `docker compose exec -T db pg_restore -U openartifactd -d openartifactd --clean
 --if-exists < the-file.dump` (copy it out of the volume first), and start the version named in the file.
+
+## Moving to another server
+
+**Export and import** (in the account menu, for a workspace's owners and admins) moves pages, docs and decks to
+another openartifactd server, or into another workspace on the same one. Nothing on the old server changes.
+
+1. On the old server, press **Download export**. You get one file, `openartifactd-<workspace>-<date>.ndjson.gz`:
+   every artifact with all its versions, files, notes and dates, its project and tags, doc images and comments, and
+   slide comments.
+2. On the new server, pick the file under **Import** and press **Import**. The page reads the file in the browser
+   and sends one version at a time, so no request is bigger than one publish (`MAX_UPLOAD_MB`).
+
+Artifacts keep their ids, so `/a/<id>` links work on the new server, unless an id is taken there; then the import
+gives it a new one and lists it. Agents keep their names as revoked keys: connect them again to publish on the new
+server. Versions published by a person are matched to a member of the workspace with the same email, then login.
+
+An import stopped halfway (a closed tab, a limit reached) carries on when you import the same file again: what is
+already there is skipped. API keys, people and invites don't move; invite people again on the new server.
