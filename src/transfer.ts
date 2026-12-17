@@ -23,9 +23,13 @@ import { docFileKey, fileKey, type Storage } from "./storage.ts";
 import { randomString, sha256 } from "./crypto.ts";
 import type { WorkspaceId } from "./workspaces.ts";
 import { FRAGMENT } from "./doc-blocks.ts";
+import { INDEX, memoryName, NOTEBOOK_LIMIT } from "./memory.ts";
+import { frontMatter } from "./markdown.ts";
 
 export const EXPORT_FORMAT = "openartifactd-export";
-export const EXPORT_VERSION = 1;
+/** 2 when the file has project memory, which releases before 0.31.0 can't import; else 1, which they can. */
+export const EXPORT_VERSION = 2;
+export const EXPORT_VERSIONS = [1, 2] as const;
 
 /** Who published something: an agent's name, a person's login and email. */
 type Person = { login: string; email: string | null } | null;
@@ -33,7 +37,7 @@ type Person = { login: string; email: string | null } | null;
 export type ExportHeader = {
   type: "header";
   format: typeof EXPORT_FORMAT;
-  version: typeof EXPORT_VERSION;
+  version: (typeof EXPORT_VERSIONS)[number];
   /** The release that wrote the file. */
   app: string;
   /** The server's address. Doc images point at it, and the import points them at the new server. */
@@ -45,6 +49,8 @@ export type ExportHeader = {
   images: number;
   /** Every version's files and every doc image, before base64. */
   bytes: number;
+  /** Project memory notebooks, live and forgotten, whose lines follow the artifacts'. */
+  notebooks?: number;
 };
 
 export type ExportThread = {
@@ -96,16 +102,31 @@ export type ExportVersion = {
 
 export type ExportImage = { type: "image"; artifact: string; name: string; created_at: string; data: string };
 
+/** One project memory notebook (src/memory.ts) with its changes, oldest first. */
+export type ExportNotebook = {
+  type: "memory";
+  project: string;
+  name: string;
+  text: string;
+  version: string;
+  created_at: string;
+  updated_at: string;
+  by: string | null;
+  forgotten: { at: string; reason: string | null; by: string | null; index_line: string | null } | null;
+  changes: { kind: string; text: string | null; reason: string | null; by: string | null; created_at: string }[];
+};
+
 export type ExportEnd = {
   type: "end";
   artifacts: number;
   versions: number;
   images: number;
+  notebooks?: number;
   /** Files the server lists but couldn't read from storage. They are left out. */
   missing: string[];
 };
 
-export type ExportLine = ExportHeader | ExportArtifact | ExportVersion | ExportImage | ExportEnd;
+export type ExportLine = ExportHeader | ExportArtifact | ExportVersion | ExportImage | ExportNotebook | ExportEnd;
 
 /** What the import was given for one request: an item, with its artifact's line and the file's source server. */
 export type ImportItem = { source: string; artifact: ExportArtifact; item: ExportVersion | ExportImage };
@@ -151,11 +172,12 @@ export class Transfer {
              (select count(*)::int from versions where workspace_id = ${ws}) as versions,
              (select coalesce(sum(total_bytes), 0)::float8 from versions where workspace_id = ${ws}) as version_bytes,
              (select count(*)::int from doc_files where workspace_id = ${ws}) as images,
-             (select coalesce(sum(size), 0)::float8 from doc_files where workspace_id = ${ws}) as image_bytes`;
+             (select coalesce(sum(size), 0)::float8 from doc_files where workspace_id = ${ws}) as image_bytes,
+             (select count(*)::int from memory_notebooks where workspace_id = ${ws}) as notebooks`;
     yield {
       type: "header",
       format: EXPORT_FORMAT,
-      version: EXPORT_VERSION,
+      version: totals.notebooks ? EXPORT_VERSION : 1,
       app: this.opts.version,
       source: this.opts.appUrl,
       workspace,
@@ -164,6 +186,7 @@ export class Transfer {
       versions: totals.versions,
       images: totals.images,
       bytes: Number(totals.version_bytes) + Number(totals.image_bytes),
+      ...(totals.notebooks ? { notebooks: totals.notebooks } : {}),
     };
     const ids: { id: string }[] = await this.db.in(ws)`select id from artifacts where workspace_id = ${ws} order by created_at, id`;
     const end: ExportEnd = { type: "end", artifacts: 0, versions: 0, images: 0, missing: [] };
@@ -236,7 +259,82 @@ export class Transfer {
         end.images++;
       }
     }
+    for await (const n of this.notebooks(ws)) {
+      yield n;
+      end.notebooks = (end.notebooks ?? 0) + 1;
+    }
     yield end;
+  }
+
+  /** The workspace's memory notebooks, forgotten ones too (they can still be restored), with their changes. */
+  private async *notebooks(ws: WorkspaceId): AsyncGenerator<ExportNotebook> {
+    const rows: { id: string; project: string; name: string; text: string; version: string; created_at: Date; updated_at: Date; by: string | null; forgotten_at: Date | null; forgotten_reason: string | null; forgotten_by: string | null; index_line: string | null }[] =
+      await this.db.in(ws)`
+        select n.id, n.project, n.name, n.text, n.version, n.created_at, n.updated_at, coalesce(k.label, u.login) as by,
+               n.forgotten_at, n.forgotten_reason, coalesce(fk.label, fu.login) as forgotten_by, n.index_line
+        from memory_notebooks n
+        left join api_keys k on k.id = n.updated_by_key left join users u on u.id = n.updated_by_user
+        left join api_keys fk on fk.id = n.forgotten_by_key left join users fu on fu.id = n.forgotten_by_user
+        where n.workspace_id = ${ws} order by n.created_at, n.id`;
+    for (const n of rows) {
+      const changes: { kind: string; text: string | null; reason: string | null; by: string | null; created_at: Date }[] = await this.db.in(ws)`
+        select c.kind, c.text, c.reason, coalesce(k.label, u.login) as by, c.created_at
+        from memory_changes c left join api_keys k on k.id = c.by_key left join users u on u.id = c.by_user
+        where c.notebook_id = ${n.id} and c.workspace_id = ${ws} order by c.created_at, c.id`;
+      yield {
+        type: "memory",
+        project: n.project,
+        name: n.name,
+        text: n.text,
+        version: n.version,
+        created_at: iso(n.created_at),
+        updated_at: iso(n.updated_at),
+        by: n.by,
+        forgotten: n.forgotten_at ? { at: iso(n.forgotten_at), reason: n.forgotten_reason, by: n.forgotten_by, index_line: n.index_line } : null,
+        changes: changes.map((c) => ({ kind: c.kind, text: c.text, reason: c.reason, by: c.by, created_at: iso(c.created_at) })),
+      };
+    }
+  }
+
+  /**
+   * Adds one memory notebook from an export, with its changes. A notebook already here (same project, name and
+   * creation time) is skipped, so importing the file again adds nothing twice. Agents and people are matched as for
+   * versions.
+   */
+  async importNotebook(ws: WorkspaceId, input: unknown, importer: { userId: number }): Promise<{ name: string; project: string; status: "added" | "already" }> {
+    const n = checkNotebook((input as { memory?: unknown } | null)?.memory);
+    const [had] = await this.db.in(ws)`
+      select 1 from memory_notebooks where workspace_id = ${ws} and lower(project) = lower(${n.project}) and name = ${n.name} and created_at = ${n.created_at}`;
+    if (had) return { name: n.name, project: n.project, status: "already" };
+    const size = n.changes.reduce((s, c) => s + (c.text ? enc.encode(c.text).byteLength : 0), enc.encode(n.text).byteLength);
+    await this.artifacts.seam.check(ws, { kind: "storage.add", bytes: size });
+    // Who: an agent by name (a revoked key that carries it) or a member by login; the importer when neither matches.
+    const who = async (label: string | null): Promise<{ key: number | null; user: number | null }> => {
+      if (!label) return { key: null, user: null };
+      const user = await this.person(ws, { login: label, email: null });
+      return user ? { key: null, user } : { key: await this.agent(ws, label, importer.userId), user: null };
+    };
+    const by = await who(n.by);
+    const forgottenBy = n.forgotten ? await who(n.forgotten.by) : { key: null, user: null };
+    const changeBy = await Promise.all(n.changes.map((c) => who(c.by)));
+    const status = await this.db.in(ws).begin(async (tx) => {
+      // A live notebook of that name is already here (written since): keep it, and bring this one in forgotten.
+      const [live] = n.forgotten ? [] : await tx`select 1 from memory_notebooks where workspace_id = ${ws} and lower(project) = lower(${n.project}) and name = ${n.name} and forgotten_at is null`;
+      const forgotten = n.forgotten ?? (live ? { at: new Date().toISOString(), reason: "Imported beside a notebook of the same name", by: null, index_line: null } : null);
+      const [row] = await tx`
+        insert into memory_notebooks (workspace_id, project, name, title, description, text, version, created_at, updated_at, updated_by_key, updated_by_user,
+                                      forgotten_at, forgotten_reason, forgotten_by_key, forgotten_by_user, index_line)
+        values (${ws}, ${n.project}, ${n.name}, ${n.title}, ${n.description}, ${n.text}, ${n.version}, ${n.created_at}, ${n.updated_at}, ${by.key}, ${by.user},
+                ${forgotten?.at ?? null}, ${forgotten?.reason ?? null}, ${forgottenBy.key}, ${forgottenBy.user}, ${forgotten?.index_line ?? null})
+        returning id`;
+      for (const [i, c] of n.changes.entries()) {
+        await tx`insert into memory_changes (workspace_id, notebook_id, kind, text, reason, by_key, by_user, created_at)
+                 values (${ws}, ${row.id}, ${c.kind}, ${c.text}, ${c.reason}, ${changeBy[i]!.key}, ${changeBy[i]!.user}, ${c.created_at})`;
+      }
+      return "added" as const;
+    });
+    this.artifacts.seam.emit({ type: "usage.changed", ws });
+    return { name: n.name, project: n.project, status };
   }
 
   private async threads(ws: WorkspaceId, id: string): Promise<ExportThread[]> {
@@ -513,6 +611,51 @@ export function checkItem(input: unknown): ImportItem {
       user: person(it.user),
       files: checked,
     },
+  };
+}
+
+const CHANGE_KINDS = ["create", "write", "edit", "append", "forget", "restore"];
+
+/** A memory line from an export, checked field by field like the artifacts'. */
+export function checkNotebook(input: unknown): ExportNotebook & { title: string | null; description: string | null } {
+  const r = (input ?? {}) as Record<string, unknown>;
+  if (r.type !== "memory") throw new TransferError("Not an export file's memory line.");
+  const project = str(r.project, "memory project", 200).trim();
+  if (!project) throw new TransferError("Bad memory project in the export.");
+  let name: string;
+  try {
+    name = memoryName(r.name);
+  } catch {
+    throw new TransferError("Bad memory notebook name in the export.");
+  }
+  const text = str(r.text, "memory text", NOTEBOOK_LIMIT * 2);
+  const fm = frontMatter(text).data;
+  const field = (k: string) => fm.find(([key]) => key.toLowerCase() === k)?.[1]?.trim().slice(0, k === "name" ? 200 : 500) || null;
+  const f = r.forgotten as Record<string, unknown> | null | undefined;
+  return {
+    type: "memory",
+    project,
+    name,
+    title: name === INDEX ? null : field("name"),
+    description: name === INDEX ? null : field("description"),
+    text,
+    version: str(r.version, "memory version", 40),
+    created_at: date(r.created_at, "date"),
+    updated_at: date(r.updated_at, "date"),
+    by: str(r.by ?? null, "memory author", 200, { nullable: true }),
+    forgotten: f
+      ? { at: date(f.at, "date"), reason: str(f.reason ?? null, "reason", 1000, { nullable: true }), by: str(f.by ?? null, "author", 200, { nullable: true }), index_line: str(f.index_line ?? null, "index line", 4000, { nullable: true }) }
+      : null,
+    changes: (Array.isArray(r.changes) ? r.changes : []).slice(0, 5000).map((c: Record<string, unknown>) => {
+      if (!CHANGE_KINDS.includes(c.kind as string)) throw new TransferError("Bad memory change in the export.");
+      return {
+        kind: c.kind as string,
+        text: str(c.text ?? null, "memory change", NOTEBOOK_LIMIT * 2, { nullable: true }),
+        reason: str(c.reason ?? null, "reason", 1000, { nullable: true }),
+        by: str(c.by ?? null, "author", 200, { nullable: true }),
+        created_at: date(c.created_at, "date"),
+      };
+    }),
   };
 }
 

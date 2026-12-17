@@ -3,8 +3,10 @@
 // Written for openartifactd; some rules draw on ideas from Impeccable (https://github.com/pbakaus/impeccable,
 // Apache-2.0), rewritten here rather than copied. See NOTICE.
 
-export const GUIDE_TOPICS = ["pages", "design", "ui", "diagrams", "check", "slides"] as const;
-/** Topics in the guide read whole (no topic). Slides are only for decks, so an agent asks for them by name. */
+import { MEMORY_GUIDE } from "./memory.ts";
+
+export const GUIDE_TOPICS = ["pages", "design", "ui", "diagrams", "check", "slides", "memory"] as const;
+/** Topics in the guide read whole (no topic). Slides are only for decks and memory isn't about pages, so an agent asks for them by name. */
 const WHOLE: readonly GuideTopic[] = ["pages", "design", "ui", "diagrams", "check"];
 export type GuideTopic = (typeof GUIDE_TOPICS)[number];
 
@@ -256,7 +258,7 @@ deck again before each edit. Their comments are pinned to slides: read_deck list
 reply_comment, resolve_comment and add_comment (with slide) work on decks as on docs. Close the tags you open:
 people click a heading, paragraph or list item to type in it, and an unclosed <p> or <li> stops that working.`;
 
-const SECTIONS: Record<GuideTopic, string> = { pages: PAGES, design: DESIGN, ui: UI, diagrams: DIAGRAMS, check: CHECK, slides: SLIDES };
+const SECTIONS: Record<GuideTopic, string> = { pages: PAGES, design: DESIGN, ui: UI, diagrams: DIAGRAMS, check: CHECK, slides: SLIDES, memory: MEMORY_GUIDE };
 
 function houseStyleSection(site: string, houseStyle: string | null): string {
   if (!houseStyle) {
@@ -276,7 +278,7 @@ export function guideText(site: string, houseStyle: string | null, topic?: Guide
     `# How to make a good page on ${site}\n\n` +
     "Read this before your first publish in a session, then follow it. " +
     `Topics: ${GUIDE_TOPICS.join(", ")}; call guide with a topic to read only that part. ` +
-    'For a deck (slides to present), read topic "slides": it is not part of this whole guide.';
+    'For a deck (slides to present), read topic "slides"; for project memory, topic "memory". Neither is part of this whole guide.';
   if (topic) {
     const parts = [SECTIONS[topic]];
     if (topic === "design" || topic === "slides") parts.push(houseStyleSection(site, houseStyle));

@@ -12,6 +12,13 @@ import type { ThreadView } from "./doc-comments.ts";
 import { UPLOAD_TTL_MINUTES, type UploadMeta, type Uploads } from "./uploads.ts";
 import { GUIDE_TOPICS, guideText, type GuideTopic } from "./guide.ts";
 import type { WorkspaceId } from "./workspaces.ts";
+import { FORGET_DAYS, INDEX, isMemoryError, MEMORY_RULES, memoryName, type Memory } from "./memory.ts";
+
+/**
+ * How much start-of-session text (initialize's instructions) to send. Claude Code 2.1 keeps about 4,000 characters
+ * and cuts the rest, so the project's index goes in only when the whole text fits; else the session is told to read it.
+ */
+export const INSTRUCTIONS_LIMIT = 3_800;
 
 /** read_artifact returns text files inline up to this many bytes in total. */
 export const INLINE_LIMIT = 400_000;
@@ -46,6 +53,10 @@ const TAGS_PARAM = {
   description: "A few lowercase tags, like managed-cloud. Reuse tags that exist (list_tags): usually one for the feature or ticket and one for the kind of page (plan, design-options, walkthrough, research, deck).",
 };
 
+const MEMORY_PROJECT = { type: "string", description: "The project, usually the repository's name. Default: the one in the connection link (…/mcp?project=name)." };
+const MEMORY_NAME = { type: "string", description: `${INDEX}, or a notebook: lowercase words joined by dashes, like cloud-deploy.md.` };
+const IF_VERSION = { type: "string", description: 'The version memory_read gave you, or "new" to create the notebook. A change made with an old version is refused with the current text.' };
+
 /** Tool definitions. `site` is the instance name, so agents know where their pages go. */
 export const tools = (site: string) => [
   {
@@ -60,7 +71,7 @@ export const tools = (site: string) => [
         topic: {
           type: "string",
           enum: [...GUIDE_TOPICS],
-          description: "pages: when and how to make one; design: visual by content type, first screen, layout, type, colours, what to avoid, house style; ui: tools, dashboards and interactive pages; diagrams: drawing them in SVG; check: looking at the page before publishing; slides: decks (create_deck), their layouts and sizes. Default: all of it except slides.",
+          description: "pages: when and how to make one; design: visual by content type, first screen, layout, type, colours, what to avoid, house style; ui: tools, dashboards and interactive pages; diagrams: drawing them in SVG; check: looking at the page before publishing; slides: decks (create_deck), their layouts and sizes; memory: project memory, what to save and when to forget. Default: all of it except slides and memory.",
         },
       },
     },
@@ -364,6 +375,71 @@ export const tools = (site: string) => [
       required: ["id", "ops"],
     },
   },
+  {
+    name: "memory_list",
+    description:
+      "The project's memory: MEMORY.md (the index) and each notebook's name, description (when to read it), size, and who changed it last. " +
+      "Without a project, and none set in the connection link, it lists the projects that have memory.",
+    inputSchema: { type: "object", properties: { project: MEMORY_PROJECT } },
+  },
+  {
+    name: "memory_read",
+    description:
+      `Read one notebook of the project's memory, or ${INDEX} (the index), with its version. Pass that version as if_version to change it. ` +
+      `Read ${INDEX} at the start of a task, then only the notebooks the task touches.`,
+    inputSchema: { type: "object", properties: { project: MEMORY_PROJECT, name: MEMORY_NAME }, required: ["name"] },
+  },
+  {
+    name: "memory_write",
+    description:
+      'Create a notebook (if_version "new") or replace one whole (if_version from memory_read). A notebook starts with front matter: name, and a description saying when to read it. ' +
+      `A new notebook also gets one line in ${INDEX}. To change part of one, use memory_edit or memory_append instead.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: MEMORY_PROJECT,
+        name: MEMORY_NAME,
+        text: { type: "string", description: "The whole notebook, Markdown: ---\\nname: …\\ndescription: Read before …\\n---\\n- facts…" },
+        if_version: IF_VERSION,
+      },
+      required: ["name", "text", "if_version"],
+    },
+  },
+  {
+    name: "memory_edit",
+    description: "Replace text in a notebook: old_text must appear exactly once. For correcting a fact that turned out wrong or changed.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: MEMORY_PROJECT,
+        name: MEMORY_NAME,
+        old_text: { type: "string", description: "Words to replace, exactly as they are, with enough around them to be found once." },
+        new_text: { type: "string", description: "What replaces them. Empty removes them." },
+        if_version: IF_VERSION,
+      },
+      required: ["name", "old_text", "new_text", "if_version"],
+    },
+  },
+  {
+    name: "memory_append",
+    description: "Add lines at the end of a notebook: the usual way to add a fact you just learned.",
+    inputSchema: {
+      type: "object",
+      properties: { project: MEMORY_PROJECT, name: MEMORY_NAME, text: { type: "string", description: "Lines to add, like - Dec 16: deploys need the new key." }, if_version: IF_VERSION },
+      required: ["name", "text", "if_version"],
+    },
+  },
+  {
+    name: "memory_forget",
+    description:
+      `Forget a notebook that turned out wrong or no longer applies: agents stop seeing it at once and its line leaves ${INDEX}. ` +
+      `People can restore it for ${FORGET_DAYS} days. For a notebook that is only partly wrong, use memory_edit.`,
+    inputSchema: {
+      type: "object",
+      properties: { project: MEMORY_PROJECT, name: MEMORY_NAME, reason: { type: "string", description: "What was wrong, or why it no longer applies." }, if_version: IF_VERSION },
+      required: ["name", "reason", "if_version"],
+    },
+  },
 ];
 
 /** One slide for agents: where it is, then its HTML and notes. */
@@ -401,6 +477,7 @@ export type McpDeps = {
   decks: Decks;
   uploads: Uploads;
   storage: Storage;
+  memory: Memory;
   appUrl: string;
   siteName: string;
   /** This server's house style for the guide tool, or null for the brand-neutral defaults. */
@@ -417,16 +494,39 @@ export class McpServer {
     this.appUrl = deps.appUrl;
   }
 
-  /** Returns the JSON-RPC response body, or null for notifications (HTTP 202). Everything happens inside `ws`, the agent's workspace. */
-  async handle(body: unknown, ws: WorkspaceId, actor: Actor): Promise<unknown | null> {
+  /**
+   * Returns the JSON-RPC response body, or null for notifications (HTTP 202). Everything happens inside `ws`, the
+   * agent's workspace. `project` comes from the connection link (/mcp?project=name): the project whose memory the
+   * session starts with, and the memory tools' default.
+   */
+  async handle(body: unknown, ws: WorkspaceId, actor: Actor, opts: { project?: string | null } = {}): Promise<unknown | null> {
+    const project = opts.project?.trim() || null;
     if (Array.isArray(body)) {
-      const out = (await Promise.all(body.map((m) => this.one(m as Rpc, ws, actor)))).filter((r) => r !== null);
+      const out = (await Promise.all(body.map((m) => this.one(m as Rpc, ws, actor, project)))).filter((r) => r !== null);
       return out.length ? out : null;
     }
-    return this.one(body as Rpc, ws, actor);
+    return this.one(body as Rpc, ws, actor, project);
   }
 
-  private async one(msg: Rpc, ws: WorkspaceId, actor: Actor): Promise<unknown | null> {
+  /** What the session starts with about memory: the project's rules and index, or the projects that have memory. */
+  private async memoryStart(ws: WorkspaceId, project: string | null, room: number): Promise<string> {
+    if (project) {
+      try {
+        return await this.deps.memory.sessionText(ws, project, this.deps.siteName, room);
+      } catch (e) {
+        if (!isMemoryError(e)) throw e;
+      }
+    }
+    const projects = await this.deps.memory.projects(ws);
+    return (
+      "Projects keep memory here: a MEMORY.md index and small notebooks that agents read at the start and keep up to date (memory_* tools, guide topic memory). " +
+      (projects.length
+        ? `Projects with memory: ${projects.slice(0, 30).map((p) => p.project).join(", ")}. When your work is in one of them, memory_read MEMORY.md with that project before you start.`
+        : "No project has memory yet.")
+    );
+  }
+
+  private async one(msg: Rpc, ws: WorkspaceId, actor: Actor, project: string | null): Promise<unknown | null> {
     if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
       return { jsonrpc: "2.0", id: msg?.id ?? null, error: { code: -32600, message: "Invalid request" } };
     }
@@ -437,20 +537,21 @@ export class McpServer {
     switch (msg.method) {
       case "initialize": {
         const asked = String(msg.params?.protocolVersion ?? "");
+        const base =
+          `Publish HTML pages to ${this.deps.siteName} with publish_artifact and share the returned link. ` +
+          "Before your first page in a session, call guide and follow it: it says which visual fits the content, how to lay out the page, " +
+          "the colours to use, and how to check the page before publishing. " +
+          "For writing people will keep editing (plans, specs, notes), make a doc with create_doc and change it with read_doc and edit_doc. " +
+          'For slides to present, make a deck with create_deck (read guide topic "slides" first) and change it with read_deck and edit_deck. ' +
+          "Reuse an artifact's id to publish a new version instead of creating duplicates. " +
+          "Tag what you publish with tags that already exist (list_tags), and fix an artifact's tags with update_artifact. " +
+          "When the page is already saved as files, use start_upload and curl instead of publish_artifact. " +
+          "To change an existing page, read_artifact it to disk, edit, and upload a new version.";
         return ok({
           protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: "openartifactd", version: "0.1.0" },
-          instructions:
-            `Publish HTML pages to ${this.deps.siteName} with publish_artifact and share the returned link. ` +
-            "Before your first page in a session, call guide and follow it: it says which visual fits the content, how to lay out the page, " +
-            "the colours to use, and how to check the page before publishing. " +
-            "For writing people will keep editing (plans, specs, notes), make a doc with create_doc and change it with read_doc and edit_doc. " +
-            'For slides to present, make a deck with create_deck (read guide topic "slides" first) and change it with read_deck and edit_deck. ' +
-            "Reuse an artifact's id to publish a new version instead of creating duplicates. " +
-            "Tag what you publish with tags that already exist (list_tags), and fix an artifact's tags with update_artifact. " +
-            "When the page is already saved as files, use start_upload and curl instead of publish_artifact. " +
-            "To change an existing page, read_artifact it to disk, edit, and upload a new version.",
+          instructions: `${base}\n\n${await this.memoryStart(ws, project, INSTRUCTIONS_LIMIT - base.length - 2)}`,
         });
       }
       case "ping":
@@ -458,13 +559,13 @@ export class McpServer {
       case "tools/list":
         return ok({ tools: tools(this.deps.siteName) });
       case "tools/call":
-        return ok(await this.call(String(msg.params?.name ?? ""), (msg.params?.arguments ?? {}) as Record<string, unknown>, ws, actor));
+        return ok(await this.call(String(msg.params?.name ?? ""), (msg.params?.arguments ?? {}) as Record<string, unknown>, ws, actor, project));
       default:
         return err(-32601, `Method not found: ${msg.method}`);
     }
   }
 
-  private async call(name: string, args: Record<string, unknown>, ws: WorkspaceId, actor: Actor) {
+  private async call(name: string, args: Record<string, unknown>, ws: WorkspaceId, actor: Actor, project: string | null = null) {
     const text = (t: string, structured?: unknown, isError = false) => ({
       content: [{ type: "text", text: t }],
       ...(structured ? { structuredContent: structured } : {}),
@@ -478,6 +579,7 @@ export class McpServer {
         }
         return text(guideText(this.deps.siteName, this.deps.houseStyle ?? null, topic as GuideTopic | undefined));
       }
+      if (name.startsWith("memory_")) return await this.memory(name, args, ws, actor, project, text);
       if (name === "publish_artifact") {
         const r = await this.artifacts.publish(ws, fromJson(args), actor);
         const url = `${this.appUrl}/a/${r.id}`;
@@ -687,10 +789,65 @@ export class McpServer {
         return text(e.block ? `${e.message}\n\n[${e.block.id} · ${e.block.hash}] ${e.block.markdown}` : e.message, e.block ? { block: e.block } : undefined, true);
       }
       if (e instanceof PublishError) return text(e.message, undefined, true);
+      if (isMemoryError(e)) return text(e.current ? `${e.message}\n\n${e.current.text}` : e.message, e.current ? { error: e.message, current: e.current } : undefined, true);
       // Over a limit the server's extension sets: say so, and where to raise it.
       if (isLimitError(e)) return text(e.upgrade ? `${e.message} The workspace's admins can raise the limit at ${e.upgrade}` : e.message, e.upgrade ? { upgrade_url: e.upgrade } : undefined, true);
       throw e;
     }
+  }
+
+  private async memory(
+    name: string,
+    args: Record<string, unknown>,
+    ws: WorkspaceId,
+    actor: Actor,
+    connected: string | null,
+    text: (t: string, structured?: unknown, isError?: boolean) => unknown,
+  ) {
+    const mem = this.deps.memory;
+    const asked = str(args.project) ?? connected;
+    if (!asked) {
+      const projects = await mem.projects(ws);
+      const list = projects.map((p) => `- ${p.project} (${p.notebooks} file${p.notebooks === 1 ? "" : "s"})`);
+      if (name === "memory_list") {
+        return text(
+          list.length ? `Projects with memory:\n${list.join("\n")}\n\nPass project to see one.` : "No project has memory yet. Pass project (usually the repository's name) to start one.",
+          { projects },
+        );
+      }
+      return text(`Say which project: pass project, usually the repository's name.${list.length ? ` Projects with memory: ${projects.map((p) => p.project).join(", ")}.` : ""}`, undefined, true);
+    }
+    const project = await mem.resolve(ws, asked);
+    const saved = (r: { project: string; name: string; version: string; size: number; created: boolean; notices: string[] }) =>
+      text([`Saved ${r.name} in ${r.project}, version ${r.version}.`, ...r.notices].join("\n"), r);
+
+    if (name === "memory_list") {
+      const notebooks = await mem.list(ws, project);
+      if (!notebooks.length) {
+        const start = `${project} has no memory yet. Start it with memory_write ${INDEX} and if_version "new".`;
+        return text(`${start}\n\n${MEMORY_RULES}`, { project, notebooks, next: start, rules: MEMORY_RULES });
+      }
+      const lines = notebooks.map((n) => `- ${n.name}${n.description ? `: ${n.description}` : ""} (${kb(n.size)}, ${n.by ?? "someone"} ${new Date(n.updated_at).toISOString().slice(0, 10)})`);
+      return text(`Memory of ${project}:\n${lines.join("\n")}`, { project, notebooks });
+    }
+    if (name === "memory_read") {
+      const n = await mem.read(ws, project, memoryName(args.name));
+      const head = `${n.name} in ${n.project}, version ${n.version}, ${kb(n.size)}, changed by ${n.by ?? "someone"} on ${new Date(n.updated_at).toISOString().slice(0, 10)}`;
+      const rules = n.name === INDEX ? `\n\n---\n${MEMORY_RULES}` : "";
+      // Claude Code shows the structured result in place of the text, so the rules ride in both.
+      return text(`${head}\n\n${n.text}${rules}`, { project: n.project, name: n.name, version: n.version, text: n.text, ...(rules ? { rules: MEMORY_RULES } : {}) });
+    }
+    if (name === "memory_write") return saved(await mem.write(ws, project, args.name, args.text, args.if_version, actor));
+    if (name === "memory_edit") return saved(await mem.edit(ws, project, args.name, args.old_text, args.new_text, args.if_version, actor));
+    if (name === "memory_append") return saved(await mem.append(ws, project, args.name, args.text, args.if_version, actor));
+    if (name === "memory_forget") {
+      const r = await mem.forget(ws, project, args.name, args.reason, args.if_version, actor);
+      return text(
+        `Forgot ${r.name} in ${r.project}: agents no longer see it${r.index_version ? `, and its line left ${INDEX} (now version ${r.index_version})` : ""}. People can restore it until ${r.restorable_until.toISOString().slice(0, 10)}.`,
+        r,
+      );
+    }
+    return text(`No tool ${name}.`, undefined, true);
   }
 
   private async startUpload(args: Record<string, unknown>, ws: WorkspaceId, actor: Actor): Promise<[string, unknown]> {
