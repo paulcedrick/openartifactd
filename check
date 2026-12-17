@@ -27,8 +27,10 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 
+# The plugin's start hook runs as it does on people's machines (bash, git, curl), so the tests need those too.
 docker run --rm --network "$net" -v "$PWD:/src:ro" \
   -e TEST_DATABASE_URL="postgres://postgres:check@$db:5432/artifacts_test" \
   oven/bun:1.4.4-alpine sh -c '
+    apk add --no-cache -q bash curl git &&
     cp -r /src /app && cd /app && rm -rf node_modules &&
     bun install --frozen-lockfile && bun run typecheck && bun run test'
