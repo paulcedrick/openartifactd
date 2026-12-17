@@ -1,4 +1,5 @@
 import type { Artifacts } from "../artifacts.ts";
+import type { Memory } from "../memory.ts";
 import type { Docs } from "../docs.ts";
 import type { Decks } from "../decks.ts";
 import type { Auth, User } from "../auth.ts";
@@ -25,7 +26,7 @@ export type UiContext = {
   role: WorkspaceRole | null;
   /** With many workspaces: every workspace the signed-in person belongs to, for the header's switcher. */
   workspaces?: MyWorkspace[];
-  svc: { cfg: Config; db: Db; storage: Storage; artifacts: Artifacts; docs: Docs; decks: Decks; auth: Auth; accounts: Accounts; workspaces: Workspaces; updates: Updates; installer: Installer; seam: Seam; traffic: Traffic; serverAdmin: ServerAdmin };
+  svc: { cfg: Config; db: Db; storage: Storage; artifacts: Artifacts; docs: Docs; decks: Decks; auth: Auth; accounts: Accounts; workspaces: Workspaces; updates: Updates; installer: Installer; seam: Seam; traffic: Traffic; serverAdmin: ServerAdmin; memory: Memory };
   /** A refused sign-in, shown once on the sign-in page. */
   loginError?: string;
   /** First-run setup, an invite or a password reset: forms that work before anyone is signed in. */

@@ -63,6 +63,15 @@ async function world() {
   const deck = (await (await req("/api/decks", json({ html: `<section><h1>${MARK} deck</h1><aside class="notes">kiwi ${MARK} notes</aside></section>`, project: `${MARK}-proj` }, yukiKey))).json()) as { id: string };
   const slide = ((await (await req(`/api/decks/${deck.id}`, { headers: { authorization: `Bearer ${yukiKey}` } })).json()) as { slides: { id: string; hash: string }[] }).slides[0]!;
   const deckThread = (await (await req(`/api/decks/${deck.id}/comments`, json({ slide: slide.id, markdown: `${MARK} slide comment` }, yukiKey))).json()) as { thread: string };
+  // Memory: project kiwi-proj (so a call naming it from workspace 2 doesn't echo the mark), and zebra-proj.
+  const putMemory = async (project: string, name: string, text: string) =>
+    (await req(`/api/projects/${project}/memory/${name}`, { method: "PUT", headers: { ...bearer(yukiKey), "if-none-match": "*", "content-type": "text/markdown" }, body: text })).headers.get("etag")!.replaceAll('"', "");
+  await putMemory("kiwi-proj", "MEMORY.md", `# ${MARK} memory\n- [Notes](notes.md): ${MARK} notes\n`);
+  const notesVersion = await putMemory("kiwi-proj", "notes.md", `---\nname: Notes\ndescription: ${MARK} notes\n---\n- kiwi ${MARK} fact\n`);
+  const oldVersion = await putMemory("kiwi-proj", "old.md", `---\nname: Old\ndescription: old\n---\n- ${MARK} old fact\n`);
+  await req("/api/projects/kiwi-proj/memory/old.md", { method: "DELETE", headers: { ...bearer(yukiKey), "if-match": oldVersion, "content-type": "application/json" }, body: JSON.stringify({ reason: `${MARK} reason` }) });
+  const [{ id: forgottenId }] = await db`select id::int as id from memory_notebooks where name = 'old.md'`;
+  await putMemory(`${MARK}-proj`, "MEMORY.md", `# ${MARK}\n`);
   const [{ id: keyId }] = await db`select id::int as id from api_keys where label = ${`${MARK}-agent`}`;
   const [{ id: inviteId }] = await db`select id::int as id from account_links where kind = 'invite'`;
 
@@ -78,7 +87,7 @@ async function world() {
     w2: w2.id,
     yuki: { cookie: yukiCookie, key: yukiKey } as Who,
     mallory: { cookie: malloryCookie, key: malloryKey } as Who,
-    ids: { page: page.id, md: md.id, doc: doc.id, deck: deck.id, slide: slide.id, slideHash: slide.hash, deckThread: deckThread.thread, block: block.id, hash: block.hash, thread: thread.thread, key: keyId, invite: inviteId, member: Number(member.id), removed: Number(removed.id) },
+    ids: { page: page.id, md: md.id, doc: doc.id, deck: deck.id, slide: slide.id, slideHash: slide.hash, deckThread: deckThread.thread, block: block.id, hash: block.hash, thread: thread.thread, key: keyId, notesVersion, forgottenId, invite: inviteId, member: Number(member.id), removed: Number(removed.id) },
     imagePath: new URL(imageUrl).pathname,
     inviteToken: invite.link.split("/").pop()!,
   };
@@ -100,6 +109,8 @@ async function snapshot(ctx: Ctx) {
     resetLinks: await db`select count(*)::int as n from account_links where user_id = ${ids.member}`,
     members: await db`select user_id, role, removed_at from memberships where workspace_id = ${W1} order by user_id`,
     workspace: await db`select name, slug from workspaces where id = ${W1}`,
+    memory: await db`select project, name, text, version, forgotten_at is not null as forgotten from memory_notebooks where workspace_id = ${W1} order by project, name`,
+    memoryChanges: await db`select count(*)::int as n from memory_changes where workspace_id = ${W1}`,
     image: (await ctx.req(ctx.imagePath, { headers: { cookie: ctx.yuki.cookie } })).status,
     files: [...(await makeStorage(ctx.cfg.storage).list(`a/${ids.page}/`)), ...(await makeStorage(ctx.cfg.storage).list(`a/${ids.doc}/`)), ...(await makeStorage(ctx.cfg.storage).list(`a/${ids.deck}/`))],
   };
@@ -168,6 +179,17 @@ const ROUTES: Record<string, Row> = {
   "POST /api/artifacts/:id/versions": [{ call: post((c) => `/api/artifacts/${c.ids.page}/versions`, () => ({ html: "<h1>taken over</h1>" })) }],
   "GET /api/artifacts": [{ call: get(() => "/api/artifacts?q=kiwi"), reads: true }, { call: get(() => "/api/artifacts"), reads: true }],
   "GET /api/projects": [{ call: get(() => "/api/projects"), reads: true }],
+  "GET /api/memory": [{ call: get(() => "/api/memory"), reads: true }],
+  "GET /api/projects/:project/memory": [{ call: get(() => "/api/projects/kiwi-proj/memory?forgotten=1"), reads: true }],
+  "GET /api/projects/:project/memory/start": [{ call: get(() => "/api/projects/kiwi-proj/memory/start"), reads: true }],
+  "GET /api/projects/:project/memory/:name": [{ call: get(() => "/api/projects/kiwi-proj/memory/notes.md?changes=1"), reads: true }, { call: get(() => "/api/projects/kiwi-proj/memory/MEMORY.md"), reads: true }],
+  "PUT /api/projects/:project/memory/:name": [
+    { call: (who, c) => c.req("/api/projects/kiwi-proj/memory/notes.md", { method: "PUT", headers: { ...bearer(who.key), "if-match": `"${c.ids.notesVersion}"`, "content-type": "text/markdown" }, body: "---\nname: Taken\ndescription: over\n---\n- x\n" }) },
+  ],
+  "DELETE /api/projects/:project/memory/:name": [
+    { call: (who, c) => c.req("/api/projects/kiwi-proj/memory/notes.md", { method: "DELETE", headers: { ...bearer(who.key), "if-match": c.ids.notesVersion, "content-type": "application/json" }, body: JSON.stringify({ reason: "gone" }) }) },
+  ],
+  "POST /api/projects/:project/memory/forgotten/:id/restore": [{ call: post((c) => `/api/projects/kiwi-proj/memory/forgotten/${c.ids.forgottenId}/restore`, () => ({})) }],
   "GET /api/artifacts/:id": [{ call: get((c) => `/api/artifacts/${c.ids.page}`), reads: true }],
   "GET /api/tags": [{ call: get(() => "/api/tags"), reads: true }, { call: get(() => `/api/tags?project=${MARK}-proj`), reads: true }],
   "PATCH /api/artifacts/:id": [{ call: patch((c) => `/api/artifacts/${c.ids.page}`, () => ({ tags: ["stolen"], title: "stolen" })) }],
@@ -246,6 +268,12 @@ const ROUTES: Record<string, Row> = {
 /** Every MCP tool. */
 const TOOLS: Record<string, Row> = {
   guide: { reason: "The same text for everyone." },
+  memory_list: [{ call: tool("memory_list", () => ({ project: "kiwi-proj" })), reads: true }, { call: tool("memory_list", () => ({})), reads: true }],
+  memory_read: [{ call: tool("memory_read", () => ({ project: "kiwi-proj", name: "notes.md" })), reads: true }],
+  memory_write: [{ call: tool("memory_write", (c) => ({ project: "kiwi-proj", name: "notes.md", text: "---\nname: Taken\ndescription: over\n---\n- x\n", if_version: c.ids.notesVersion })) }],
+  memory_edit: [{ call: tool("memory_edit", (c) => ({ project: "kiwi-proj", name: "notes.md", old_text: "kiwi", new_text: "taken", if_version: c.ids.notesVersion })) }],
+  memory_append: [{ call: tool("memory_append", (c) => ({ project: "kiwi-proj", name: "notes.md", text: "- taken", if_version: c.ids.notesVersion })) }],
+  memory_forget: [{ call: tool("memory_forget", (c) => ({ project: "kiwi-proj", name: "notes.md", reason: "gone", if_version: c.ids.notesVersion })) }],
   publish_artifact: [{ call: tool("publish_artifact", (c) => ({ id: c.ids.page, html: "<h1>taken over</h1>" })) }, { call: tool("publish_artifact", () => ({ title: "Mallory's", html: "<h1>kiwi</h1>" })) }],
   start_upload: [{ call: tool("start_upload", (c) => ({ id: c.ids.page })) }],
   read_artifact: [{ call: tool("read_artifact", (c) => ({ id: c.ids.page })), reads: true }],

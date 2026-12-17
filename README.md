@@ -56,7 +56,8 @@ no wildcard: [self-hosting](#self-hosting) has the details.
 - **Publish from anything.** An MCP server with tools for pages (`publish_artifact`,
   `start_upload`, `read_artifact`, `list_artifacts`, `get_artifact`, `delete_artifact`, `list_tags`, `update_artifact`) and docs (`create_doc`,
   `read_doc`, `edit_doc`, and `list_comments`, `add_comment`, `reply_comment`, `resolve_comment`), slide decks
-  (`create_deck`, `read_deck`, `edit_deck`), plus a small HTTP API for scripts and CI.
+  (`create_deck`, `read_deck`, `edit_deck`), project memory (`memory_list`, `memory_read`, `memory_write`,
+  `memory_edit`, `memory_append`, `memory_forget`), plus a small HTTP API for scripts and CI.
 - **Better pages from every agent.** The MCP server's `guide` tool gives agents design rules before they
   publish: pick the visual by what's being explained, TL;DR first, diagrams over paragraphs, check the page in
   a browser first. It is brand-neutral; set `HOUSE_STYLE` to add your own colours and rules.
@@ -80,6 +81,12 @@ no wildcard: [self-hosting](#self-hosting) has the details.
   clean reading page: a contents list, coloured code, GitHub-style tables, task lists and callouts
   (`> [!NOTE]`), footnotes, front matter as properties, and Mermaid diagrams, in light or dark. The viewer
   shows the raw file, downloads it, or copies it into an editable doc.
+- **Project memory for agents.** Each project keeps a `MEMORY.md` index and small Markdown notebooks, the way
+  Claude Code projects remember. Agents start a session with the index and the rules for keeping it (what to save,
+  what not, when to forget), open the notebooks a task touches, and save as they learn. Every change names the
+  version it read, so two agents never overwrite each other. A notebook that turned out wrong is forgotten with a
+  reason: agents stop seeing it at once, and people can restore it for 30 days. See
+  [Project memory](#project-memory).
 - **Pages don't go through the model twice.** `start_upload` hands the agent a one-time
   upload link, so it sends files from disk with curl, and its shell never sees the API key.
 - **Versions.** Each publish to an existing id is a new version; the viewer keeps the history.
@@ -171,6 +178,31 @@ address, `https://artifacts.example.com/mcp`. Then press Authenticate (in the CL
 the server, Authenticate), press Allow on your server, and paste the code Google's page shows
 back into Antigravity. For the server alone, run `agy mcp add artifacts
 https://artifacts.example.com/mcp` and sign in the same way.
+
+### Project memory
+
+Memory belongs to a project: the same project name pages use, usually the repository's. An agent learns which
+project it is in one of three ways:
+
+- **Claude Code with the openartifactd plugin:** its start hook takes the git repository's name (or `OA_PROJECT`)
+  and asks the session to read that project's `MEMORY.md`. With `OA_URL` (your server) and `OA_KEY` (an API key)
+  set, the hook fetches the index itself, so it is already there when the session starts.
+- **Any MCP agent:** put the project in the connection link, `https://artifacts.example.com/mcp?project=openartifactd`.
+  The session then starts with the rules and the index, and the memory tools default to that project.
+- **Neither:** the session starts with the list of projects that have memory, and every memory tool takes `project`.
+
+Claude Code keeps about 4,000 characters of a server's start text, so a long index is not sent there; the session
+is told to read it with `memory_read` instead. The plugin's hook has no such limit. The `guide` tool's `memory`
+topic has the full rules.
+
+Scripts use the HTTP API, with the version in `ETag` and `If-Match`:
+
+```bash
+curl https://artifacts.example.com/api/projects/openartifactd/memory -H "Authorization: Bearer $OA_KEY"           # the notebooks
+curl -i https://artifacts.example.com/api/projects/openartifactd/memory/MEMORY.md -H "Authorization: Bearer $OA_KEY" # text, ETag
+curl -X PUT https://artifacts.example.com/api/projects/openartifactd/memory/deploy.md -H "Authorization: Bearer $OA_KEY" \
+  -H 'If-Match: "<etag>"' -H "content-type: text/markdown" --data-binary @deploy.md                                # If-None-Match: * to create
+```
 
 ### With an API key
 

@@ -146,9 +146,11 @@ export type Usage = {
   pages: number;
   docs: number;
   versions: number;
-  /** Every version's files plus every doc image. */
+  /** Every version's files, every doc image and project memory. */
   bytes: number;
   imageBytes: number;
+  /** Project memory: notebooks and their changes (src/memory.ts). */
+  memoryBytes: number;
   /** The pages that take the most room, biggest first. */
   largest: { id: string; kind: Kind; title: string; versions: number; bytes: number }[];
 };
@@ -720,7 +722,9 @@ export class Artifacts {
           (select count(*) from artifacts where workspace_id = ${ws} and kind = 'doc')::int as docs,
           (select count(*) from versions where workspace_id = ${ws})::int as versions,
           (select coalesce(sum(total_bytes), 0) from versions where workspace_id = ${ws})::float8 as version_bytes,
-          (select coalesce(sum(size), 0) from doc_files where workspace_id = ${ws})::float8 as image_bytes`,
+          (select coalesce(sum(size), 0) from doc_files where workspace_id = ${ws})::float8 as image_bytes,
+          ((select coalesce(sum(octet_length(text)), 0) from memory_notebooks where workspace_id = ${ws})
+            + (select coalesce(sum(octet_length(text)), 0) from memory_changes where workspace_id = ${ws}))::float8 as memory_bytes`,
       this.db.in(ws)`
         select a.id, a.kind, a.title, v.n::int as versions,
                (v.bytes + coalesce((select sum(size) from doc_files f where f.artifact_id = a.id and f.workspace_id = ${ws}), 0))::float8 as bytes
@@ -735,8 +739,9 @@ export class Artifacts {
       pages: r.pages,
       docs: r.docs,
       versions: r.versions,
-      bytes: r.version_bytes + r.image_bytes,
+      bytes: r.version_bytes + r.image_bytes + r.memory_bytes,
       imageBytes: r.image_bytes,
+      memoryBytes: r.memory_bytes,
       largest: (largest as Usage["largest"]).map((x) => ({ ...x, bytes: Number(x.bytes) })),
     };
   }

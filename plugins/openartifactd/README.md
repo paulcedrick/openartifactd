@@ -2,9 +2,13 @@
 
 Lets Claude Code or Google Antigravity publish pages to your openartifactd server, read them back, and publish
 edits as new versions, write docs that people edit with it in the browser, and make slide decks.
-It adds four skills, `/openartifactd:publish`, `/openartifactd:edit`, `/openartifactd:doc` and
-`/openartifactd:slides`, which the agent also picks up on its own when you ask it to publish or
-change an artifact, write a doc or make slides.
+It adds five skills, `/openartifactd:publish`, `/openartifactd:edit`, `/openartifactd:doc`,
+`/openartifactd:slides` and `/openartifactd:memory`, which the agent also picks up on its own when you ask it to publish or
+change an artifact, write a doc, make slides, or remember something about the project.
+
+In Claude Code it also adds a start hook for project memory: each session starts knowing which
+project it works in (the git repository's name), with that project's `MEMORY.md` and the rules
+for keeping it. See [Project memory](#project-memory).
 
 The plugin holds no secrets and no server address. In Claude Code, the MCP server it relies on
 is connected separately. In Antigravity, the plugin brings the server too and asks for your
@@ -62,6 +66,23 @@ Every publish is credited to the agent you signed in as (for example
    ```
 
 Run `/mcp` in Claude Code to check the server is connected.
+
+## Project memory
+
+At every session start (and after `/clear` or compaction) the hook works out the project from
+the git repository's origin (`git@github.com:acme/openartifactd.git` is `openartifactd`), or
+from the folder when there is no origin. Set `OA_PROJECT` to use another name. Outside a git
+repository it says nothing.
+
+- With nothing else set, it asks the session to read the project's `MEMORY.md` with the
+  `memory_read` tool, through the MCP server you connected above.
+- With `OA_URL` (your server, like `https://artifacts.example.com`) and `OA_KEY` (an API key from
+  `<your server>/settings/keys`) in your shell's environment, it fetches the index and the rules
+  itself, so they are in the session before it starts. A wrong key or an unreachable server falls
+  back to the first way.
+
+Other agents get the same start by adding the project to their MCP link:
+`https://artifacts.example.com/mcp?project=openartifactd`.
 
 ## Other tools
 

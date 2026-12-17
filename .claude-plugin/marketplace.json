@@ -6,7 +6,7 @@
     {
       "name": "openartifactd",
       "source": "./plugins/openartifactd",
-      "description": "Publish, read and edit pages, write docs with people, and make slide decks on your openartifactd server"
+      "description": "Publish, read and edit pages, write docs with people, make slide decks, and keep project memory on your openartifactd server"
     }
   ]
 }
