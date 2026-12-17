@@ -74,7 +74,15 @@ export type CoreEvent =
   | { type: "member.added"; ws: WorkspaceId; userId: number; role: WorkspaceRole }
   | { type: "member.removed"; ws: WorkspaceId; userId: number }
   /** Pages, versions or files were added or deleted. */
-  | { type: "usage.changed"; ws: WorkspaceId };
+  | { type: "usage.changed"; ws: WorkspaceId }
+  /**
+   * A superadmin did something in the Server area (src/server-admin.ts), as written to its audit log: to send it
+   * somewhere off the server too.
+   */
+  | { type: "admin.action"; by: number; who: string; action: AdminAction; target: string | null; ws: WorkspaceId | null };
+
+/** What the Server area's audit log records. */
+export type AdminAction = "workspace.open" | "export";
 
 /**
  * Something broke that nobody planned for: an error the app didn't expect, on the server or in a browser showing the
@@ -116,6 +124,52 @@ export type Links = {
   privacy?: string;
 };
 
+/**
+ * A value in the Server area's tables and panels: text, or text with a tone (shown as a coloured label) and a link.
+ */
+export type AdminCell = string | { text: string; tone?: "good" | "warn" | "bad" | "muted"; href?: string };
+
+/** A number on the Server area's overview, next to the app's own. */
+export type AdminStat = { label: string; value: string; note?: string };
+
+/** A column the extension adds to the Server area's workspaces list, and its CSV export. */
+export type AdminColumn = {
+  label: string;
+  /** The cell for each of these workspaces (one page of the list at a time). A workspace left out shows empty. */
+  cells(ws: WorkspaceId[]): Promise<Map<WorkspaceId, AdminCell>>;
+};
+
+/** A box of label and value lines in a workspace's record, with links (to a payments dashboard, say). */
+export type AdminPanel = { title: string; lines: { label: string; value: AdminCell }[]; links?: { label: string; href: string }[] };
+
+/** A list screen of the extension's own in the Server area, such as a waitlist: a table, searchable and exported as CSV. */
+export type AdminList = {
+  /** Its address, /server/<id>: lowercase letters, digits and dashes, and not one of the app's own (see Seam). */
+  id: string;
+  label: string;
+  /** A line under the title. */
+  description?: string;
+  /** Shown next to its name in the sidebar. */
+  count?(): Promise<number>;
+  /** One page of rows, newest first, narrowed by what was typed in the search box (null: nothing). */
+  rows(q: { q: string | null; offset: number; limit: number }): Promise<{ total: number; columns: string[]; rows: AdminCell[][] }>;
+};
+
+/**
+ * What the extension adds to the Server area, the superadmins' view of every workspace and person. The app shows it
+ * with its own screens; the extension only gives the data.
+ */
+export type Admin = {
+  /** Numbers for the overview: paying workspaces, say. */
+  stats?(): Promise<AdminStat[]>;
+  workspaceColumns?: AdminColumn[];
+  /** Boxes in a workspace's record. */
+  workspacePanels?(ws: WorkspaceId): Promise<AdminPanel[]>;
+  lists?: AdminList[];
+  /** Under "Elsewhere" in the Server area's sidebar: the deployment's own tools, such as an error tracker. */
+  links?: { label: string; href: string }[];
+};
+
 export type Extension = {
   /** For the log. */
   name?: string;
@@ -137,6 +191,8 @@ export type Extension = {
   /** Extra routes, mounted after the app's own and before the screens, so they can't replace an app route. */
   routes?: (app: Hono<AppEnv>, services: Services) => void;
   links?: Links;
+  /** Adds to the Server area: overview numbers, workspace columns and record panels, list screens, links. */
+  admin?: Admin;
   /**
    * A folder of the extension's own migrations, named and numbered like the app's (0001_what.sql), applied after the
    * app's and recorded in extension_migrations. Same rules: only add, so the release before still runs.
@@ -156,6 +212,10 @@ export class LimitError extends Error {
   }
 }
 export const isLimitError = (e: unknown): e is LimitError => e instanceof Error && e.name === "LimitError";
+
+/** Addresses in the Server area that are the app's own, so an extension's list can't take them. */
+const RESERVED_ADMIN_IDS = new Set(["workspaces", "people", "audit", "export"]);
+const ADMIN_LIST_ID = /^[a-z0-9](?:-?[a-z0-9])*$/;
 
 /** The extension as the app uses it: each part with its default when it's missing. */
 export class Seam {
@@ -250,6 +310,11 @@ export class Seam {
   /** Sign-in by an emailed code: the extension turns it on, email accounts are on, and there is a mailer to send it. */
   emailCodes(localAccounts: boolean): boolean {
     return localAccounts && !!this.ext.signIn?.emailCodes && !!this.ext.mailer;
+  }
+
+  /** The extension's list screens in the Server area, leaving out any whose address is taken or malformed. */
+  get adminLists(): AdminList[] {
+    return (this.ext.admin?.lists ?? []).filter((l) => ADMIN_LIST_ID.test(l.id) && !RESERVED_ADMIN_IDS.has(l.id));
   }
 
   get terms(): string | null {

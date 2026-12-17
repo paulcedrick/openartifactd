@@ -76,3 +76,7 @@ export const viewerSearch = (r: Raw): ViewerSearch => ({ v: count(r.v), slide: c
 
 export type LoginSearch = { next?: string };
 export const loginSearch = (r: Raw): LoginSearch => ({ next: text(r.next) });
+
+/** The Server area's lists: what was typed in the search box, and the page. */
+export type ServerSearch = { q?: string; offset?: number };
+export const serverSearch = (r: Raw): ServerSearch => ({ q: text(r.q)?.slice(0, 200), offset: count(r.offset) });

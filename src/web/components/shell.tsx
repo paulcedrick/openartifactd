@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { ArrowLeftRightIcon, ArrowUpCircleIcon, BotIcon, CheckIcon, ChevronsUpDownIcon, CreditCardIcon, DownloadIcon, FolderIcon, GaugeIcon, KeyRoundIcon, LayersIcon, ListChecksIcon, LogOutIcon, MenuIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, Settings2Icon, SunIcon, TagIcon, UsersIcon } from "lucide-react";
+import { ArrowLeftRightIcon, ArrowUpCircleIcon, BotIcon, BuildingIcon, ChartColumnIcon, ExternalLinkIcon, ScrollTextIcon, ServerIcon, TableIcon, CheckIcon, ChevronsUpDownIcon, CreditCardIcon, DownloadIcon, FolderIcon, GaugeIcon, KeyRoundIcon, LayersIcon, ListChecksIcon, LogOutIcon, MenuIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, Settings2Icon, SunIcon, TagIcon, UsersIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Kbd } from "@/components/ui/kbd";
@@ -26,7 +26,17 @@ import type { Shell } from "@/types";
 import { CommandMenu } from "./command-menu";
 import { switchWorkspace } from "@/server/data";
 
-export type Section = "projects" | "tags" | "everything" | "agents" | "keys" | "updates" | "people" | "setup" | "workspace" | "usage" | "transfer" | null;
+export type Section = "projects" | "tags" | "everything" | "agents" | "keys" | "updates" | "people" | "setup" | "workspace" | "usage" | "transfer" | "server" | null;
+
+/** The Server area's own sidebar: its screens with their counts, the extension's lists and links. */
+export type ServerNav = {
+  workspaces: number;
+  people: number;
+  lists: { id: string; label: string; count: number | null }[];
+  links: { label: string; href: string }[];
+};
+/** Which Server screen is open: one of the app's, or an extension list's id. */
+export type ServerScreen = "overview" | "workspaces" | "people" | "audit" | { list: string };
 
 /** The logo: a lowercase a and a terminal's block cursor. The a takes the text colour, the cursor is teal. */
 export function Logo({ className, cursor = "fill-primary", blink = false }: { className?: string; cursor?: string; blink?: boolean }) {
@@ -210,7 +220,7 @@ const navItem =
   "flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] font-medium text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-sidebar-muted aria-[current=page]:[&_svg]:text-sidebar-primary";
 
 /** Everything the sidebar holds: workspace, search, sections, the workspace's projects, keys and account. */
-function SidebarBody({ shell, active, project, onSearch }: { shell: Shell; active: Section; project?: string | null; onSearch: () => void }) {
+function SidebarBody({ shell, active, project, onSearch, server }: { shell: Shell; active: Section; project?: string | null; onSearch: () => void; server?: { nav: ServerNav; screen: ServerScreen } }) {
   // Someone in no workspace yet has nowhere to go but making one: no sections, search, projects or keys.
   const away = shell.workspace?.current === null;
   const named = shell.projects.filter((p) => p.name !== null).slice(0, 12);
@@ -243,8 +253,16 @@ function SidebarBody({ shell, active, project, onSearch }: { shell: Shell; activ
                 {n.label}
               </Link>
             ))}
+            {shell.user?.superadmin && (
+              <Link to="/server" aria-current={active === "server" && !server ? "page" : undefined} className={navItem}>
+                <ServerIcon />
+                Server
+              </Link>
+            )}
           </nav>
-          {(named.length > 0 || loose) && (
+          {server ? (
+            <ServerSidebar nav={server.nav} screen={server.screen} />
+          ) : (named.length > 0 || loose) && (
             <nav aria-label="Projects" className="mt-5 flex min-h-0 flex-col gap-0.5">
               <h2 className="px-2 pb-1 text-xs font-medium text-sidebar-muted">Projects</h2>
               <div className="flex min-h-0 flex-col gap-0.5 overflow-y-auto">
@@ -285,11 +303,76 @@ function SidebarBody({ shell, active, project, onSearch }: { shell: Shell; activ
   );
 }
 
+const count = (n: number | null) => (n === null ? null : <span className="ml-auto text-xs font-normal tabular-nums text-sidebar-muted">{n.toLocaleString("en-US")}</span>);
+
+/** The Server area's sections, in place of the workspace's projects while one of its screens is open. */
+function ServerSidebar({ nav, screen }: { nav: ServerNav; screen: ServerScreen }) {
+  const on = (s: ServerScreen) => (typeof s === "string" ? screen === s : typeof screen === "object" && screen.list === s.list) ? ("page" as const) : undefined;
+  return (
+    <>
+      <nav aria-label="Server" className="mt-5 flex flex-col gap-0.5">
+        <h2 className="px-2 pb-1 text-xs font-medium text-sidebar-muted">Server</h2>
+        <Link to="/server" aria-current={on("overview")} className={navItem}>
+          <ChartColumnIcon />
+          Overview
+        </Link>
+        <Link to="/server/workspaces" aria-current={on("workspaces")} className={navItem}>
+          <BuildingIcon />
+          Workspaces
+          {count(nav.workspaces)}
+        </Link>
+        <Link to="/server/people" aria-current={on("people")} className={navItem}>
+          <UsersIcon />
+          People
+          {count(nav.people)}
+        </Link>
+        {nav.lists.map((l) => (
+          <Link key={l.id} to="/server/$list" params={{ list: l.id }} aria-current={on({ list: l.id })} className={navItem}>
+            <TableIcon />
+            <span className="min-w-0 truncate">{l.label}</span>
+            {count(l.count)}
+          </Link>
+        ))}
+        <Link to="/server/audit" aria-current={on("audit")} className={navItem}>
+          <ScrollTextIcon />
+          Audit log
+        </Link>
+      </nav>
+      {nav.links.length > 0 && (
+        <nav aria-label="Elsewhere" className="mt-5 flex flex-col gap-0.5">
+          <h2 className="px-2 pb-1 text-xs font-medium text-sidebar-muted">Elsewhere</h2>
+          {nav.links.map((l) => (
+            <a key={l.href} href={l.href} target="_blank" rel="noreferrer" className={navItem}>
+              <ExternalLinkIcon />
+              <span className="min-w-0 truncate">{l.label}</span>
+            </a>
+          ))}
+        </nav>
+      )}
+    </>
+  );
+}
+
 /**
  * The app frame: a pine sidebar beside the screen on wide screens; on phones, a slim bar whose menu button opens
  * the same sidebar as a drawer. `project` marks the open project in the sidebar (undefined: none).
  */
-export function AppShell({ shell, active, project, children, bare }: { shell: Shell; active: Section; project?: string | null; children: ReactNode; bare?: boolean }) {
+export function AppShell({
+  shell,
+  active,
+  project,
+  children,
+  bare,
+  server,
+}: {
+  shell: Shell;
+  active: Section;
+  project?: string | null;
+  children: ReactNode;
+  bare?: boolean;
+  /** On the Server area's screens: its sidebar, and which screen is open. */
+  server?: { nav: ServerNav; screen: ServerScreen };
+}) {
   const [open, setOpen] = useCommandMenu();
   const [drawer, setDrawer] = useState(false);
   const search = () => {
@@ -303,7 +386,7 @@ export function AppShell({ shell, active, project, children, bare }: { shell: Sh
       ) : (
         <div className="flex min-h-svh">
           <aside aria-label="Sidebar" className="sticky top-0 hidden h-svh w-60 shrink-0 bg-sidebar text-sidebar-foreground md:block">
-            <SidebarBody shell={shell} active={active} project={project} onSearch={search} />
+            <SidebarBody shell={shell} active={active} project={project} onSearch={search} server={server} />
           </aside>
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="sticky top-0 z-30 flex h-12 items-center gap-2 bg-sidebar px-2 text-sidebar-foreground md:hidden">
@@ -313,7 +396,7 @@ export function AppShell({ shell, active, project, children, bare }: { shell: Sh
                 </SheetTrigger>
                 <SheetContent side="left" showCloseButton={false} className="w-72 border-sidebar-border bg-sidebar p-0 text-sidebar-foreground">
                   <SheetTitle className="sr-only">Menu</SheetTitle>
-                  <SidebarBody shell={shell} active={active} project={project} onSearch={search} />
+                  <SidebarBody shell={shell} active={active} project={project} onSearch={search} server={server} />
                 </SheetContent>
               </Sheet>
               <Link to="/" className="flex items-center gap-2 text-sm font-semibold text-sidebar-accent-foreground">

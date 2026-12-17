@@ -24,6 +24,11 @@ import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
 import { Route as PProjectRouteImport } from './routes/p.$project'
 import { Route as ResetTokenRouteImport } from './routes/reset.$token'
+import { Route as ServerIndexRouteImport } from './routes/server.index'
+import { Route as ServerListRouteImport } from './routes/server.$list'
+import { Route as ServerAuditRouteImport } from './routes/server.audit'
+import { Route as ServerPeopleRouteImport } from './routes/server.people'
+import { Route as ServerWorkspacesRouteImport } from './routes/server.workspaces'
 import { Route as SettingsKeysRouteImport } from './routes/settings.keys'
 import { Route as SettingsPeopleRouteImport } from './routes/settings.people'
 import { Route as SettingsSetupRouteImport } from './routes/settings.setup'
@@ -112,6 +117,31 @@ const ResetTokenRoute = ResetTokenRouteImport.update({
   path: '/reset/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ServerIndexRoute = ServerIndexRouteImport.update({
+  id: '/server/',
+  path: '/server/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ServerListRoute = ServerListRouteImport.update({
+  id: '/server/$list',
+  path: '/server/$list',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ServerAuditRoute = ServerAuditRouteImport.update({
+  id: '/server/audit',
+  path: '/server/audit',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ServerPeopleRoute = ServerPeopleRouteImport.update({
+  id: '/server/people',
+  path: '/server/people',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ServerWorkspacesRoute = ServerWorkspacesRouteImport.update({
+  id: '/server/workspaces',
+  path: '/server/workspaces',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsKeysRoute = SettingsKeysRouteImport.update({
   id: '/settings/keys',
   path: '/settings/keys',
@@ -189,6 +219,10 @@ export interface FileRoutesByFullPath {
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/p/$project': typeof PProjectRoute
   '/reset/$token': typeof ResetTokenRoute
+  '/server/$list': typeof ServerListRoute
+  '/server/audit': typeof ServerAuditRoute
+  '/server/people': typeof ServerPeopleRoute
+  '/server/workspaces': typeof ServerWorkspacesRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/settings/people': typeof SettingsPeopleRoute
   '/settings/setup': typeof SettingsSetupRoute
@@ -199,6 +233,7 @@ export interface FileRoutesByFullPath {
   '/signup/$token': typeof SignupTokenRoute
   '/t/$tag': typeof TTagRoute
   '/workspaces/new': typeof WorkspacesNewRoute
+  '/server/': typeof ServerIndexRoute
   '/a/$id/present': typeof AIdPresentRoute
   '/auth/code/verify': typeof AuthCodeVerifyRoute
 }
@@ -218,6 +253,10 @@ export interface FileRoutesByTo {
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/p/$project': typeof PProjectRoute
   '/reset/$token': typeof ResetTokenRoute
+  '/server/$list': typeof ServerListRoute
+  '/server/audit': typeof ServerAuditRoute
+  '/server/people': typeof ServerPeopleRoute
+  '/server/workspaces': typeof ServerWorkspacesRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/settings/people': typeof SettingsPeopleRoute
   '/settings/setup': typeof SettingsSetupRoute
@@ -228,6 +267,7 @@ export interface FileRoutesByTo {
   '/signup/$token': typeof SignupTokenRoute
   '/t/$tag': typeof TTagRoute
   '/workspaces/new': typeof WorkspacesNewRoute
+  '/server': typeof ServerIndexRoute
   '/a/$id/present': typeof AIdPresentRoute
   '/auth/code/verify': typeof AuthCodeVerifyRoute
 }
@@ -248,6 +288,10 @@ export interface FileRoutesById {
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/p/$project': typeof PProjectRoute
   '/reset/$token': typeof ResetTokenRoute
+  '/server/$list': typeof ServerListRoute
+  '/server/audit': typeof ServerAuditRoute
+  '/server/people': typeof ServerPeopleRoute
+  '/server/workspaces': typeof ServerWorkspacesRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/settings/people': typeof SettingsPeopleRoute
   '/settings/setup': typeof SettingsSetupRoute
@@ -258,6 +302,7 @@ export interface FileRoutesById {
   '/signup_/$token': typeof SignupTokenRoute
   '/t/$tag': typeof TTagRoute
   '/workspaces/new': typeof WorkspacesNewRoute
+  '/server/': typeof ServerIndexRoute
   '/a/$id_/present': typeof AIdPresentRoute
   '/auth/code_/verify': typeof AuthCodeVerifyRoute
 }
@@ -279,6 +324,10 @@ export interface FileRouteTypes {
     | '/oauth/authorize'
     | '/p/$project'
     | '/reset/$token'
+    | '/server/$list'
+    | '/server/audit'
+    | '/server/people'
+    | '/server/workspaces'
     | '/settings/keys'
     | '/settings/people'
     | '/settings/setup'
@@ -289,6 +338,7 @@ export interface FileRouteTypes {
     | '/signup/$token'
     | '/t/$tag'
     | '/workspaces/new'
+    | '/server/'
     | '/a/$id/present'
     | '/auth/code/verify'
   fileRoutesByTo: FileRoutesByTo
@@ -308,6 +358,10 @@ export interface FileRouteTypes {
     | '/oauth/authorize'
     | '/p/$project'
     | '/reset/$token'
+    | '/server/$list'
+    | '/server/audit'
+    | '/server/people'
+    | '/server/workspaces'
     | '/settings/keys'
     | '/settings/people'
     | '/settings/setup'
@@ -318,6 +372,7 @@ export interface FileRouteTypes {
     | '/signup/$token'
     | '/t/$tag'
     | '/workspaces/new'
+    | '/server'
     | '/a/$id/present'
     | '/auth/code/verify'
   id:
@@ -337,6 +392,10 @@ export interface FileRouteTypes {
     | '/oauth/authorize'
     | '/p/$project'
     | '/reset/$token'
+    | '/server/$list'
+    | '/server/audit'
+    | '/server/people'
+    | '/server/workspaces'
     | '/settings/keys'
     | '/settings/people'
     | '/settings/setup'
@@ -347,6 +406,7 @@ export interface FileRouteTypes {
     | '/signup_/$token'
     | '/t/$tag'
     | '/workspaces/new'
+    | '/server/'
     | '/a/$id_/present'
     | '/auth/code_/verify'
   fileRoutesById: FileRoutesById
@@ -367,6 +427,10 @@ export interface RootRouteChildren {
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute
   PProjectRoute: typeof PProjectRoute
   ResetTokenRoute: typeof ResetTokenRoute
+  ServerListRoute: typeof ServerListRoute
+  ServerAuditRoute: typeof ServerAuditRoute
+  ServerPeopleRoute: typeof ServerPeopleRoute
+  ServerWorkspacesRoute: typeof ServerWorkspacesRoute
   SettingsKeysRoute: typeof SettingsKeysRoute
   SettingsPeopleRoute: typeof SettingsPeopleRoute
   SettingsSetupRoute: typeof SettingsSetupRoute
@@ -377,6 +441,7 @@ export interface RootRouteChildren {
   SignupTokenRoute: typeof SignupTokenRoute
   TTagRoute: typeof TTagRoute
   WorkspacesNewRoute: typeof WorkspacesNewRoute
+  ServerIndexRoute: typeof ServerIndexRoute
   AIdPresentRoute: typeof AIdPresentRoute
   AuthCodeVerifyRoute: typeof AuthCodeVerifyRoute
 }
@@ -488,6 +553,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ResetTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/server/': {
+      id: '/server/'
+      path: '/server'
+      fullPath: '/server/'
+      preLoaderRoute: typeof ServerIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/server/$list': {
+      id: '/server/$list'
+      path: '/server/$list'
+      fullPath: '/server/$list'
+      preLoaderRoute: typeof ServerListRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/server/audit': {
+      id: '/server/audit'
+      path: '/server/audit'
+      fullPath: '/server/audit'
+      preLoaderRoute: typeof ServerAuditRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/server/people': {
+      id: '/server/people'
+      path: '/server/people'
+      fullPath: '/server/people'
+      preLoaderRoute: typeof ServerPeopleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/server/workspaces': {
+      id: '/server/workspaces'
+      path: '/server/workspaces'
+      fullPath: '/server/workspaces'
+      preLoaderRoute: typeof ServerWorkspacesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings/keys': {
       id: '/settings/keys'
       path: '/settings/keys'
@@ -591,6 +691,10 @@ const rootRouteChildren: RootRouteChildren = {
   OauthAuthorizeRoute: OauthAuthorizeRoute,
   PProjectRoute: PProjectRoute,
   ResetTokenRoute: ResetTokenRoute,
+  ServerListRoute: ServerListRoute,
+  ServerAuditRoute: ServerAuditRoute,
+  ServerPeopleRoute: ServerPeopleRoute,
+  ServerWorkspacesRoute: ServerWorkspacesRoute,
   SettingsKeysRoute: SettingsKeysRoute,
   SettingsPeopleRoute: SettingsPeopleRoute,
   SettingsSetupRoute: SettingsSetupRoute,
@@ -601,6 +705,7 @@ const rootRouteChildren: RootRouteChildren = {
   SignupTokenRoute: SignupTokenRoute,
   TTagRoute: TTagRoute,
   WorkspacesNewRoute: WorkspacesNewRoute,
+  ServerIndexRoute: ServerIndexRoute,
   AIdPresentRoute: AIdPresentRoute,
   AuthCodeVerifyRoute: AuthCodeVerifyRoute,
 }
