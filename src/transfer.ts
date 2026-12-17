@@ -27,7 +27,7 @@ import { INDEX, memoryName, NOTEBOOK_LIMIT } from "./memory.ts";
 import { frontMatter } from "./markdown.ts";
 
 export const EXPORT_FORMAT = "openartifactd-export";
-/** 2 when the file has project memory, which releases before 0.30.0 can't import; else 1, which they can. */
+/** 2 when the file has project memory, which releases before 0.31.0 can't import; else 1, which they can. */
 export const EXPORT_VERSION = 2;
 export const EXPORT_VERSIONS = [1, 2] as const;
 

@@ -23,6 +23,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AccountPage, Ui, UiContext } from "./web/context.ts";
 import { asWorkspace, canManage, type WorkspaceId, type WorkspaceRole } from "./workspaces.ts";
 import { isLimitError, Seam, type AppEnv, type Extension } from "./extension.ts";
+import { ServerAdmin } from "./server-admin.ts";
 import { Traffic } from "./traffic.ts";
 import { isTransferError, Transfer } from "./transfer.ts";
 
@@ -109,7 +110,8 @@ export function createApp(
   const updates = deps.updates ?? new Updates(cfg.updates, cfg.version);
   // Asks the updater service to install a release. Tests pass one that talks to a pretend updater.
   const installer = deps.installer ?? new Installer(cfg.updater, updates);
-  const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, decks, auth, accounts, workspaces, updates, installer, seam, traffic, memory };
+  const serverAdmin = new ServerAdmin(db, artifacts, traffic, seam, auth);
+  const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, decks, auth, accounts, workspaces, updates, installer, seam, traffic, serverAdmin, memory };
   const LOGIN_ERROR = "oa_login_error";
 
   // ---------- content host: CONTENT_HOST ----------
@@ -1240,6 +1242,21 @@ export function createApp(
     const path = text(body.path, 500).split(/[?#]/)[0]!;
     seam.error({ side: "browser", error, where: { path: path.startsWith("/") ? path : "/" }, userId: user?.id ?? null, ws: c.get("ws"), userAgent: c.req.header("user-agent")?.slice(0, 300) ?? null });
     return c.body(null, 204);
+  });
+
+  // ----- the Server area's exports, for superadmins; "Not found" for everyone else -----
+  app.get("/server/export/:what", async (c) => {
+    const user = c.get("user");
+    if (!user?.superadmin || c.req.header("authorization")) return c.text("Not found", 404);
+    const what = c.req.param("what");
+    const list = what === "workspaces" || what === "people" || what === "audit" ? what : serverAdmin.list(what);
+    if (!list) return c.text("Not found", 404);
+    const q = c.req.query("q")?.slice(0, 200) || null;
+    const name = typeof list === "string" ? list : list.id;
+    const body = await serverAdmin.csv(list, q);
+    await serverAdmin.record(user, "export", q ? `${name} matching "${q}"` : name);
+    const file = `${cfg.siteName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${name}-${new Date().toISOString().slice(0, 10)}.csv`;
+    return c.body(body, 200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${file}"`, "cache-control": "no-store" });
   });
 
   // ----- the extension's own routes: after the app's, so they can't replace one -----

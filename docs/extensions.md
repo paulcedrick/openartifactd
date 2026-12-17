@@ -116,8 +116,9 @@ A failed send is logged and the screen falls back to the link to copy.
 ## Events
 
 `onEvent(event)` is told after something happened: `account.created`, `workspace.created`,
-`workspace.deleted`, `member.added`, `member.removed` and `usage.changed` (a page, version or file
-added or deleted). It isn't awaited, and what it throws is logged and changes nothing.
+`workspace.deleted`, `member.added`, `member.removed`, `usage.changed` (a page, version or file
+added or deleted) and `admin.action` (a superadmin opened a workspace's record or exported a list in
+the Server area). It isn't awaited, and what it throws is logged and changes nothing.
 
 ## Errors
 
@@ -156,6 +157,26 @@ and `role` as the app's routes, and `services` are the app's services.
 `links` gives the app somewhere to send people: `upgrade(ws)` (the Usage screen and every refusal),
 `billing(ws)` (the account menu and the Usage screen, for the workspace's owners and admins),
 `terms` and `privacy` (under the sign-in and sign-up forms). A link that isn't set has no button.
+
+## The Server area
+
+Superadmins (the people `ADMIN_USERS` names) see every workspace and person in the Server
+area, at `/server`. `admin` adds the deployment's own data to it. The app draws the screens; the
+extension only gives values, as text or as `{ text, tone, href }` (tone `good`, `warn`, `bad` or
+`muted` shows a coloured label).
+
+| Part | Where it shows |
+| ---- | -------------- |
+| `stats()` | numbers on the overview, after People and Workspaces |
+| `workspaceColumns: [{ label, cells(ids) }]` | columns on the workspaces list and its CSV export. `cells` gets one page of workspace ids and returns a `Map` from id to value |
+| `workspacePanels(ws)` | boxes of label and value lines, with links, in a workspace's record |
+| `lists: [{ id, label, count?, rows({ q, offset, limit }) }]` | a screen of its own at `/server/<id>`, with a search box, pages and Export CSV. `rows` returns `{ total, columns, rows }` |
+| `links: [{ label, href }]` | under "Elsewhere" in the Server sidebar |
+
+A list can't take one of the app's own addresses (`workspaces`, `people`, `audit`, `export`). A
+part that throws leaves its cells or boxes empty, is reported to `onError`, and the screen still
+shows. Opening a workspace's record and exporting a list are written to the audit log and told to
+`onEvent` as `admin.action`.
 
 ## Migrations
 

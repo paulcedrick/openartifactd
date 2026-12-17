@@ -12,6 +12,8 @@ export type Shell = {
     avatar_url: string | null;
     /** A server admin: updates and the setup check. */
     admin: boolean;
+    /** May open the Server area: every workspace and person on the server. */
+    superadmin: boolean;
     /** May manage the workspace's people: an owner or admin of it. */
     manage: boolean;
   } | null;

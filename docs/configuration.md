@@ -70,7 +70,7 @@ request, every agent they connected is revoked, their pages stay, and an admin c
 | `SITE_NAME` | `openartifactd` | Name shown in the UI and told to agents |
 | `HOUSE_STYLE` | | Your design rules, added to the guide agents read before they publish ([below](#house-style)). One line; `\n` starts a new line |
 | `HOUSE_STYLE_FILE` | | A Markdown file with the house style instead, for longer rules. Mount it into the app container |
-| `ADMIN_USERS` | the first person who signed in | More admins, who may invite people, see the setup check and update the server: logins or emails, comma-separated. `github:<login>`, `oidc:<login>` or `local:<email>` for one provider only. The account made at first-run setup and people invited as admins are admins either way |
+| `ADMIN_USERS` | the first person who signed in | More admins, who may invite people, see the setup check and update the server: logins or emails, comma-separated. `github:<login>`, `oidc:<login>` or `local:<email>` for one provider only. The account made at first-run setup and people invited as admins are admins either way. The people it names are also the server's superadmins, who see every workspace and person in the Server area; without it, every admin is |
 | `WORKSPACES` | `one` | `many`: people make their own workspaces and switch between them ([below](#workspaces)). With `one`, everyone shares one workspace and nothing about workspaces shows |
 | `MAX_UPLOAD_MB` | `10` | Largest upload per version |
 | `PORT` | `8787` | Port the app listens on inside its container |

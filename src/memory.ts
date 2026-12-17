@@ -10,7 +10,7 @@
 // so two agents never overwrite each other: a stale change is refused with the text as it is now.
 //
 // Forgetting hides a notebook from agents at once and takes its line out of the index. People can restore it for
-// FORGET_DAYS days; after that it is deleted. The text lives in the database (migration 0017), not file storage.
+// FORGET_DAYS days; after that it is deleted. The text lives in the database (migration 0018), not file storage.
 
 import type { TransactionSQL } from "bun";
 import type { Actor } from "./artifacts.ts";
