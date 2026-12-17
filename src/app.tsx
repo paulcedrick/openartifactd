@@ -12,6 +12,7 @@ import { withStorageShim } from "./content-shim.ts";
 import { withDeckRuntime } from "./deck-runtime.ts";
 import { MD_FONTS, renderMarkdownPage } from "./markdown.ts";
 import { McpServer } from "./mcp.ts";
+import { isMemoryError, Memory, memoryName } from "./memory.ts";
 import { appName } from "./oauth.ts";
 import { Uploads } from "./uploads.ts";
 import { Updates } from "./updates.ts";
@@ -72,7 +73,9 @@ export function createApp(
   const workspaces = auth.workspaces;
   const accounts = new Accounts(db, cfg, auth, deps.log);
   const uploads = new Uploads(db);
+  const memory = new Memory(db, seam);
   const mcp = new McpServer({
+    memory,
     artifacts,
     docs,
     decks,
@@ -106,7 +109,7 @@ export function createApp(
   const updates = deps.updates ?? new Updates(cfg.updates, cfg.version);
   // Asks the updater service to install a release. Tests pass one that talks to a pretend updater.
   const installer = deps.installer ?? new Installer(cfg.updater, updates);
-  const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, decks, auth, accounts, workspaces, updates, installer, seam, traffic };
+  const svc: UiContext["svc"] = { cfg, db, storage, artifacts, docs, decks, auth, accounts, workspaces, updates, installer, seam, traffic, memory };
   const LOGIN_ERROR = "oa_login_error";
 
   // ---------- content host: CONTENT_HOST ----------
@@ -665,6 +668,72 @@ export function createApp(
     });
   });
 
+  // ----- project memory (API key or session; src/memory.ts) -----
+  // The version goes in ETag and comes back in If-Match, like any HTTP resource; If-None-Match: * creates.
+  const memoryError = (c: Context, e: unknown) => {
+    if (isMemoryError(e)) return c.json({ error: e.message, ...(e.current ? { current: e.current } : {}) }, e.status);
+    return publishError(c, e);
+  };
+  const memoryRoute =
+    (fn: (c: Context<Env>, who: { ws: WorkspaceId; actor: Actor }, project: string) => Promise<Response>) =>
+    async (c: Context<Env>) => {
+      const who = await actorFor(c);
+      if (!who) return unauthorized(c);
+      try {
+        return await fn(c, who, await memory.resolve(who.ws, c.req.param("project")));
+      } catch (e) {
+        return memoryError(c, e);
+      }
+    };
+  app.get("/api/memory", async (c) => {
+    const who = await actorFor(c);
+    if (!who) return unauthorized(c);
+    return c.json({ projects: await memory.projects(who.ws) });
+  });
+  app.get(
+    "/api/projects/:project/memory",
+    memoryRoute(async (c, who, project) =>
+      c.json({ project, notebooks: await memory.list(who.ws, project), ...(c.req.query("forgotten") === "1" ? { forgotten: await memory.forgotten(who.ws, project) } : {}) }),
+    ),
+  );
+  /** The rules and the index, as a session starts with them: for the Claude Code plugin's start hook. */
+  app.get(
+    "/api/projects/:project/memory/start",
+    memoryRoute(async (c, who, project) => c.text(await memory.sessionText(who.ws, project, cfg.siteName))),
+  );
+  app.get(
+    "/api/projects/:project/memory/:name",
+    memoryRoute(async (c, who, project) => {
+      const n = await memory.read(who.ws, project, memoryName(c.req.param("name")));
+      if (c.req.query("changes") === "1") return c.json({ ...n, changes: await memory.changes(who.ws, project, n.name) }, 200, { etag: `"${n.version}"` });
+      return (c.req.header("accept") ?? "").includes("text/markdown") ? c.body(n.text, 200, { "content-type": "text/markdown; charset=utf-8", etag: `"${n.version}"` }) : c.json(n, 200, { etag: `"${n.version}"` });
+    }),
+  );
+  const etag = (v: string | undefined) => v?.trim().replace(/^W\//, "").replace(/^"|"$/g, "") || undefined;
+  /** The whole notebook: the body as text/markdown, or JSON { text }. If-Match: its version, or If-None-Match: * to create it. */
+  app.put(
+    "/api/projects/:project/memory/:name",
+    memoryRoute(async (c, who, project) => {
+      const raw = (c.req.header("content-type") ?? "").includes("application/json") ? ((await c.req.json().catch(() => ({}))) as { text?: unknown }).text : await c.req.text();
+      const ifVersion = c.req.header("if-none-match")?.trim() === "*" ? "new" : etag(c.req.header("if-match"));
+      const r = await memory.write(who.ws, project, c.req.param("name"), raw, ifVersion, who.actor);
+      return c.json(r, r.created ? 201 : 200, { etag: `"${r.version}"` });
+    }),
+  );
+  /** Forgets the notebook. If-Match: its version; JSON { reason }, or ?reason=. */
+  app.delete(
+    "/api/projects/:project/memory/:name",
+    memoryRoute(async (c, who, project) => {
+      const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
+      return c.json(await memory.forget(who.ws, project, c.req.param("name"), body.reason ?? c.req.query("reason"), etag(c.req.header("if-match")), who.actor));
+    }),
+  );
+  /** Brings back a forgotten notebook, by the id the forgotten list gives. */
+  app.post(
+    "/api/projects/:project/memory/forgotten/:id/restore",
+    memoryRoute(async (c, who, project) => c.json(await memory.restore(who.ws, project, Number(c.req.param("id")) || 0, who.actor))),
+  );
+
   // ----- deleting (API key or session) -----
   /** Who asks: an agent by its key, or a signed-in person with whether they manage the workspace. */
   async function deleterFor(c: Context<Env>): Promise<{ ws: WorkspaceId; who: Deleter } | null> {
@@ -980,6 +1049,8 @@ export function createApp(
     const body = await c.req.json().catch(() => null);
     if (body === null) return c.json({ error: "Send one line of the export as JSON." }, 400);
     try {
+      // A memory line comes alone ({ source, memory }); versions and images come with their artifact's line.
+      if (body && typeof body === "object" && "memory" in body) return c.json(await transfer.importNotebook(m.ws, body, { userId: m.user.id }));
       return c.json(await transfer.import(m.ws, body, { userId: m.user.id }));
     } catch (e) {
       if (isTransferError(e)) return c.json({ error: e.message }, e.status);
@@ -1137,7 +1208,8 @@ export function createApp(
     } catch {
       return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
     }
-    const out = await mcp.handle(body, key.ws, { keyId: key.id });
+    // ?project=name: the project whose memory the session starts with (src/memory.ts).
+    const out = await mcp.handle(body, key.ws, { keyId: key.id }, { project: c.req.query("project") ?? null });
     return out === null ? c.body(null, 202) : c.json(out);
   });
   app.on(["GET", "DELETE"], "/mcp", (c) => c.body(null, 405, { allow: "POST" }));

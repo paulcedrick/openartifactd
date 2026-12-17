@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { bytes, day, plural } from "@/lib/format";
 import type { Shell } from "@/types";
-import type { ExportArtifact, ExportEnd, ExportHeader, ExportImage, ExportVersion, ImportResult } from "../../transfer.ts";
+import type { ExportArtifact, ExportEnd, ExportHeader, ExportImage, ExportNotebook, ExportVersion, ImportResult } from "../../transfer.ts";
 
 export type TransferProps = {
   shell: Shell;
@@ -77,7 +77,7 @@ function Import({ where }: { where: string }) {
       const first = (await lines(file).next()).value;
       const header = first ? (JSON.parse(first) as ExportHeader) : null;
       if (header?.format !== "openartifactd-export") throw new Error("not an export");
-      if (header.version !== 1) return setPickError("This export was made by a newer openartifactd. Update this server, then import it.");
+      if (header.version !== 1 && header.version !== 2) return setPickError("This export was made by a newer openartifactd. Update this server, then import it.");
       setState({ step: "ready", file, header });
     } catch {
       setPickError("That isn't an openartifactd export file. Pick the .ndjson.gz file that Download export saved.");
@@ -102,10 +102,21 @@ function Import({ where }: { where: string }) {
           continue;
         }
         if (stop.current) return show("stopped");
-        const rec = JSON.parse(line) as ExportArtifact | ExportVersion | ExportImage | ExportEnd;
+        const rec = JSON.parse(line) as ExportArtifact | ExportVersion | ExportImage | ExportNotebook | ExportEnd;
         if (rec.type === "end") {
           end = rec;
           break;
+        }
+        if (rec.type === "memory") {
+          progress.current = `${rec.project} memory`;
+          const r = await fetch("/api/import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ source: header.source, memory: rec }) });
+          const out = (await r.json().catch(() => ({ error: `The server answered ${r.status}.` }))) as { status?: string; error?: string };
+          if (!r.ok) throw new Error(`${rec.project} memory, ${rec.name}: ${out.error ?? `the server answered ${r.status}`}`);
+          if (out.status === "added") progress.added++;
+          else progress.already++;
+          progress.done++;
+          show("running");
+          continue;
         }
         if (rec.type === "artifact") {
           artifact = rec;
@@ -137,7 +148,7 @@ function Import({ where }: { where: string }) {
     }
   };
 
-  const total = state.step === "pick" ? 0 : state.header.versions + state.header.images;
+  const total = state.step === "pick" ? 0 : state.header.versions + state.header.images + (state.header.notebooks ?? 0);
   return (
     <section aria-labelledby="import" className="flex flex-col gap-4 rounded-lg border bg-card p-5">
       <div>
@@ -145,7 +156,7 @@ function Import({ where }: { where: string }) {
           Import
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          {`Adds the pages, docs and decks of an export to ${where}. Nothing already here is replaced, and importing the same file again picks up where it stopped.`}
+          {`Adds the pages, docs, decks and project memory of an export to ${where}. Nothing already here is replaced, and importing the same file again picks up where it stopped.`}
         </p>
       </div>
       {(state.step === "pick" || state.step === "ready") && (
@@ -190,7 +201,7 @@ function Import({ where }: { where: string }) {
       {"progress" in state && state.step === "done" && (
         <p role="status" className="flex items-center gap-1.5 text-sm text-primary">
           <CheckIcon className="size-4" />
-          {`Done: ${plural(state.progress.artifacts, "artifact")}, ${plural(state.progress.added, "version or image", "versions and images")} added${state.progress.already ? `, ${state.progress.already} already here` : ""}.`}
+          {`Done: ${plural(state.progress.artifacts, "artifact")}, ${plural(state.progress.added, "version, image or memory file", "versions, images and memory files")} added${state.progress.already ? `, ${state.progress.already} already here` : ""}.`}
         </p>
       )}
       {"progress" in state && (state.step === "failed" || state.step === "stopped") && (

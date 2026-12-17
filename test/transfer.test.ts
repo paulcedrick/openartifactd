@@ -42,8 +42,9 @@ async function server(env: Record<string, string> = {}, extension?: Extension) {
     const out: { status: number; body: Record<string, unknown> }[] = [];
     for (const l of lines.slice(1)) {
       if (l.type === "artifact") artifact = l;
-      if (l.type !== "version" && l.type !== "image") continue;
-      const r = await t.req("/api/import", { method: "POST", headers: { cookie, origin: APP, "content-type": "application/json" }, body: JSON.stringify({ source: header.source, artifact, item: l }) });
+      if (l.type !== "version" && l.type !== "image" && l.type !== "memory") continue;
+      const body = l.type === "memory" ? { source: header.source, memory: l } : { source: header.source, artifact, item: l };
+      const r = await t.req("/api/import", { method: "POST", headers: { cookie, origin: APP, "content-type": "application/json" }, body: JSON.stringify(body) });
       out.push({ status: r.status, body: (await r.json()) as Record<string, unknown> });
     }
     return out;
@@ -122,6 +123,40 @@ test("a workspace exported from one server and imported on another arrives whole
   const imagePath = new URL(image).pathname;
   expect((await t.req(imagePath, { headers: { cookie: ana } })).status).toBe(200);
   expect(new Uint8Array(await (await t.req(imagePath, { headers: { cookie: ana } })).arrayBuffer())).toEqual(PNG);
+});
+
+test("project memory travels with the workspace: notebooks, forgotten ones, every change and who made it", async () => {
+  const old = await server();
+  const admin = await old.person("ana", "1", "admin", "ana@example.com");
+  const key = (await old.auth.createKey(W1, "claude-code-ana", null)).key;
+  const put = async (name: string, text: string, h: Record<string, string>) => {
+    const r = await old.req(`/api/projects/cloud/memory/${name}`, { method: "PUT", headers: { authorization: `Bearer ${key}`, "content-type": "text/markdown", ...h }, body: text });
+    expect(r.status).toBeLessThan(300);
+    return r.headers.get("etag")!;
+  };
+  await put("MEMORY.md", "# cloud\n- [Deploy](deploy.md): deploys\n- [Old](old.md): old\n", { "if-none-match": "*" });
+  const v = await put("deploy.md", "---\nname: Deploy\ndescription: Read before deploying\n---\n- Coolify.\n", { "if-none-match": "*" });
+  await put("deploy.md", "---\nname: Deploy\ndescription: Read before deploying\n---\n- Coolify, eu-west.\n", { "if-match": v });
+  const o = await put("old.md", "---\nname: Old\ndescription: Old notes\n---\n- Stale.\n", { "if-none-match": "*" });
+  await old.req("/api/projects/cloud/memory/old.md", { method: "DELETE", headers: { authorization: `Bearer ${key}`, "if-match": o, "content-type": "application/json" }, body: JSON.stringify({ reason: "Stale" }) });
+  const shape = (db: typeof old.db) => db`
+    select n.project, n.name, n.title, n.text, n.version, n.created_at, n.forgotten_reason, n.index_line,
+           (select label from api_keys k where k.id = n.updated_by_key) as by,
+           (select array_agg(c.kind || ':' || coalesce((select label from api_keys k where k.id = c.by_key), '-') order by c.created_at, c.id) from memory_changes c where c.notebook_id = n.id) as changes
+    from memory_notebooks n order by n.name`;
+  const before = await shape(old.db);
+
+  const gz = new Uint8Array(await (await old.exportOf(admin)).arrayBuffer());
+  const header = JSON.parse(new TextDecoder().decode(Bun.gunzipSync(gz)).split("\n")[0]!);
+  // Releases before memory refuse a version 2 file with "update this server", rather than failing halfway.
+  expect([header.version, header.notebooks]).toEqual([2, 3]);
+
+  const t = await server();
+  const ana = await t.person("ana", "1", "admin");
+  expect((await t.importFile(ana, gz)).map((r) => [r.status, r.body.status])).toEqual([[200, "added"], [200, "added"], [200, "added"]]);
+  expect(await shape(t.db)).toEqual(before);
+  expect((await t.importFile(ana, gz)).every((r) => r.body.status === "already")).toBe(true);
+  expect(await t.db`select count(*)::int as n from memory_changes`).toEqual([{ n: before.reduce((s: number, r: { changes: string[] }) => s + r.changes.length, 0) }]);
 });
 
 test("importing the same file again adds nothing, and an import stopped halfway carries on where it stopped", async () => {

@@ -12,7 +12,7 @@ import { json, setup } from "./helpers.ts";
 // TEST_AS_OWNER=1 runs the app as the tables' owner, which the lock doesn't apply to.
 const test = bunTest.skipIf(!!process.env.TEST_AS_OWNER);
 
-const TABLES = ["workspaces", "memberships", "artifacts", "versions", "doc_states", "doc_files", "api_keys", "upload_tokens", "account_links"];
+const TABLES = ["workspaces", "memberships", "artifacts", "versions", "doc_states", "doc_files", "api_keys", "upload_tokens", "account_links", "memory_notebooks", "memory_changes"];
 
 /** Two workspaces with a row of their own in every workspace table. */
 async function twoWorkspaces() {
@@ -29,6 +29,8 @@ async function twoWorkspaces() {
     await t.db`insert into upload_tokens (workspace_id, id, meta, expires_at) values (${ws}, ${`u${ws}`}, '{}', now() + interval '1 hour')`;
     await t.db`insert into account_links (workspace_id, token_hash, kind, email, expires_at) values (${ws}, ${`l${ws}`}, 'invite', 'x@example.com', now() + interval '1 day')`;
     await t.db`insert into memberships (workspace_id, user_id, role) values (${ws}, ${owner.id}, 'owner') on conflict do nothing`;
+    const [n] = await t.db`insert into memory_notebooks (workspace_id, project, name, text, version) values (${ws}, 'cloud', 'MEMORY.md', ${`# Memory ${ws}`}, 'v1') returning id`;
+    await t.db`insert into memory_changes (workspace_id, notebook_id, kind, text) values (${ws}, ${n.id}, 'create', ${`# Memory ${ws}`})`;
   }
   return { ...t, w2, pages, owner };
 }
