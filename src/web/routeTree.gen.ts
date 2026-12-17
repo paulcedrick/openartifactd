@@ -41,6 +41,7 @@ import { Route as TTagRouteImport } from './routes/t.$tag'
 import { Route as WorkspacesNewRouteImport } from './routes/workspaces.new'
 import { Route as AIdPresentRouteImport } from './routes/a.$id_.present'
 import { Route as AuthCodeVerifyRouteImport } from './routes/auth.code_.verify'
+import { Route as PProjectMemoryRouteImport } from './routes/p.$project_.memory'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -202,6 +203,11 @@ const AuthCodeVerifyRoute = AuthCodeVerifyRouteImport.update({
   path: '/auth/code/verify',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PProjectMemoryRoute = PProjectMemoryRouteImport.update({
+  id: '/p/$project_/memory',
+  path: '/p/$project/memory',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -236,6 +242,7 @@ export interface FileRoutesByFullPath {
   '/server/': typeof ServerIndexRoute
   '/a/$id/present': typeof AIdPresentRoute
   '/auth/code/verify': typeof AuthCodeVerifyRoute
+  '/p/$project/memory': typeof PProjectMemoryRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -270,6 +277,7 @@ export interface FileRoutesByTo {
   '/server': typeof ServerIndexRoute
   '/a/$id/present': typeof AIdPresentRoute
   '/auth/code/verify': typeof AuthCodeVerifyRoute
+  '/p/$project/memory': typeof PProjectMemoryRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -305,6 +313,7 @@ export interface FileRoutesById {
   '/server/': typeof ServerIndexRoute
   '/a/$id_/present': typeof AIdPresentRoute
   '/auth/code_/verify': typeof AuthCodeVerifyRoute
+  '/p/$project_/memory': typeof PProjectMemoryRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -341,6 +350,7 @@ export interface FileRouteTypes {
     | '/server/'
     | '/a/$id/present'
     | '/auth/code/verify'
+    | '/p/$project/memory'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -375,6 +385,7 @@ export interface FileRouteTypes {
     | '/server'
     | '/a/$id/present'
     | '/auth/code/verify'
+    | '/p/$project/memory'
   id:
     | '__root__'
     | '/'
@@ -409,6 +420,7 @@ export interface FileRouteTypes {
     | '/server/'
     | '/a/$id_/present'
     | '/auth/code_/verify'
+    | '/p/$project_/memory'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -444,6 +456,7 @@ export interface RootRouteChildren {
   ServerIndexRoute: typeof ServerIndexRoute
   AIdPresentRoute: typeof AIdPresentRoute
   AuthCodeVerifyRoute: typeof AuthCodeVerifyRoute
+  PProjectMemoryRoute: typeof PProjectMemoryRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -672,6 +685,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthCodeVerifyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/p/$project_/memory': {
+      id: '/p/$project_/memory'
+      path: '/p/$project/memory'
+      fullPath: '/p/$project/memory'
+      preLoaderRoute: typeof PProjectMemoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -708,6 +728,7 @@ const rootRouteChildren: RootRouteChildren = {
   ServerIndexRoute: ServerIndexRoute,
   AIdPresentRoute: AIdPresentRoute,
   AuthCodeVerifyRoute: AuthCodeVerifyRoute,
+  PProjectMemoryRoute: PProjectMemoryRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

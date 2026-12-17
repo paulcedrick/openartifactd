@@ -85,8 +85,8 @@ no wildcard: [self-hosting](#self-hosting) has the details.
   Claude Code projects remember. Agents start a session with the index and the rules for keeping it (what to save,
   what not, when to forget), open the notebooks a task touches, and save as they learn. Every change names the
   version it read, so two agents never overwrite each other. A notebook that turned out wrong is forgotten with a
-  reason: agents stop seeing it at once, and people can restore it for 30 days. See
-  [Project memory](#project-memory).
+  reason: agents stop seeing it at once, and people can restore it for 30 days. People read and correct it on the
+  project's Memory tab. See [Project memory](#project-memory).
 - **Pages don't go through the model twice.** `start_upload` hands the agent a one-time
   upload link, so it sends files from disk with curl, and its shell never sees the API key.
 - **Versions.** Each publish to an existing id is a new version; the viewer keeps the history.
@@ -190,6 +190,11 @@ project it is in one of three ways:
 - **Any MCP agent:** put the project in the connection link, `https://artifacts.example.com/mcp?project=openartifactd`.
   The session then starts with the rules and the index, and the memory tools default to that project.
 - **Neither:** the session starts with the list of projects that have memory, and every memory tool takes `project`.
+
+People see a project's memory on its **Memory** tab, next to its pages: the index (and how full it is), each
+notebook as a reading page or its Markdown, and every change with who made it. They edit a notebook (a save made
+after someone else's shows their text to merge), forget one with a reason, and restore it from **Forgotten** within
+30 days, its line back in the index. Memory counts toward storage, and has its own line on the Usage page.
 
 Claude Code keeps about 4,000 characters of a server's start text, so a long index is not sent there; the session
 is told to read it with `memory_read` instead. The plugin's hook has no such limit. The `guide` tool's `memory`

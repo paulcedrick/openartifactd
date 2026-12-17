@@ -5,6 +5,7 @@ import { AppShell } from "@/components/shell";
 import { AvatarStack, LayoutToggle, PageGrid, PageHead, PageRows, Pager, ProjectSwatch, SortMenu, sortIn, sortParam, sortsFor, useLayout } from "@/components/bits";
 import { CheckList, SearchBox, TagChips, toggle } from "@/components/filters";
 import { NewDocButton } from "@/components/new-doc";
+import { ProjectTabs } from "@/components/project-tabs";
 import { EmptyProject, NoMatches, clearClass } from "@/components/empty-states";
 import { ago, atLeast, list, plural } from "@/lib/format";
 import type { Layout } from "@/lib/urls";
@@ -15,7 +16,7 @@ export type ProjectFilter = ProjectSearch;
 
 export type ProjectProps = {
   shell: Shell;
-  project: { name: string | null; pages: number; versions: number; updated_at: string | Date | null; by: string | null; agents: string[] };
+  project: { name: string | null; pages: number; versions: number; updated_at: string | Date | null; by: string | null; agents: string[]; notebooks: number };
   items: Page[];
   total: number;
   /** total stopped at its cap: there are more matches. */
@@ -70,6 +71,7 @@ export default function ProjectPage(props: ProjectProps) {
             {!blank && <NewDocButton project={p.name} />}
           </PageHead>
         </div>
+        {p.name !== null && <ProjectTabs project={p.name} pages={p.pages} notebooks={p.notebooks} active="pages" />}
 
         {blank ? (
           <EmptyProject name={p.name} />

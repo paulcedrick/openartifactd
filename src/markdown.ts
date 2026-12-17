@@ -82,7 +82,7 @@ mdi.renderer.rules.fence = (tokens, idx, opts, env, self) => {
 };
 
 // Headings get ids (for links and the contents list); task lists get checkboxes; > [!NOTE] blockquotes become callouts.
-mdi.core.ruler.push("oa_markdown", (state: StateCore) => {
+function oaRule(state: StateCore) {
   const env = state.env as RenderEnv;
   const used = new Map<string, number>();
   const toks = state.tokens;
@@ -125,7 +125,20 @@ mdi.core.ruler.push("oa_markdown", (state: StateCore) => {
       kids.unshift(title);
     }
   }
-});
+}
+mdi.core.ruler.push("oa_markdown", oaRule);
+
+/**
+ * Markdown shown inside the app itself (project memory): raw HTML stays text, so nothing an agent wrote runs on the
+ * app's own origin. Links to javascript: and the like are dropped, as markdown-it does by default.
+ */
+const inApp: MarkdownIt = markdownit({ html: false, linkify: true }).use(footnote);
+inApp.core.ruler.push("oa_markdown", oaRule);
+
+/** A Markdown file's body (front matter left out) as HTML that is safe to put into the app's own pages. */
+export function markdownInApp(md: string): string {
+  return inApp.render(frontMatter(md).body, {});
+}
 
 type RenderEnv = { headings?: { level: number; text: string; id: string }[]; mermaid?: boolean };
 
