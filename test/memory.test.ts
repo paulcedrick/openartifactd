@@ -44,7 +44,10 @@ test("a session opened in a project starts with its rules and index; one opened 
   expect(start).toContain("Release rule: tag a release when a feature merges.");
   expect(start).toContain("Never save keys, passwords or other secrets");
   // The project's tools default to the one in the link.
-  expect(text(await next.call("memory_read", { name: "MEMORY.md" }))).toContain("Release rule");
+  // Claude Code shows the structured result instead of the text, so the rules must be in it too.
+  const index = await next.call("memory_read", { name: "MEMORY.md" });
+  expect(index.structuredContent!.text).toContain("Release rule");
+  expect(index.structuredContent!.rules).toContain("Never save keys, passwords or other secrets");
 
   // An index too long for the start text (Claude Code keeps about 4,000 characters) isn't sent half: the session is told to read it.
   const long = `# openartifactd memory\n${Array.from({ length: 60 }, (_, i) => `- Fact ${i}: a line about the deploy, region and keys.`).join("\n")}\n- LAST LINE\n`;

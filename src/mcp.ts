@@ -789,7 +789,7 @@ export class McpServer {
         return text(e.block ? `${e.message}\n\n[${e.block.id} · ${e.block.hash}] ${e.block.markdown}` : e.message, e.block ? { block: e.block } : undefined, true);
       }
       if (e instanceof PublishError) return text(e.message, undefined, true);
-      if (isMemoryError(e)) return text(e.current ? `${e.message}\n\n${e.current.text}` : e.message, e.current ? { current: e.current } : undefined, true);
+      if (isMemoryError(e)) return text(e.current ? `${e.message}\n\n${e.current.text}` : e.message, e.current ? { error: e.message, current: e.current } : undefined, true);
       // Over a limit the server's extension sets: say so, and where to raise it.
       if (isLimitError(e)) return text(e.upgrade ? `${e.message} The workspace's admins can raise the limit at ${e.upgrade}` : e.message, e.upgrade ? { upgrade_url: e.upgrade } : undefined, true);
       throw e;
@@ -823,7 +823,10 @@ export class McpServer {
 
     if (name === "memory_list") {
       const notebooks = await mem.list(ws, project);
-      if (!notebooks.length) return text(`${project} has no memory yet. Start it with memory_write ${INDEX} and if_version "new".\n\n${MEMORY_RULES}`, { project, notebooks });
+      if (!notebooks.length) {
+        const start = `${project} has no memory yet. Start it with memory_write ${INDEX} and if_version "new".`;
+        return text(`${start}\n\n${MEMORY_RULES}`, { project, notebooks, next: start, rules: MEMORY_RULES });
+      }
       const lines = notebooks.map((n) => `- ${n.name}${n.description ? `: ${n.description}` : ""} (${kb(n.size)}, ${n.by ?? "someone"} ${new Date(n.updated_at).toISOString().slice(0, 10)})`);
       return text(`Memory of ${project}:\n${lines.join("\n")}`, { project, notebooks });
     }
@@ -831,7 +834,8 @@ export class McpServer {
       const n = await mem.read(ws, project, memoryName(args.name));
       const head = `${n.name} in ${n.project}, version ${n.version}, ${kb(n.size)}, changed by ${n.by ?? "someone"} on ${new Date(n.updated_at).toISOString().slice(0, 10)}`;
       const rules = n.name === INDEX ? `\n\n---\n${MEMORY_RULES}` : "";
-      return text(`${head}\n\n${n.text}${rules}`, { project: n.project, name: n.name, version: n.version, text: n.text });
+      // Claude Code shows the structured result in place of the text, so the rules ride in both.
+      return text(`${head}\n\n${n.text}${rules}`, { project: n.project, name: n.name, version: n.version, text: n.text, ...(rules ? { rules: MEMORY_RULES } : {}) });
     }
     if (name === "memory_write") return saved(await mem.write(ws, project, args.name, args.text, args.if_version, actor));
     if (name === "memory_edit") return saved(await mem.edit(ws, project, args.name, args.old_text, args.new_text, args.if_version, actor));
