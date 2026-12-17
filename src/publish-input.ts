@@ -12,17 +12,22 @@ function tagsFrom(v: unknown): string[] | undefined {
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
-/** `kind`: page or deck; anything else is refused rather than quietly published as a page. */
+/** `kind`: page, deck or markdown; anything else is refused rather than quietly published as a page. */
 function kindOf(v: unknown): PublishInput["kind"] {
   if (v === undefined || v === null || v === "") return undefined;
-  if (v === "page" || v === "deck") return v;
-  throw new PublishError("kind is page or deck. Make a doc with create_doc.");
+  if (v === "page" || v === "deck" || v === "markdown") return v;
+  throw new PublishError("kind is page, deck or markdown. Make a doc with create_doc.");
 }
 
-/** Shared by the JSON API and the MCP tool: `html` for a single page, or `files` for several. */
+/**
+ * Shared by the JSON API and the MCP tool: `html` for a single page, `markdown` for a single .md file (stored as
+ * index.md, a markdown artifact), or `files` for several.
+ */
 export function fromJson(body: Record<string, unknown>): PublishInput {
   const files: UploadFile[] = [];
+  if (typeof body.html === "string" && typeof body.markdown === "string") throw new PublishError("Send `html` or `markdown`, not both.");
   if (typeof body.html === "string") files.push({ path: "index.html", data: enc.encode(body.html) });
+  if (typeof body.markdown === "string") files.push({ path: "index.md", data: enc.encode(body.markdown) });
   if (body.files !== undefined) {
     if (!Array.isArray(body.files)) throw new PublishError("`files` must be a list of {path, content}.");
     for (const f of body.files as JsonFile[]) {

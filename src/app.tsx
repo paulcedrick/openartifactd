@@ -10,6 +10,7 @@ import { AccountError, Accounts } from "./accounts.ts";
 import { checkViewToken, makeViewToken, randomString } from "./crypto.ts";
 import { withStorageShim } from "./content-shim.ts";
 import { withDeckRuntime } from "./deck-runtime.ts";
+import { MD_FONTS, renderMarkdownPage } from "./markdown.ts";
 import { McpServer } from "./mcp.ts";
 import { appName } from "./oauth.ts";
 import { Uploads } from "./uploads.ts";
@@ -117,6 +118,7 @@ export function createApp(
     // The setup check page fetches this from the browser: it shows the page domain's DNS, certificate and proxy
     // reach this app with the host intact. It says nothing about any page.
     if (req.path === "/_probe") return c.json({ ok: true, app: "openartifactd", host: c.req.header("host") ?? null }, 200, { "access-control-allow-origin": "*", "cache-control": "no-store" });
+    if (req.path.startsWith("/_md/")) return markdownAsset(c, req.path.slice(5));
     if (req.id === null) return c.text("Not found", 404);
     return serveContent(c, req.id, req.path);
   });
@@ -147,6 +149,26 @@ export function createApp(
     `<style>body{font:16px/1.5 system-ui,sans-serif;color:#1f2a24;max-width:34rem;margin:15vh auto;padding:0 1.5rem}h1{font-size:1.25rem;margin:0 0 .5rem}p{margin:0;color:#4b5a52}</style></head>` +
     `<body><h1>This page is paused</h1><p>${escapeHtml(reason)}</p></body></html>`;
 
+  /**
+   * What a markdown artifact's reading page loads from its own host: the IBM Plex fonts the app ships, and Mermaid
+   * for pages with diagrams (the image copies it from the build; without it, diagrams stay as their source text).
+   */
+  async function markdownAsset(c: Context, name: string) {
+    const rel = name === "mermaid.js" ? "mermaid/dist/mermaid.min.js" : MD_FONTS[name];
+    if (!rel) return c.text("Not found", 404);
+    const f = Bun.file(new URL(`../node_modules/${rel}`, import.meta.url));
+    if (!(await f.exists())) return c.text("Not found", 404);
+    return new Response(f, {
+      headers: {
+        "content-type": name.endsWith(".js") ? "text/javascript; charset=utf-8" : "font/woff2",
+        "cache-control": "public, max-age=86400",
+        "access-control-allow-origin": "*",
+        "cross-origin-resource-policy": "cross-origin",
+        "x-content-type-options": "nosniff",
+      },
+    });
+  }
+
   async function serveContent(c: Context, id: string, pathname: string) {
     const m = pathname.match(/^\/t\/([^/]+)\/(.*)$/);
     if (c.req.method !== "GET" && c.req.method !== "HEAD") return c.text("Method not allowed", 405);
@@ -154,15 +176,15 @@ export function createApp(
     const version = checkViewToken(cfg.secret, id, m[1]!);
     if (version === null) return c.text(`This link has expired. Open the artifact again from ${cfg.appUrl}.`, 403);
     let path = decodeURIComponent(m[2]!);
-    const html = path === "" || path.endsWith("/") || typeFor(path)?.startsWith("text/html");
+    const html = path === "" || path.endsWith("/") || typeFor(path)?.startsWith("text/html") || typeFor(path)?.startsWith("text/markdown");
     // any-workspace: the signed view token in the path is the permission, for this one page and version.
-    const [v] = html ? await db.any`select v.entry, a.kind, a.workspace_id from versions v join artifacts a on a.id = v.artifact_id where v.artifact_id = ${id} and v.version = ${version}` : [];
+    const [v] = html ? await db.any`select v.entry, a.kind, a.title, a.workspace_id from versions v join artifacts a on a.id = v.artifact_id where v.artifact_id = ${id} and v.version = ${version}` : [];
     if (v) owners.set(id, { ws: asWorkspace(v.workspace_id), at: Date.now() });
     if (path === "" || path.endsWith("/")) {
       if (!v) return c.text("Not found", 404);
       path = path === "" ? v.entry : path + "index.html";
     }
-    const type = typeFor(path);
+    let type = typeFor(path);
     if (!type || path.includes("..")) return c.text("Not found", 404);
     let data = await storage.get(fileKey(id, version, path));
     if (!data) return c.text("Not found", 404);
@@ -193,8 +215,20 @@ export function createApp(
     const dest = c.req.header("sec-fetch-dest");
     const browser = dest ? dest === "iframe" || dest === "document" || dest === "frame" : (c.req.header("accept") ?? "").includes("text/html");
     if (type.startsWith("text/html")) headers.vary = "sec-fetch-dest, accept";
+    // ?raw shows a text file as plain text and ?download saves it, both as published: how the viewer offers a
+    // markdown file as written.
+    const download = c.req.query("download") !== undefined;
+    const raw = c.req.query("raw") !== undefined && (type.startsWith("text/") || type.includes("json"));
+    if (download) headers["content-disposition"] = `attachment; filename="${path.split("/").pop()!.replace(/["\\]/g, "")}"`;
+    else if (raw) headers["content-type"] = type = "text/plain; charset=utf-8";
     // A deck's slides get the theme and the runtime that presents them (deck-runtime.ts).
-    if (browser && v?.kind === "deck" && path === v.entry) data = withDeckRuntime(data);
+    else if (browser && v?.kind === "deck" && path === v.entry) data = withDeckRuntime(data);
+    // A markdown artifact's file opens as a reading page (markdown.ts).
+    else if (browser && v?.kind === "markdown" && path === v.entry) {
+      data = new TextEncoder().encode(renderMarkdownPage(new TextDecoder().decode(data), { title: v.title }));
+      headers["content-type"] = type = "text/html; charset=utf-8";
+      headers.vary = "sec-fetch-dest, accept";
+    }
     if (sealed && type.startsWith("text/html")) {
       // Pages a browser opens get a few lines that stand in for storage a sealed page can't have, so a page that
       // touches localStorage keeps working (for the visit) instead of stopping at the error.

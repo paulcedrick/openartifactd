@@ -27,7 +27,7 @@ export type EverythingProps = {
 };
 
 const NONE = "\u0000none";
-const KIND_LABEL = { page: "Pages", doc: "Docs", deck: "Decks" } as const;
+const KIND_LABEL = { page: "Pages", doc: "Docs", deck: "Decks", markdown: "Markdown" } as const;
 
 export default function Everything(props: EverythingProps) {
   const { shell, items, total, capped, more, offset, pageSize, facets, filter: f } = props;

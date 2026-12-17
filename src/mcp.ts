@@ -34,8 +34,10 @@ const fileSchema = {
 
 const KIND_PARAM = {
   type: "string",
-  enum: ["page", "deck"],
-  description: 'deck: the HTML is a slide show, one <section> per slide (read guide topic "slides"). Default page. Only for a new artifact.',
+  enum: ["page", "deck", "markdown"],
+  description:
+    'deck: the HTML is a slide show, one <section> per slide (read guide topic "slides"). markdown: a .md file, kept as written and shown as a reading page. ' +
+    "Default page, or markdown when the files are .md with no HTML. Only for a new artifact.",
 };
 
 const TAGS_PARAM = {
@@ -66,8 +68,9 @@ export const tools = (site: string) => [
   {
     name: "publish_artifact",
     description:
-      `Publish an HTML page (a plan, report, design option, etc.) to ${site} and get back a link people with access to ${site} can open. ` +
-      "Pass `html` for a single self-contained page, or `files` for a page with separate CSS, JS or images (include an index.html). " +
+      `Publish an HTML page (a plan, report, design option, etc.) or a Markdown file to ${site} and get back a link people with access to ${site} can open. ` +
+      "Pass `html` for a single self-contained page, `markdown` for a .md file (a README, notes, a plan already written in Markdown: it is kept as written and shown as a clean reading page, " +
+      "with GitHub-style tables, task lists, callouts and ```mermaid diagrams), or `files` for a page with separate CSS, JS or images (include an index.html). " +
       "To update an artifact you published before, pass its `id`: that adds a new version at the same link. " +
       "Read the guide tool first if you haven't in this session.",
     inputSchema: {
@@ -75,7 +78,8 @@ export const tools = (site: string) => [
       properties: {
         title: { type: "string", description: "Short name shown in the index. Defaults to the page's <title>." },
         html: { type: "string", description: "Full HTML of a single-page artifact." },
-        files: { type: "array", items: fileSchema, description: "Several files instead of `html`." },
+        markdown: { type: "string", description: "A Markdown file's text, instead of `html`. Its first # heading (or front matter title) is the default title." },
+        files: { type: "array", items: fileSchema, description: "Several files instead of `html` or `markdown`." },
         id: { type: "string", description: "Existing artifact id, to publish a new version of it." },
         kind: KIND_PARAM,
         project: { type: "string", description: "Project it belongs to, usually the repo or product name." },
@@ -145,7 +149,7 @@ export const tools = (site: string) => [
         project: { type: "string" },
         tag: { type: "string" },
         tags: { type: "array", items: { type: "string" }, description: "Only artifacts that have every one of these tags." },
-        kind: { type: "string", enum: ["page", "doc", "deck"], description: "Only pages (HTML), only docs (live documents) or only decks (slides)." },
+        kind: { type: "string", enum: ["page", "doc", "deck", "markdown"], description: "Only pages (HTML), only docs (live documents), only decks (slides) or only Markdown files." },
         limit: { type: "number", description: "Default 20, at most 100." },
       },
     },
@@ -491,7 +495,7 @@ export class McpServer {
           project: typeof args.project === "string" ? args.project : undefined,
           tag: typeof args.tag === "string" ? args.tag : undefined,
           tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
-          kind: args.kind === "doc" || args.kind === "page" || args.kind === "deck" ? args.kind : undefined,
+          kind: args.kind === "doc" || args.kind === "page" || args.kind === "deck" || args.kind === "markdown" ? args.kind : undefined,
           limit: Math.min(Number(args.limit ?? 20) || 20, 100),
         });
         const items = rows.map((a) => ({
@@ -692,8 +696,8 @@ export class McpServer {
   private async startUpload(args: Record<string, unknown>, ws: WorkspaceId, actor: Actor): Promise<[string, unknown]> {
     const id = str(args.id)?.toLowerCase();
     if (id && !(await this.artifacts.get(ws, id))) throw new PublishError(`No artifact with id ${id}. Leave out id to publish a new one.`);
-    const kind = args.kind === undefined ? undefined : args.kind === "deck" || args.kind === "page" ? args.kind : null;
-    if (kind === null) throw new PublishError("kind is page or deck.");
+    const kind = args.kind === undefined ? undefined : args.kind === "deck" || args.kind === "page" || args.kind === "markdown" ? args.kind : null;
+    if (kind === null) throw new PublishError("kind is page, deck or markdown.");
     const meta: UploadMeta = {
       id,
       kind,
@@ -704,7 +708,8 @@ export class McpServer {
     };
     const { token, expiresAt } = await this.deps.uploads.create(ws, actor, meta);
     const url = `${this.appUrl}/u/${token}`;
-    const command = `curl -sS --fail-with-body ${url} -F 'file:index.html=@index.html'`;
+    const markdown = kind === "markdown";
+    const command = markdown ? `curl -sS --fail-with-body ${url} -F 'file:README.md=@README.md'` : `curl -sS --fail-with-body ${url} -F 'file:index.html=@index.html'`;
     const lines = [
       `Upload link, for one upload until ${expiresAt.toISOString().slice(11, 16)} UTC:`,
       url,
@@ -712,6 +717,7 @@ export class McpServer {
       "Run this from the folder that holds the page. Each `-F 'file:<path in artifact>=@<local file>'` adds one file:",
       command,
       "",
+      ...(markdown ? ["Put your .md file's name after the @. A .md file uploaded with no HTML is published as Markdown even without kind.", ""] : []),
       "Add one -F per extra file, e.g. -F 'file:assets/app.css=@assets/app.css'. The reply is JSON with id, version and url: share the url.",
       id ? `This publishes a new version of ${id}.` : "This creates a new artifact.",
       "If the upload is refused (file type, size), fix it and run the same command again; the link still works.",

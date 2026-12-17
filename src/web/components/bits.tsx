@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ArrowDownWideNarrowIcon, CheckIcon, FileIcon, FileTextIcon, ChevronDownIcon, ChevronRightIcon, LayoutGridIcon, ListIcon, PresentationIcon } from "lucide-react";
+import { ArrowDownWideNarrowIcon, BookOpenTextIcon, CheckIcon, FileIcon, FileTextIcon, ChevronDownIcon, ChevronRightIcon, LayoutGridIcon, ListIcon, PresentationIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -39,7 +39,7 @@ export function ProjectSwatch({ name, className }: { name: string | null; classN
   return <span aria-hidden="true" className={cn("inline-block size-2 shrink-0 rounded-[2px]", className)} style={{ background: swatchColor(name) }} />;
 }
 
-const KIND_ICON = { page: FileIcon, doc: FileTextIcon, deck: PresentationIcon } as const;
+const KIND_ICON = { page: FileIcon, doc: FileTextIcon, deck: PresentationIcon, markdown: BookOpenTextIcon } as const;
 
 function VersionBadge({ version }: { version?: number }) {
   if (version === undefined) return null;
@@ -83,6 +83,7 @@ export function PageThumb({ id, version, className, compact, kind = "page", titl
         <span className={cn("block rounded-[2px] bg-border", compact ? "h-[3px]" : "h-1.5")} style={{ width: `${b}%` }} />
         {!compact && <span className="block h-1.5 w-[62%] rounded-[2px] bg-border" />}
       </span>
+      {kind === "markdown" && !compact && <span className="absolute bottom-2 left-2 rounded-[4px] border bg-card px-1.5 py-px font-mono text-[11px] font-medium text-muted-foreground">.md</span>}
       <VersionBadge version={version} />
     </span>
   );

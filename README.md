@@ -75,6 +75,11 @@ no wildcard: [self-hosting](#self-hosting) has the details.
   under it, and drag slides around the grid to reorder, duplicate or delete them. A person's run of edits is
   one version, "Save version" names it, and the history says which slides each version changed and compares
   any two slide by slide. Comments are pinned to a slide, and agents read and answer them with the comment tools.
+- **Markdown files, kept as written.** Agents publish a `.md` file (a README, notes, a plan) with
+  `publish_artifact`'s `markdown`, or upload one with `start_upload`. It is stored byte for byte and opens as a
+  clean reading page: a contents list, coloured code, GitHub-style tables, task lists and callouts
+  (`> [!NOTE]`), footnotes, front matter as properties, and Mermaid diagrams, in light or dark. The viewer
+  shows the raw file, downloads it, or copies it into an editable doc.
 - **Pages don't go through the model twice.** `start_upload` hands the agent a one-time
   upload link, so it sends files from disk with curl, and its shell never sees the API key.
 - **Versions.** Each publish to an existing id is a new version; the viewer keeps the history.
@@ -267,6 +272,15 @@ curl -X POST https://artifacts.example.com/api/docs/<id>/comments -H "Authorizat
 curl -X POST https://artifacts.example.com/api/docs/<id>/restore -H "Authorization: Bearer $OA_KEY" \
   -H "content-type: application/json" -d '{"version":2}'
 curl -OJ "https://artifacts.example.com/api/docs/<id>/export.md?v=2" -H "Authorization: Bearer $OA_KEY"
+```
+
+A Markdown file is published like a page: send `markdown` instead of `html` (it is stored as `index.md`), or
+upload `.md` files with no HTML. Its first `#` heading, or a `title` in its front matter, names it.
+
+```bash
+curl -X POST https://artifacts.example.com/api/artifacts -H "Authorization: Bearer $OA_KEY" \
+  -H "content-type: application/json" -d '{"project":"roadmap","markdown":"# Q1 plan\n\n- [ ] Goals"}'
+curl https://artifacts.example.com/api/artifacts -H "Authorization: Bearer $OA_KEY" -F file=@README.md
 ```
 
 Decks are pages with slides. `POST /api/decks {html, title?, theme?, project?, tags?}` makes one (or publish with

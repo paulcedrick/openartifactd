@@ -4,6 +4,7 @@ import { docFileKey, fileKey, pagePrefix, versionPrefix, type Storage } from "./
 import { asWorkspace, type WorkspaceId } from "./workspaces.ts";
 import { Seam } from "./extension.ts";
 import { normalizeDeck } from "./decks.ts";
+import { isMarkdownPath, markdownArticle, markdownDescription, markdownEntry, markdownTitle } from "./markdown.ts";
 
 export type Actor = { keyId?: number; userId?: number };
 
@@ -12,8 +13,11 @@ export type UploadFile = { path: string; data: Uint8Array };
 export type PublishInput = {
   /** Set to add a new version to an existing artifact. */
   id?: string;
-  /** For a new artifact: page (the default) or deck. A new version keeps the artifact's kind. */
-  kind?: "page" | "deck";
+  /**
+   * For a new artifact: page or deck, or markdown (a .md file shown as a reading page). Left out, it is page, or
+   * markdown when the files have a .md and no HTML. A new version keeps the artifact's kind.
+   */
+  kind?: "page" | "deck" | "markdown";
   title?: string;
   project?: string | null;
   tags?: string[];
@@ -28,9 +32,10 @@ export type FileInfo = { path: string; size: number; type: string };
 /**
  * page: a set of files, published whole. doc: a live document people and agents edit together (docs.ts).
  * deck: a page whose entry file is a slide show, one <section> per slide (decks.ts).
+ * markdown: files whose entry is a .md, kept as published and shown as a reading page (markdown.ts).
  */
-export type Kind = "page" | "doc" | "deck";
-export const KINDS: readonly Kind[] = ["page", "doc", "deck"];
+export type Kind = "page" | "doc" | "deck" | "markdown";
+export const KINDS: readonly Kind[] = ["page", "doc", "deck", "markdown"];
 
 export type Artifact = {
   id: string;
@@ -204,6 +209,7 @@ const TYPES: Record<string, string> = {
   map: "application/json",
   txt: "text/plain; charset=utf-8",
   md: "text/markdown; charset=utf-8",
+  markdown: "text/markdown; charset=utf-8",
   csv: "text/csv; charset=utf-8",
   svg: "image/svg+xml",
   png: "image/png",
@@ -288,6 +294,9 @@ function decodeEntities(s: string): string {
 }
 const safeChar = (n: number) => (n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : undefined);
 
+/** "notes/launch-plan.md": "launch plan". */
+const fileTitle = (path: string) => path.split("/").pop()!.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim() || undefined;
+
 export function titleFromHtml(html: string): string | undefined {
   return html.match(/<title[^>]*>([^<]{1,200})<\/title>/i)?.[1]?.trim() || undefined;
 }
@@ -301,7 +310,7 @@ export class Artifacts {
     readonly seam: Seam = new Seam(),
   ) {}
 
-  validate(files: UploadFile[]): { entry: string; infos: FileInfo[]; total: number } {
+  validate(files: UploadFile[], kind: Kind = "page"): { entry: string; infos: FileInfo[]; total: number } {
     if (!files.length) throw new PublishError("No files. Send the HTML in `html` or as files.");
     if (files.length > MAX_FILES) throw new PublishError(`Too many files (limit ${MAX_FILES}).`);
     const seen = new Set<string>();
@@ -320,16 +329,22 @@ export class Artifacts {
     if (total > this.maxBytes) {
       throw new PublishError(`Too large: ${(total / 1048576).toFixed(1)} MB (limit ${this.maxBytes / 1048576} MB).`, 413);
     }
+    if (kind === "markdown") {
+      const entry = markdownEntry(files.map((f) => f.path));
+      if (!entry) throw new PublishError("Include a .md file: a markdown artifact opens on one (README.md or index.md first).");
+      return { entry, infos, total };
+    }
     return { entry: pickEntry(files), infos, total };
   }
 
   async publish(ws: WorkspaceId, input: PublishInput, actor: Actor): Promise<{ id: string; version: number; created: boolean; notice?: string }> {
-    const { entry, infos, total } = this.validate(input.files);
     let id = input.id?.toLowerCase();
     let version = 1;
     let created = false;
-    let kind: Kind = input.kind ?? "page";
-    if (!["page", "deck"].includes(kind)) throw new PublishError("kind is page or deck. Make a doc with create_doc.");
+    // Markdown files with no HTML beside them are a markdown artifact, unless the caller said otherwise.
+    const onlyMarkdown = input.files.some((f) => isMarkdownPath(f.path)) && !input.files.some((f) => /\.html?$/i.test(f.path));
+    let kind: Kind = input.kind ?? (onlyMarkdown ? "markdown" : "page");
+    if (!["page", "deck", "markdown"].includes(kind)) throw new PublishError("kind is page, deck or markdown. Make a doc with create_doc.");
 
     if (id) {
       const [row] = await this.db.in(ws)`select latest_version, kind from artifacts where id = ${id} and workspace_id = ${ws}`;
@@ -339,6 +354,7 @@ export class Artifacts {
       kind = row.kind;
       version = row.latest_version + 1;
     }
+    const { entry, infos, total } = this.validate(input.files, kind);
 
     // A deck is stored in one form: its slides parsed, each with an id, and joined back.
     const entryFile = input.files.find((f) => f.path === entry)!;
@@ -354,13 +370,17 @@ export class Artifacts {
       notice = d.notice ?? undefined;
     }
     const totalBytes = infos.reduce((n, f) => n + f.size, 0);
-    const entryHtml = new TextDecoder().decode(entryFile.data);
-    const summary = summarize(entryHtml);
+    const entryText = new TextDecoder().decode(entryFile.data);
+    // A markdown file is read through its rendered text: what a reader sees is what search finds.
+    const entryHtml = kind === "markdown" ? markdownArticle(entryText).html : entryText;
+    const summary = (kind === "markdown" && markdownDescription(entryText)) || summarize(entryHtml);
     const body = pageText(entryHtml);
     const tags = input.tags === undefined ? undefined : normalizeTags(input.tags);
 
     if (!id) {
-      const title = input.title?.trim() || titleFromHtml(entryHtml);
+      const title =
+        input.title?.trim() ||
+        (kind === "markdown" ? markdownTitle(entryText) || fileTitle(entry) : titleFromHtml(entryHtml));
       if (!title) throw new PublishError("A title is required.");
       id = newArtifactId();
       created = true;
@@ -576,14 +596,15 @@ export class Artifacts {
     for (;;) {
       // any-workspace: the search text of every workspace's pages is filled at start, on purpose.
       const rows = await this.db.any`
-        select a.id, a.latest_version as version, v.entry
+        select a.id, a.kind, a.latest_version as version, v.entry
         from artifacts a join versions v on v.artifact_id = a.id and v.version = a.latest_version
-        where a.kind in ('page', 'deck') and a.body_version is distinct from a.latest_version
+        where a.kind in ('page', 'deck', 'markdown') and a.body_version is distinct from a.latest_version
         order by a.id limit ${batch}`;
       if (!rows.length) return filled;
-      for (const r of rows as { id: string; version: number; entry: string }[]) {
+      for (const r of rows as { id: string; kind: Kind; version: number; entry: string }[]) {
         const data = await this.storage.get(fileKey(r.id, r.version, r.entry)).catch(() => null);
-        const body = data ? pageText(new TextDecoder().decode(data)) : "";
+        const text = data ? new TextDecoder().decode(data) : "";
+        const body = data ? pageText(r.kind === "markdown" ? markdownArticle(text).html : text) : "";
         // Only if no one published a newer version meanwhile; that publish wrote its own text.
         // any-workspace: one page by its server-wide id, part of the fill above.
         await this.db.any`update artifacts set body = ${body}, body_version = ${r.version} where id = ${r.id} and latest_version = ${r.version}`;

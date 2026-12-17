@@ -35,6 +35,9 @@ LABEL org.opencontainers.image.source="https://github.com/paulcedrick/openartifa
       org.opencontainers.image.description="Self-hosted artifact server for AI agents" \
       org.opencontainers.image.licenses="Elastic-2.0"
 COPY --from=deps /app/node_modules ./node_modules
+# Mermaid's single-file build, for diagrams in Markdown pages (src/markdown.ts). Only this file: the package's own
+# dependencies would add tens of MB to the image.
+COPY --from=build /app/node_modules/mermaid/dist/mermaid.min.js ./node_modules/mermaid/dist/mermaid.min.js
 COPY package.json tsconfig.json ./
 COPY src ./src
 COPY --from=build /app/dist ./dist

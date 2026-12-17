@@ -42,7 +42,7 @@ export const projectSearch = (r: Raw): ProjectSearch => ({
 export type EverythingSearch = { q?: string; kind?: Kind[]; project?: string[]; none?: boolean; agent?: string[]; tag?: string[]; sort?: Sort; offset?: number };
 export const everythingSearch = (r: Raw): EverythingSearch => ({
   q: text(r.q),
-  kind: many(r.kind)?.filter((k): k is Kind => k === "page" || k === "doc" || k === "deck"),
+  kind: many(r.kind)?.filter((k): k is Kind => k === "page" || k === "doc" || k === "deck" || k === "markdown"),
   project: many(r.project),
   none: one(r.none) === "1" || one(r.none) === true || undefined,
   agent: many(r.agent),

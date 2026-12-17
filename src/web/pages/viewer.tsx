@@ -1,12 +1,13 @@
-import { ClientOnly, Link, useRouter } from "@tanstack/react-router";
+import { ClientOnly, Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { EditTags } from "@/components/edit-tags";
 import { PageLink, ProjectLink } from "@/components/links";
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, DownloadIcon, EllipsisIcon, ExternalLinkIcon, FileDownIcon, FileTextIcon, HomeIcon, InfoIcon, LinkIcon, MessageSquareIcon, MonitorIcon, PrinterIcon, SearchIcon, SmartphoneIcon, TabletIcon, Trash2Icon, XIcon } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { BookOpenTextIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, CodeIcon, DownloadIcon, EllipsisIcon, ExternalLinkIcon, FileDownIcon, FilePlusIcon, FileTextIcon, HomeIcon, InfoIcon, LinkIcon, MessageSquareIcon, MonitorIcon, PrinterIcon, SearchIcon, SmartphoneIcon, TabletIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
-import { deletePage } from "@/server/data";
+import { deletePage, docFromMarkdown } from "@/server/data";
+import { useTheme } from "@/lib/theme";
 import { AgentAvatar, DocLines, PageThumb, ProjectSwatch } from "@/components/bits";
 import { RestoreVersion, SaveVersion } from "@/components/save-version";
 import type { Presence, Status } from "@/components/doc-editor";
@@ -105,7 +106,10 @@ export default function Viewer(props: ViewerProps) {
   for (const t of props.deck?.threads ?? []) if (!t.resolved) openComments.set(t.slide, (openComments.get(t.slide) ?? 0) + 1);
   const { history, ask } = useDeckHistory(a.id, isDeck);
   const hasComments = !!doc?.live || isDeck;
-  const what = doc ? "doc" : isDeck ? "deck" : "page";
+  const isMd = a.kind === "markdown";
+  const what = doc ? "doc" : isDeck ? "deck" : isMd ? "Markdown file" : "page";
+  const frame = useMarkdownTheme(isMd);
+  const md = useMarkdownActions(a.id, v.version, frameUrl);
 
   return (
     <AppShell shell={shell} active={null} bare>
@@ -219,8 +223,8 @@ export default function Viewer(props: ViewerProps) {
                     {project}
                   </ProjectLink>
                 </dd>
-                <dt className="text-muted-foreground">{doc ? "Type" : "Files"}</dt>
-                <dd>{doc ? `Doc · ${bytes(v.total_bytes)}` : `${v.files.length} · ${bytes(v.total_bytes)}`}</dd>
+                <dt className="text-muted-foreground">{doc || isMd ? "Type" : "Files"}</dt>
+                <dd>{doc ? `Doc · ${bytes(v.total_bytes)}` : isMd ? `Markdown · ${v.entry} · ${bytes(v.total_bytes)}` : `${v.files.length} · ${bytes(v.total_bytes)}`}</dd>
                 <dt className="text-muted-foreground">ID</dt>
                 <dd className="font-mono">{a.id}</dd>
               </dl>
@@ -253,6 +257,18 @@ export default function Viewer(props: ViewerProps) {
                   <PrinterIcon />
                   Print or save as PDF
                 </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          {isMd && (
+            <DropdownMenu>
+              <DropdownMenuTrigger aria-label="Markdown" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "h-7 shrink-0 aria-expanded:bg-muted max-sm:hidden")}>
+                <BookOpenTextIcon />
+                Markdown
+                <ChevronDownIcon className="text-muted-foreground" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60">
+                <MarkdownItems md={md} />
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -325,6 +341,7 @@ export default function Viewer(props: ViewerProps) {
                   Export Markdown (.md)
                 </DropdownMenuItem>
               )}
+              {isMd && <MarkdownItems md={md} />}
               <DropdownMenuItem onClick={() => setCmd(true)}>
                 <SearchIcon />
                 Search
@@ -421,13 +438,14 @@ export default function Viewer(props: ViewerProps) {
           ) : (
             <div className={cn("flex min-w-0 flex-1 justify-center", width !== "full" && "overflow-auto bg-muted/60 p-2.5 lg:p-4")}>
               <iframe
+                ref={frame}
                 src={frameUrl}
                 title={a.title}
                 sandbox={props.sealed ? SANDBOX : SANDBOX_OWN_ORIGIN}
                 referrerPolicy="no-referrer"
                 allow="clipboard-write; fullscreen"
                 style={{ width: WIDTHS[width] }}
-                className={cn("h-full max-w-full border-0 bg-white", width !== "full" && "rounded-[10px] shadow-[0_1px_3px_rgba(0,0,0,.08)]")}
+                className={cn("h-full max-w-full border-0", isMd ? "bg-card" : "bg-white", width !== "full" && "rounded-[10px] shadow-[0_1px_3px_rgba(0,0,0,.08)]")}
               />
             </div>
           )}
@@ -495,7 +513,7 @@ const noteOf = (x: Version) => x.note ?? (x.version === 1 ? "First version" : "N
 
 /** Who has the doc open, and whether edits are reaching the server. */
 /** Deletes the page (or doc), or one old version of it, after asking. */
-function DeleteButton({ id, project, version, what }: { id: string; project: string | null; version?: number; what: "page" | "doc" | "deck" }) {
+function DeleteButton({ id, project, version, what }: { id: string; project: string | null; version?: number; what: "page" | "doc" | "deck" | "Markdown file" }) {
   const router = useRouter();
   const remove = useServerFn(deletePage);
   const [error, setError] = useState<string | null>(null);
@@ -616,5 +634,71 @@ function BarButton({ label, onClick, children, pressed, className }: { label: st
       <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label={label} aria-pressed={pressed} onClick={onClick} className={cn("shrink-0 text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground", className)} />}>{children}</TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/**
+ * A markdown artifact's reading page follows the app's theme: it says when it is ready, and gets the theme then and
+ * on every change. Opened on its own, it follows the system's.
+ */
+function useMarkdownTheme(on: boolean) {
+  const theme = useTheme();
+  const ref = useRef<HTMLIFrameElement | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    const send = () => ref.current?.contentWindow?.postMessage({ type: "oa-theme", theme }, "*");
+    const onMessage = (e: MessageEvent) => {
+      if (e.source === ref.current?.contentWindow && (e.data as { type?: string } | null)?.type === "oa-md-ready") send();
+    };
+    window.addEventListener("message", onMessage);
+    send();
+    return () => window.removeEventListener("message", onMessage);
+  }, [on, theme]);
+  return ref;
+}
+
+type MarkdownActions = { raw: string; download: string; copy: () => Promise<void>; busy: boolean };
+
+/** The file as written (raw, download) and a copy of it as an editable doc. */
+function useMarkdownActions(id: string, version: number, frameUrl: string): MarkdownActions {
+  const toDoc = useServerFn(docFromMarkdown);
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  return {
+    raw: `${frameUrl}?raw`,
+    download: `${frameUrl}?download`,
+    busy,
+    copy: async () => {
+      setBusy(true);
+      try {
+        const r = await toDoc({ data: { id, version } });
+        if ("error" in r) throw new Error(r.error);
+        toast.success(`Copied ${r.title} to a new doc`);
+        await navigate({ to: "/a/$id", params: { id: r.id } });
+      } catch (e) {
+        toast.error((e as Error).message || "Couldn't make the doc.");
+      } finally {
+        setBusy(false);
+      }
+    },
+  };
+}
+
+function MarkdownItems({ md }: { md: MarkdownActions }) {
+  return (
+    <>
+      <DropdownMenuItem render={<a href={md.raw} target="_blank" rel="noopener" />}>
+        <CodeIcon />
+        View raw Markdown
+      </DropdownMenuItem>
+      <DropdownMenuItem render={<a href={md.download} download />}>
+        <FileDownIcon />
+        Download .md
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={() => void md.copy()} disabled={md.busy}>
+        <FilePlusIcon />
+        Copy to an editable doc
+      </DropdownMenuItem>
+    </>
   );
 }
