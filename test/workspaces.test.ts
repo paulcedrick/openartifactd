@@ -117,6 +117,8 @@ const screen = (name: string, data?: (c: Ctx) => unknown): Call => (who, c) => c
 
 const SIGN_IN = { reason: "Signing in: it comes before any workspace, and makes no workspace data." };
 const SERVER = { reason: "The server's own state (version, updates): no workspace data." };
+/** Mallory is a server admin here, so these show her every workspace: that is their job. */
+const SERVER_AREA = { reason: "The Server area: every workspace on purpose, for superadmins only; everyone else gets Not found (server-admin.test.ts)." };
 
 /** Every route of the app (method and path, as Hono lists them). */
 const ROUTES: Record<string, Row> = {
@@ -143,6 +145,7 @@ const ROUTES: Record<string, Row> = {
   "GET /setup": SIGN_IN,
   "POST /setup": SIGN_IN,
   "POST /logout": SIGN_IN,
+  "GET /server/export/:what": SERVER_AREA,
   "POST /_errors": { reason: "Takes a browser's error report for the extension's error tracker; reads and writes no workspace data." },
   "GET /invite/:token": { reason: "The invite's token is the credential, and the invite names its workspace: whoever holds it may join." },
   "POST /invite/:token": { reason: "The invite's token is the credential, and the invite names its workspace: whoever holds it may join." },
@@ -323,6 +326,12 @@ const SCREENS: Record<string, Row> = {
   // the sidebar on any later screen would rightly list that project as Mallory's own.
   createDoc: [{ call: screen("createDoc", () => ({ project: `${MARK}-proj` })) }],
   docFromMarkdown: [{ call: screen("docFromMarkdown", (c) => ({ id: c.ids.md, version: 1 })) }],
+  serverOverviewData: SERVER_AREA,
+  serverWorkspacesData: SERVER_AREA,
+  serverPeopleData: SERVER_AREA,
+  serverAuditData: SERVER_AREA,
+  serverListData: SERVER_AREA,
+  openServerWorkspace: SERVER_AREA,
   setupCheckData: { reason: "The server's own setup (domains, sign-in settings): no workspace data." },
 };
 

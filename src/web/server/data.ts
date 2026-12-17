@@ -7,14 +7,14 @@ import { makeViewToken } from "../../crypto.ts";
 import { fileKey } from "../../storage.ts";
 import type { UiContext } from "../context";
 import { layoutCookie, type Layout } from "../lib/urls";
-import { everythingSearch, homeSearch, loginSearch, projectSearch, tagSearch, tagsSearch, viewerSearch } from "../lib/search";
+import { everythingSearch, homeSearch, loginSearch, projectSearch, serverSearch, tagSearch, tagsSearch, viewerSearch } from "../lib/search";
 import { similarTags } from "../../artifacts.ts";
 import { frontMatter } from "../../markdown.ts";
 import type { Shell } from "../types";
 import type { KeyRow } from "../pages/keys";
 import { isAccountError, type Role } from "../../accounts.ts";
 import { runChecks } from "../../setup-check.ts";
-import { canManage, effectiveRole, FIRST_WORKSPACE, isWorkspaceError, type WorkspaceId, type WorkspaceRole } from "../../workspaces.ts";
+import { asWorkspace, canManage, effectiveRole, FIRST_WORKSPACE, isWorkspaceError, type WorkspaceId, type WorkspaceRole } from "../../workspaces.ts";
 import { isPublishError } from "../../artifacts.ts";
 import { isLimitError } from "../../extension.ts";
 import { DeckEditError, isDeckEditError, slideChanges, type DeckOp, type SlideThread } from "../../decks.ts";
@@ -38,7 +38,7 @@ const updateFor = (c: UiContext): Shell["update"] => {
 const shellOf = async (c: UiContext): Promise<Shell> => ({
   site: { name: c.svc.cfg.siteName, appUrl: c.svc.cfg.appUrl, version: c.svc.cfg.version, terms: c.svc.seam.terms, privacy: c.svc.seam.privacy, reportErrors: c.svc.seam.reportsErrors },
   billing: c.ws !== null && c.role && canManage(c.role) ? c.svc.seam.billing(c.ws) : null,
-  user: c.user ? { login: c.user.login, name: c.user.name, avatar_url: c.user.avatar_url, admin: c.user.admin, manage: !!c.role && canManage(c.role) } : null,
+  user: c.user ? { login: c.user.login, name: c.user.name, avatar_url: c.user.avatar_url, admin: c.user.admin, superadmin: c.user.superadmin, manage: !!c.role && canManage(c.role) } : null,
   // The switcher in the header: only with many workspaces, the only time the app loads the person's list.
   workspace:
     c.user && c.workspaces
@@ -790,4 +790,72 @@ export const deleteWorkspace = createServerFn({ method: "POST" })
     if (data.name.trim() !== w.name) return { error: `Type the workspace's name, ${w.name}, to delete it.` };
     await context.svc.artifacts.removeWorkspace(ws);
     return { ok: true as const };
+  });
+
+// ----- the Server area: every workspace and person, for the server's superadmins -----
+
+/**
+ * Superadmins only. Everyone else signed in gets "Not found", the same as an address that doesn't exist, so the
+ * Server area can't be found by trying. A superadmin in no workspace yet may still use it.
+ */
+const superadminOnly = createMiddleware({ type: "function" }).server(({ next, context }) => {
+  if (!context.user) throw redirect({ to: "/login" });
+  if (!context.user.superadmin) throw notFound();
+  return next();
+});
+
+/** What every Server screen shows around itself: the frame and the Server sidebar's counts. */
+const serverFrame = async (c: UiContext) => {
+  const [shell, nav] = await Promise.all([shellOf(c), c.svc.serverAdmin.nav()]);
+  return { shell, nav };
+};
+
+export const serverOverviewData = createServerFn({ method: "GET" })
+  .middleware([superadminOnly])
+  .handler(async ({ context }) => ({ ...(await serverFrame(context)), overview: await context.svc.serverAdmin.overview() }));
+
+export const serverWorkspacesData = createServerFn({ method: "GET" })
+  .middleware([superadminOnly])
+  .validator(serverSearch)
+  .handler(async ({ context, data }) => {
+    const admin = context.svc.serverAdmin;
+    return { ...(await serverFrame(context)), list: await admin.workspaces({ q: data.q, offset: data.offset }), columns: admin.columnLabels, q: data.q ?? null, offset: data.offset ?? 0 };
+  });
+
+export const serverPeopleData = createServerFn({ method: "GET" })
+  .middleware([superadminOnly])
+  .validator(serverSearch)
+  .handler(async ({ context, data }) => ({ ...(await serverFrame(context)), list: await context.svc.serverAdmin.people({ q: data.q, offset: data.offset }), q: data.q ?? null, offset: data.offset ?? 0 }));
+
+export const serverAuditData = createServerFn({ method: "GET" })
+  .middleware([superadminOnly])
+  .validator(serverSearch)
+  .handler(async ({ context, data }) => ({ ...(await serverFrame(context)), list: await context.svc.serverAdmin.audit({ offset: data.offset }), offset: data.offset ?? 0 }));
+
+/** One of the extension's list screens (a waitlist, say). */
+export const serverListData = createServerFn({ method: "GET" })
+  .middleware([superadminOnly])
+  .validator((input: { id: string; search: Record<string, unknown> }) => ({ id: String(input.id ?? ""), search: serverSearch(input.search ?? {}) }))
+  .handler(async ({ context, data: { id, search } }) => {
+    const list = context.svc.serverAdmin.list(id);
+    if (!list) throw notFound();
+    const page = await list.rows({ q: search.q ?? null, offset: search.offset ?? 0, limit: 50 });
+    return { ...(await serverFrame(context)), id: list.id, label: list.label, description: list.description ?? null, page, q: search.q ?? null, offset: search.offset ?? 0 };
+  });
+
+/**
+ * Opens a workspace's record: its people, usage and page titles. A POST, made by a click, so that hovering a row
+ * never opens one; each opening is written to the audit log.
+ */
+export const openServerWorkspace = createServerFn({ method: "POST" })
+  .middleware([superadminOnly])
+  .validator((input: { id: number }) => ({ id: Math.floor(Number(input.id)) }))
+  .handler(async ({ context, data }) => {
+    if (!Number.isSafeInteger(data.id) || data.id < 1) return { error: "That workspace doesn't exist." };
+    const admin = context.svc.serverAdmin;
+    const ws = asWorkspace(data.id);
+    const record = await admin.workspace(ws);
+    if (!record) return { error: "That workspace doesn't exist." };
+    await admin.record(context.user!, "workspace.open", `${record.name} (#${record.id})`, ws);
+    return { record };
   });

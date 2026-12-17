@@ -15,6 +15,12 @@ export type User = {
   avatar_url: string | null;
   /** A server admin: may update the server and run the setup check (role admin, ADMIN_USERS, or the first person). */
   admin: boolean;
+  /**
+   * May open the Server area, which shows every workspace and person on the server: the people ADMIN_USERS names,
+   * or, without ADMIN_USERS, every server admin. So on a server that sets ADMIN_USERS, being made an admin of the
+   * first workspace doesn't open it.
+   */
+  superadmin: boolean;
 };
 export type UserRow = Omit<User, "admin"> & { provider: string; email: string | null; role: string };
 /** An agent: a pasted key or a sign-in, always inside one workspace. */
@@ -85,24 +91,27 @@ export class Auth {
   async withAdmin(row: UserRow): Promise<User> {
     const { provider, email, role, ...user } = row;
     // Ids are bigints, which the driver returns as strings: compare them as the numbers the type says they are.
-    return { ...user, id: Number(user.id), admin: (await this.adminBy(row)) !== null };
+    const by = await this.adminBy(row);
+    return { ...user, id: Number(user.id), admin: by !== null, superadmin: this.cfg.adminUsers.length ? this.listed(row) : by !== null };
   }
 
   /** Why someone is a server admin: their role, ADMIN_USERS, or being the first person; null if they aren't one. */
   async adminBy(row: UserRow): Promise<"role" | "list" | "first" | null> {
     if (row.role === "admin") return "role";
-    const list = this.cfg.adminUsers;
-    if (list.length) {
-      const login = row.login.toLowerCase();
-      const email = row.email?.toLowerCase();
-      return list.some((e) => e === login || e === `${row.provider}:${login}` || (e.includes("@") && !!email && e === email)) ? "list" : null;
-    }
+    if (this.cfg.adminUsers.length) return this.listed(row) ? "list" : null;
     if (this.firstUserId === undefined) {
       // any-workspace: server admins are a server-level role (updates, the setup check).
       const [first] = await this.db`select id::int as id from users order by id limit 1`;
       this.firstUserId = first?.id;
     }
     return this.firstUserId === Number(row.id) ? "first" : null;
+  }
+
+  /** Whether ADMIN_USERS names this person. */
+  private listed(row: UserRow): boolean {
+    const login = row.login.toLowerCase();
+    const email = row.email?.toLowerCase();
+    return this.cfg.adminUsers.some((e) => e === login || e === `${row.provider}:${login}` || (e.includes("@") && !!email && e === email));
   }
 
   /** The sign-in buttons to show, in order. */
