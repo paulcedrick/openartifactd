@@ -182,25 +182,29 @@ function DayBars({ days }: { days: ServerOverview["days"] }) {
         <span>{shortDay(days[0]!.day)}</span>
         <span>{shortDay(days[days.length - 1]!.day)}</span>
       </div>
-      <table className="sr-only">
-        <caption>New people and workspaces per day</caption>
-        <thead>
-          <tr>
-            <th>Day</th>
-            <th>People</th>
-            <th>Workspaces</th>
-          </tr>
-        </thead>
-        <tbody>
-          {days.map((d) => (
-            <tr key={d.day}>
-              <td>{d.day}</td>
-              <td>{d.people}</td>
-              <td>{d.workspaces}</td>
+      {/* sr-only on the wrapper, not the table: a table grows past height: 1px to fit its rows, so its 30 hidden
+          rows made the page taller than the window and the sidebar scrolled up off the bottom. */}
+      <div className="sr-only">
+        <table>
+          <caption>New people and workspaces per day</caption>
+          <thead>
+            <tr>
+              <th>Day</th>
+              <th>People</th>
+              <th>Workspaces</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {days.map((d) => (
+              <tr key={d.day}>
+                <td>{d.day}</td>
+                <td>{d.people}</td>
+                <td>{d.workspaces}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
