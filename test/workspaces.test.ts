@@ -325,6 +325,13 @@ const SCREENS: Record<string, Row> = {
   usageData: [{ call: screen("usageData"), reads: true }],
   transferData: [{ call: screen("transferData"), reads: true }],
   keysData: [{ call: screen("keysData"), reads: true }],
+  memoryData: [
+    { call: screen("memoryData", () => ({ project: "kiwi-proj", search: { n: "notes.md" } })), reads: true },
+    { call: screen("memoryData", () => ({ project: "kiwi-proj", search: { forgotten: "1" } })), reads: true },
+  ],
+  saveMemory: [{ call: screen("saveMemory", (c) => ({ project: "kiwi-proj", name: "notes.md", text: "---\nname: Taken\ndescription: over\n---\n- x\n", version: c.ids.notesVersion })) }],
+  forgetMemory: [{ call: screen("forgetMemory", (c) => ({ project: "kiwi-proj", name: "notes.md", reason: "gone", version: c.ids.notesVersion })) }],
+  restoreMemory: [{ call: screen("restoreMemory", (c) => ({ project: "kiwi-proj", id: c.ids.forgottenId })) }],
   createKey: [{ call: screen("createKey", () => ({ label: "mallory-second" })) }],
   revokeKey: [{ call: screen("revokeKey", (c) => ({ id: c.ids.key })) }],
   updatesData: SERVER,

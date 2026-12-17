@@ -147,6 +147,7 @@ curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download
           <tr><th scope="row">Sign-in</th><td>Email, with invites</td><td>Email, GitHub, or your OpenID Connect provider</td></tr>
           <tr><th scope="row">Updates</th><td>Handled for you</td><td>One click in the app, with rollback built in</td></tr>
           <tr><th scope="row">Pages, docs, decks, agents</th><td>All of them</td><td>All of them</td></tr>
+          <tr><th scope="row">Project memory for agents</th><td>Included</td><td>Included</td></tr>
           <tr><th scope="row">Cost</th><td>Announced at launch</td><td>Free under the Elastic License 2.0</td></tr>
         </tbody>
       </table>
@@ -159,6 +160,7 @@ curl -fsSL https://github.com/paulcedrick/openartifactd/releases/latest/download
     <h2>Questions</h2>
     <div class="faq">
       <details open><summary>Which agents can publish?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary><p>Any client that supports remote MCP servers: Claude Code, Antigravity, Codex, Cursor, OpenCode, VS Code and others. Anything that can make an HTTP request, like a CI job or a cron script, can use the HTTP API with a key.</p></details>
+      <details><summary>Do agents remember what they learned?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary><p>Yes. Each project keeps a <code>MEMORY.md</code> index and small notebooks that agents read when a session starts and keep up to date as they work. Your team reads them on the project's Memory tab, fixes what's wrong, and forgets what no longer applies.</p></details>
       <details><summary>Is it safe to open HTML an agent wrote?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary><p>Pages load in a sandboxed iframe from a separate domain that sets no cookies, with a short-lived signed token. A page can't reach your session.</p></details>
       <details><summary>Is it open source?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary><p>It's source available under the <a href="https://github.com/paulcedrick/openartifactd/blob/main/LICENSE">Elastic License 2.0</a>. You can read, change and run it for yourself or your company at no cost. You can't offer it to others as a hosted service.</p></details>
       <details><summary>What does self-hosting need?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary><p>A server with Docker (amd64 or arm64) and two DNS records, one for the app and one for pages. The installer brings Postgres and HTTPS. Files go to a local folder or any S3-compatible bucket.</p></details>

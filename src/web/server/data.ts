@@ -7,9 +7,10 @@ import { makeViewToken } from "../../crypto.ts";
 import { fileKey } from "../../storage.ts";
 import type { UiContext } from "../context";
 import { layoutCookie, type Layout } from "../lib/urls";
-import { everythingSearch, homeSearch, loginSearch, projectSearch, serverSearch, tagSearch, tagsSearch, viewerSearch } from "../lib/search";
+import { everythingSearch, homeSearch, loginSearch, memorySearch, projectSearch, serverSearch, tagSearch, tagsSearch, viewerSearch } from "../lib/search";
 import { similarTags } from "../../artifacts.ts";
-import { frontMatter } from "../../markdown.ts";
+import { frontMatter, markdownInApp } from "../../markdown.ts";
+import { isMemoryError } from "../../memory.ts";
 import type { Shell } from "../types";
 import type { KeyRow } from "../pages/keys";
 import { isAccountError, type Role } from "../../accounts.ts";
@@ -127,16 +128,18 @@ export const projectData = createServerFn({ method: "GET" })
     const scope = name === null ? { noProject: true } : { projects: [name] };
     const nChanges = Math.min(f.changes ?? 8, 200);
     const narrowed = !!(f.q || f.agent?.length || f.tag?.length);
-    const [list, info, facets, changes] = await Promise.all([
+    const [list, info, facets, changes, notebooks] = await Promise.all([
       artifacts.search(ws, { ...scope, q: f.q, agents: f.agent, tags: f.tag, sort: f.sort, limit: PAGE_SIZE, offset, count: narrowed }),
       artifacts.projectSummary(ws, name),
       artifacts.facets(ws, { project: name }),
       artifacts.changes(ws, { project: name, limit: nChanges + 1 }),
+      name === null ? [] : context.svc.memory.list(ws, name),
     ]);
-    if (!info && name !== null) throw notFound();
+    // A project that only has memory so far still has its screen.
+    if (!info && name !== null && !notebooks.length) throw notFound();
     return {
       shell: await shellOf(context),
-      project: { name, pages: info?.pages ?? 0, versions: info?.versions ?? 0, updated_at: info?.updated_at ?? null, by: changes[0]?.by ?? null, agents: info?.agents ?? [] },
+      project: { name, pages: info?.pages ?? 0, versions: info?.versions ?? 0, updated_at: info?.updated_at ?? null, by: changes[0]?.by ?? null, agents: info?.agents ?? [], notebooks: notebooks.length },
       items: list.items,
       // Without a search or filter, every page of the project matches, and its summary has the exact number.
       total: narrowed ? list.total! : (info?.pages ?? 0),
@@ -150,6 +153,103 @@ export const projectData = createServerFn({ method: "GET" })
       filter: f,
       layout: layoutFrom("project", "grid"),
     };
+  });
+
+// ---------- project memory ----------
+
+/**
+ * A project's Memory tab: its notebooks (the index first), the open one with its changes, and the notebooks
+ * forgotten in the last 30 days. Every member reads and changes it, as agents do.
+ */
+export const memoryData = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .validator((input: { project: string; search: Record<string, unknown> }) => ({ project: String(input.project ?? "").slice(0, 100), search: memorySearch(input.search ?? {}) }))
+  .handler(async ({ context, data: { project, search: f } }) => {
+    const { artifacts, memory } = context.svc;
+    const ws = wsOf(context);
+    const [info, notebooks, forgotten] = await Promise.all([artifacts.projectSummary(ws, project), memory.list(ws, project), memory.forgotten(ws, project)]);
+    if (!info && !notebooks.length && !forgotten.length) throw notFound();
+    const want = f.forgotten ? null : (f.n ?? notebooks[0]?.name ?? null);
+    const open = want ? await memory.get(ws, project, want) : null;
+    const changes = open ? await memory.changes(ws, project, open.name) : [];
+    // Links between notebooks ("deploys.md" in the index) open that notebook on this tab.
+    const names = new Set(notebooks.map((n) => n.name));
+    const html = open ? markdownInApp(open.text).replace(/href="([^"#?]+)"/g, (m, h: string) => (names.has(h) ? `href="?n=${encodeURIComponent(h)}"` : m)) : "";
+    return {
+      shell: await shellOf(context),
+      project: { name: project, pages: info?.pages ?? 0 },
+      notebooks,
+      open: open ? { name: open.name, title: open.title, description: open.description, text: open.text, size: open.size, version: open.version, updated_at: open.updated_at, by: open.by, html } : null,
+      /** A notebook asked for by name that isn't there (forgotten, or never was). */
+      missing: want && !open && f.n ? want : null,
+      changes,
+      forgotten,
+      view: f.forgotten ? ("forgotten" as const) : ("notebook" as const),
+      mcp: `${context.svc.cfg.appUrl}/mcp?project=${encodeURIComponent(project)}`,
+    };
+  });
+
+type MemoryRefusal = { error: string; current?: { text: string; version: string; by: string | null; updated_at: Date } };
+/** A memory refusal for the screen, with the text as it stands when someone else changed it first. */
+const memoryRefusal = (e: unknown): MemoryRefusal | null => {
+  if (isMemoryError(e)) return { error: e.message, ...(e.current ? { current: e.current } : {}) };
+  const r = refusal(e);
+  return r ? { error: r.error } : null;
+};
+
+/** Saves a notebook from the Memory tab's editor: the whole text, checked against the version the person opened. */
+export const saveMemory = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .validator((input: { project: string; name: string; text: string; version: string }) => ({
+    project: String(input.project ?? ""),
+    name: String(input.name ?? ""),
+    text: String(input.text ?? ""),
+    version: String(input.version ?? ""),
+  }))
+  .handler(async ({ context, data }) => {
+    try {
+      const saved = await context.svc.memory.write(wsOf(context), data.project, data.name, data.text, data.version, { userId: context.user!.id });
+      return { saved: { name: saved.name, version: saved.version, notices: saved.notices } };
+    } catch (e) {
+      const r = memoryRefusal(e);
+      if (r) return r;
+      throw e;
+    }
+  });
+
+/** "Forget" on the Memory tab: hidden from agents at once, its index line taken out; restorable for 30 days. */
+export const forgetMemory = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .validator((input: { project: string; name: string; reason: string; version: string }) => ({
+    project: String(input.project ?? ""),
+    name: String(input.name ?? ""),
+    reason: String(input.reason ?? ""),
+    version: String(input.version ?? ""),
+  }))
+  .handler(async ({ context, data }) => {
+    try {
+      const out = await context.svc.memory.forget(wsOf(context), data.project, data.name, data.reason, data.version, { userId: context.user!.id });
+      return { forgotten: { name: out.name, restorable_until: out.restorable_until } };
+    } catch (e) {
+      const r = memoryRefusal(e);
+      if (r) return r;
+      throw e;
+    }
+  });
+
+/** "Restore" in the Forgotten list: the notebook back for agents, with its index line when the index has room. */
+export const restoreMemory = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .validator((input: { project: string; id: number }) => ({ project: String(input.project ?? ""), id: Number(input.id) }))
+  .handler(async ({ context, data }) => {
+    try {
+      const out = await context.svc.memory.restore(wsOf(context), data.project, data.id, { userId: context.user!.id });
+      return { restored: { name: out.name, index_line_restored: out.index_line_restored } };
+    } catch (e) {
+      const r = memoryRefusal(e);
+      if (r) return r;
+      throw e;
+    }
   });
 
 export const everythingData = createServerFn({ method: "GET" })

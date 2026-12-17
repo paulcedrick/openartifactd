@@ -32,6 +32,7 @@ export default function Usage({ shell, usage: u, traffic, workspace, limits, upg
     ["Docs", String(u.docs)],
     ["Versions", String(u.versions)],
     ["Storage", bytes(u.bytes), u.imageBytes ? `${bytes(u.imageBytes)} of it doc images` : "every version's files"],
+    ["Project memory", bytes(u.memoryBytes), "notebooks and their changes, in storage"],
     ["Page traffic", bytes(traffic), "pages served this month"],
   ];
   return (

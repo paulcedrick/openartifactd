@@ -261,6 +261,10 @@ export default function Keys({ shell, keys }: KeysProps) {
             <code className="font-mono text-[13px] text-foreground">read_artifact</code>, <code className="font-mono text-[13px] text-foreground">list_artifacts</code>,{" "}
             <code className="font-mono text-[13px] text-foreground">get_artifact</code> and <code className="font-mono text-[13px] text-foreground">delete_artifact</code>, plus tools for docs.
           </p>
+          <p className="text-muted-foreground">
+            For project memory, add the project to the address, like <code className="font-mono text-[13px] text-foreground">{app}/mcp?project=acme-shop</code>: every session then starts with that project's{" "}
+            <code className="font-mono text-[13px] text-foreground">MEMORY.md</code> and the rules for keeping it. Claude Code needs no change: the openartifactd plugin picks the project from the git repository's name. Each project's Memory tab shows what its agents keep.
+          </p>
           <Tabs defaultValue="claude">
             <TabsList aria-label="Client" className="max-w-full justify-start overflow-x-auto">
               {setups.map((s) => (

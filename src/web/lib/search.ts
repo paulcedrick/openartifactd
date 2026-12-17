@@ -39,6 +39,13 @@ export const projectSearch = (r: Raw): ProjectSearch => ({
   offset: count(r.offset),
 });
 
+/** A project's Memory tab: `n` is the open notebook (else MEMORY.md), `forgotten` shows what was forgotten instead. */
+export type MemorySearch = { n?: string; forgotten?: boolean };
+export const memorySearch = (r: Raw): MemorySearch => ({
+  n: text(r.n)?.slice(0, 200),
+  forgotten: one(r.forgotten) === "1" || one(r.forgotten) === true || undefined,
+});
+
 export type EverythingSearch = { q?: string; kind?: Kind[]; project?: string[]; none?: boolean; agent?: string[]; tag?: string[]; sort?: Sort; offset?: number };
 export const everythingSearch = (r: Raw): EverythingSearch => ({
   q: text(r.q),
