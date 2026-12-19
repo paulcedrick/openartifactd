@@ -145,6 +145,9 @@
   body {
     @apply bg-background text-[14px] text-foreground;
     -webkit-font-smoothing: antialiased;
+    /* Names are made up by people and agents (pages, projects, agents, tags): a word too long for its line breaks
+       instead of running out of its box over whatever sits beside it. Text that should stay on one line truncates. */
+    overflow-wrap: break-word;
     }
   html {
     @apply font-sans;
