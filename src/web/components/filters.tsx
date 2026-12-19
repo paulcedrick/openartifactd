@@ -88,13 +88,18 @@ export function CheckList({
   const navigate = useNavigate();
   if (!items.length) return null;
   return (
-    <fieldset className="flex flex-col">
+    // min-w-0: a fieldset is otherwise as wide as its longest name, and spills out of the filter column.
+    <fieldset className="flex min-w-0 flex-col">
       <legend className="mb-1.5 text-xs font-semibold text-muted-foreground">{title}</legend>
       {items.map((it) => (
-        <label key={it.value} className="flex h-8 cursor-pointer items-center gap-2.5 rounded-md text-[13px] hover:text-foreground/70">
+        <label key={it.value} className="flex min-h-8 cursor-pointer items-center gap-2.5 rounded-md py-1 text-[13px] leading-snug hover:text-foreground/70">
           <Checkbox checked={checked.includes(it.value)} onCheckedChange={() => void navigate({ to: ".", search: searchFor(it.value) as never })} aria-label={it.label} />
           {avatars && <AgentAvatar name={it.value} size={18} ring="" />}
-          <span className="min-w-0 flex-1 truncate">{it.label}</span>
+          {/* Agent names often share a long start (claude-paulcedrick, claude-paulcedrick.artigo-gmail.com): a long name
+              wraps onto more lines, whole, so the part that tells them apart stays visible. */}
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            {it.label}
+          </span>
           <span className="font-mono text-xs text-muted-foreground tabular-nums">{it.count}</span>
         </label>
       ))}
@@ -119,7 +124,8 @@ export function TagChips({
   allTags?: boolean;
 }) {
   if (!tags.length) return null;
-  const chip = "inline-flex h-6 items-center gap-1 rounded-[5px] border bg-card px-2 text-xs transition-colors hover:border-foreground/40";
+  // One line each, never wider than the column: a long tag ends in an ellipsis (its full name is the tooltip).
+  const chip = "inline-flex h-6 max-w-full items-center gap-1 rounded-[5px] border bg-card px-2 text-xs whitespace-nowrap transition-colors hover:border-foreground/40";
   return (
     <div className="flex flex-col gap-2">
       <span className="flex items-baseline justify-between gap-2">
@@ -137,8 +143,8 @@ export function TagChips({
         {tags.map(([t, n]) => {
           const on = selected.includes(t);
           return (
-            <SearchLink key={t} search={searchFor(t)} aria-current={on ? "true" : undefined} className={cn(chip, on && "border-primary bg-primary text-primary-foreground")}>
-              #{t} <span className={on ? "opacity-70" : "text-muted-foreground/70"}>{n}</span>
+            <SearchLink key={t} search={searchFor(t)} title={`#${t}`} aria-current={on ? "true" : undefined} className={cn(chip, on && "border-primary bg-primary text-primary-foreground")}>
+              <span className="min-w-0 truncate">#{t}</span> <span className={on ? "opacity-70" : "text-muted-foreground/70"}>{n}</span>
             </SearchLink>
           );
         })}
