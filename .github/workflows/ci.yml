@@ -56,7 +56,7 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://postgres:check@localhost:5432/artifacts_test
           CHROMIUM_PATH: /usr/bin/google-chrome
-        run: bun test ./test/browser/decks.e2e.ts ./test/browser/server.e2e.ts ./test/browser/long-names.e2e.ts
+        run: bun test ./test/browser/decks.e2e.ts ./test/browser/server.e2e.ts ./test/browser/long-names.e2e.ts ./test/browser/hydration.e2e.ts
 
   # Merging a version change releases it (docs/releasing.md): the version must be new and come with its notes.
   release:
