@@ -262,6 +262,8 @@ async function checkSignIn(svc: Svc, fetcher: typeof fetch): Promise<Check[]> {
 
 async function checkUpdates(svc: Svc): Promise<Check[]> {
   const s = svc.updates.current();
+  const p = await svc.installer.progress();
+  const command = p.reachable ? undefined : p.command;
   const out: Check[] = [];
   switch (s.state) {
     case "off":
@@ -277,11 +279,10 @@ async function checkUpdates(svc: Svc): Promise<Check[]> {
       out.push({ id: "updates", title: "Update check", status: "ok", summary: `${s.current} is the newest release on the ${s.channel} channel.` });
       break;
     case "available":
-      out.push({ id: "updates", title: "Update check", status: "info", summary: `${s.latest} is available. Install it from the Updates page.` });
+      out.push({ id: "updates", title: "Update check", status: "info", summary: `${s.latest} is available. ${command ? `Update with: ${command}` : "Install it from the Updates page."}` });
       break;
   }
 
-  const p = await svc.installer.progress();
   if (!p.reachable) {
     const off = !svc.cfg.updater.url;
     out.push({

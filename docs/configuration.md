@@ -34,6 +34,7 @@ How to register the app with each provider: [self-hosting.md](self-hosting.md#3-
 | Setting | Default | What it's for |
 | ------- | ------- | ------------- |
 | `LOCAL_ACCOUNTS` | on | `off`: no email and password sign-in, setup or invites; then GitHub or OIDC must be set up |
+| `SETUP_CODE` | made up at start | The first-run setup code, for scripts that deploy the server and want to hand out the link to the admin account: `<APP_URL>/setup?code=<SETUP_CODE>`. At least 16 letters and digits: `openssl rand -hex 16`. It stays out of the log, and does nothing once someone has an account |
 
 While nobody has an account, the app prints a setup code and a link to its log
 (`docker compose logs app | grep -A2 First-run`). Whoever opens the link creates the first account,
@@ -130,6 +131,7 @@ How these fit together: [self-hosting.md](self-hosting.md#versions-and-upgrading
 | `OA_CHANNEL` | `OA_VERSION` | Which new releases admins are told about, if not the same as `OA_VERSION`: `stable` or a minor line |
 | `UPDATE_CHECK` | on | `off`: never look for new releases, e.g. on a closed network. Otherwise the app checks GHCR once a day |
 | `UPDATER_URL` | `http://updater:8788` | Where the app finds the updater. `off`: no updater, update by hand |
+| `UPDATE_COMMAND` | | For servers without the updater: the command that updates this one, e.g. `fly deploy`. The Updates page and the setup check show it to admins instead of the Update button; the app never runs it. Turns the updater off unless `UPDATER_URL` is set |
 | `UPDATER_TOKEN` | from `SESSION_SECRET` | The secret the app and the updater share. Leave it empty |
 | `UPDATER_PULL` | | `never`: only install images already on this machine (closed networks) |
 | `KEEP_BACKUPS` | `5` | Database backups the updater keeps in the `backups` volume |

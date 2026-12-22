@@ -16,7 +16,7 @@ export type UpdaterStatus = {
   can_go_back: { to: string } | null;
 };
 
-export type Progress = { reachable: true; updater: UpdaterStatus } | { reachable: false; reason: string };
+export type Progress = { reachable: true; updater: UpdaterStatus } | { reachable: false; reason: string; /** How this server is updated instead (UPDATE_COMMAND). */ command?: string };
 
 export type Started = { ok: true; job: Job } | { ok: false; status: 400 | 409 | 503; error: string };
 
@@ -35,11 +35,15 @@ export class Installer {
   async progress(): Promise<Progress> {
     try {
       const r = await this.call("GET", "/status");
-      if (r.status !== 200) return { reachable: false, reason: errorOf(r.body) ?? `The updater answered ${r.status}.` };
+      if (r.status !== 200) return this.unreachable(errorOf(r.body) ?? `The updater answered ${r.status}.`);
       return { reachable: true, updater: r.body as UpdaterStatus };
     } catch (e) {
-      return { reachable: false, reason: (e as Error).message };
+      return this.unreachable((e as Error).message);
     }
+  }
+
+  private unreachable(reason: string): Progress {
+    return { reachable: false, reason, command: this.cfg.url ? undefined : this.cfg.command };
   }
 
   /** Installs `version`, which must be the release the update check offers right now. */
@@ -68,7 +72,8 @@ export class Installer {
   }
 
   private async call(method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; body: unknown }> {
-    const { url, token } = this.cfg;
+    const { url, token, command } = this.cfg;
+    if (!url && command) throw new Unreachable(`This server is updated with a command: ${command}`);
     if (!url) throw new Unreachable("The updater is turned off on this server (UPDATER_URL=off).");
     if (!token) throw new Unreachable("No updater token: set SESSION_SECRET or UPDATER_TOKEN.");
     let res: Response;

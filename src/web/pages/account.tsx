@@ -205,9 +205,9 @@ function Setup({ shell, account, providers }: { shell: Shell; account: Extract<A
           spellCheck={false}
           placeholder="ABCD-EFGH-JKLM"
           className="h-10 font-mono text-[15px] tracking-wider uppercase"
-          hint="The server printed it to its log when it started."
+          hint={account.fromSetting ? "The SETUP_CODE this server was deployed with." : "The server printed it to its log when it started."}
         />
-        {!account.code && (
+        {!account.code && !account.fromSetting && (
           <div className="flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
             <TerminalIcon className="mt-0.5 size-3.5 shrink-0" />
             <span>

@@ -67,7 +67,12 @@ closed networks), `KEEP_BACKUPS`, `WATCH_SECONDS`, and for the app `UPDATER_URL`
 
 Delete the `updater` service from `compose.yml`, set `UPDATER_URL=off`, and update by hand as in
 [self-hosting.md](self-hosting.md#versions-and-upgrading). Platforms without a Docker socket (Railway, Render,
-Kubernetes) can't run it; update there the way the platform deploys images.
+Kubernetes) can't run it; update there the way the platform deploys images. Set `UPDATE_COMMAND` to the command that
+does it (e.g. `fly deploy`), and the Updates page shows admins that command instead of the Update button.
+
+Many of these platforms start the new version before they stop the old one. Both can answer at once: a doc edited on
+one keeps the edits saved by the other. People on different copies see each other's edits when the doc is saved or
+opened, not as they are typed.
 
 ## Testing it
 

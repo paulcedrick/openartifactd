@@ -388,11 +388,11 @@ export function createApp(
     }
   });
 
-  // First run: the first account, made with the setup code the server printed to its log.
+  // First run: the first account, made with the setup code from the server's log or its SETUP_CODE setting.
   app.get("/setup", async (c) => {
     if (!cfg.localAccounts || !(await accounts.needsSetup())) return c.redirect(c.get("user") ? "/" : "/login");
     accounts.setupCode(); // makes sure a code is in the log
-    return accountPage(c, { page: "setup", code: c.req.query("code") ?? "" });
+    return accountPage(c, { page: "setup", fromSetting: !!cfg.setupCode, code: c.req.query("code") ?? "" });
   });
   app.post("/setup", async (c) => {
     const f = await form(c);
@@ -403,7 +403,7 @@ export function createApp(
     } catch (e) {
       if (!(e instanceof AccountError)) throw e;
       if (!(await accounts.needsSetup())) return loginError(c, e.message);
-      return accountPage(c, { page: "setup", code: f.code ?? "", name: f.name, email: f.email, error: e.message }, 400);
+      return accountPage(c, { page: "setup", fromSetting: !!cfg.setupCode, code: f.code ?? "", name: f.name, email: f.email, error: e.message }, 400);
     }
   });
 

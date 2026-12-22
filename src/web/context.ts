@@ -48,7 +48,7 @@ export type UiContext = {
 };
 
 export type AccountPage =
-  | { page: "setup"; code: string; name?: string; email?: string; error?: string }
+  | { page: "setup"; /** The code is the SETUP_CODE setting, so it isn't in the log. */ fromSetting: boolean; code: string; name?: string; email?: string; error?: string }
   | { page: "invite" | "reset"; token: string; link: OpenLink | null; name?: string; error?: string; /** Who is signed in, if anyone. */ you?: string | null }
   /** With a mailer: asking for a reset link, and having sent it (`sent`, said the same whether or not the account exists). */
   | { page: "forgot"; email?: string; sent?: boolean; error?: string }
