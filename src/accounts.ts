@@ -1,7 +1,8 @@
 // Accounts the app keeps itself: an email and a password. They let a new server start with no GitHub app or SSO.
 //
 // First run: while nobody has an account, the server prints a one-time setup code (and a link with it) to its log.
-// Whoever can read the log can create the first account, which is an admin. After that, admins invite people with
+// Whoever can read the log can create the first account, which is an admin. A deploy script can choose the code instead
+// (SETUP_CODE), so it can hand out the link without the log. After that, admins invite people with
 // one-time links, and make password reset links for people who forgot theirs. Nothing is emailed: the admin passes
 // the link on, so a server needs no mail setup.
 //
@@ -10,7 +11,7 @@
 // a workspace live on memberships.
 
 import { timingSafeEqual } from "node:crypto";
-import type { Config } from "./config.ts";
+import { plainCode, type Config } from "./config.ts";
 import { seeEveryWorkspace, type Db } from "./db.ts";
 import { REMOVED, type Auth, type User, type UserRow } from "./auth.ts";
 import { randomString, sha256 } from "./crypto.ts";
@@ -129,11 +130,15 @@ export class Accounts {
   /** Writes the setup code and link to the log if the server still needs its first account. */
   async announce(): Promise<void> {
     if (!this.cfg.localAccounts || !(await this.needsSetup())) return;
-    this.printCode();
+    if (this.cfg.setupCode) {
+      // Not the code itself: a log reaches more people than the server's settings do.
+      this.log(["", "  First-run setup: nobody has an account yet.", `  Open ${this.cfg.appUrl}/setup and enter this server's SETUP_CODE`, "  to create the admin account.", ""].join("\n"));
+    } else this.printCode();
   }
 
-  /** The current setup code, made (and logged) on first use. */
+  /** The current setup code: the SETUP_CODE setting, or one made (and logged) on first use. */
   setupCode(): string {
+    if (this.cfg.setupCode) return this.cfg.setupCode;
     if (!this.code) this.printCode();
     return this.code!;
   }
@@ -154,20 +159,18 @@ export class Accounts {
   }
 
   private codeMatches(given: string): boolean {
-    const want = this.code;
-    if (!want) return false;
-    const clean = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
-    const a = Buffer.from(clean(given));
-    const b = Buffer.from(clean(want));
+    const a = Buffer.from(plainCode(given));
+    const b = Buffer.from(plainCode(this.setupCode()));
     return a.length === b.length && timingSafeEqual(a, b);
   }
 
-  /** Creates the first account, an admin. Only while nobody has an account, and only with the code from the log. */
+  /** Creates the first account, an admin. Only while nobody has an account, and only with the setup code. */
   async setup(input: { code: string; name: string; email: string; password: string }): Promise<User> {
     if (!this.cfg.localAccounts) throw new AccountError("Email and password accounts are turned off on this server (LOCAL_ACCOUNTS=off).");
     if (!(await this.needsSetup())) throw new AccountError("This server is already set up. Sign in instead.");
-    if (!this.code) this.setupCode();
-    if (!this.codeMatches(input.code)) throw new AccountError("That setup code is wrong. Copy it from the server log (docker compose logs app).");
+    if (!this.codeMatches(input.code)) {
+      throw new AccountError(`That setup code is wrong. ${this.cfg.setupCode ? "It's the SETUP_CODE in this server's settings." : "Copy it from the server log (docker compose logs app)."}`);
+    }
     const { email, name, password } = this.cleanInput(input);
     const hash = await Bun.password.hash(password, HASH);
     // The lock makes two setups at the same moment take turns, so only the first one finds no users.

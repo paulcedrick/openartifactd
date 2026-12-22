@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { APP, setup } from "./helpers.ts";
+import { loadConfig } from "../src/config.ts";
 import { runChecks } from "../src/setup-check.ts";
 import { scrub, startupPage } from "../src/startup-page.ts";
 import { Updates } from "../src/updates.ts";
@@ -78,6 +79,40 @@ describe("first-run setup", () => {
     expect(again.status).toBe(302);
     expect(flash(again)).toContain("already set up");
     expect((await db`select count(*)::int as n from users`)[0].n).toBe(1);
+  });
+
+  test("with SETUP_CODE set, that code opens the server and stays out of the log", async () => {
+    const lines: string[] = [];
+    const code = "k7Qm-2xVd-9rTb-4wLz";
+    const { req, app } = await setup({ ...noProvider, SETUP_CODE: code }, { log: (l) => lines.push(l) });
+    await app.accounts.announce();
+    expect(lines.join("\n")).toContain(`Open ${APP}/setup and enter this server's SETUP_CODE`);
+    expect(lines.join("\n")).not.toContain(code);
+
+    // The page doesn't send people to a log that hasn't got it.
+    const page = await (await req("/setup")).text();
+    expect(page).toContain("The SETUP_CODE this server was deployed with.");
+    expect(page).not.toContain("docker compose logs");
+    expect(page).not.toContain(code);
+
+    const fields = { name: "Yuki", email: "yuki@example.com", password: "correct horse battery" };
+    const wrong = await req("/setup", form({ ...fields, code: "ABCD-EFGH-JKLM-NPQR" }));
+    expect(wrong.status).toBe(400);
+    expect(sessionOf(wrong)).toBeUndefined();
+    const ok = await req("/setup", form({ ...fields, code }));
+    expect(ok.headers.get("location")).toBe("/settings/setup?welcome=1");
+    expect(sessionOf(ok)).toBeTruthy();
+    // It opens nothing once someone has an account.
+    const again = await req("/setup", form({ ...fields, code, email: "other@example.com" }));
+    expect(flash(again)).toContain("already set up");
+    expect(sessionOf(again)).toBeUndefined();
+  });
+
+  test("a SETUP_CODE short enough to guess is refused, without repeating it", () => {
+    // Config problems are shown on a public page, so the code itself must not be in them.
+    const start = () => loadConfig({ APP_URL: APP, CONTENT_HOST: "{id}.localhost:8787", DATABASE_URL: "postgres://x", SESSION_SECRET: "s", SETUP_CODE: "admin-1234" });
+    expect(start).toThrow("SETUP_CODE is too easy to guess");
+    expect(start).not.toThrow("admin-1234");
   });
 
   test("wrong codes never lock out the right one", async () => {

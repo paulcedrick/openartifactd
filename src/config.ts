@@ -66,6 +66,11 @@ export type Config = {
    */
   localAccounts: boolean;
   /**
+   * SETUP_CODE: the first-run setup code, chosen by whoever deploys the server, so they know the link to the admin
+   * account without reading the log. Null: the server makes one up and prints it to its log.
+   */
+  setupCode: string | null;
+  /**
    * Who may update the server. Lowercase logins or emails; `github:<login>` or `oidc:<login>` to name one
    * sign-in provider. Empty: the first person who signed in.
    */
@@ -81,10 +86,12 @@ export type Config = {
 
 /** The updater service that installs releases (src/updater). */
 export type UpdaterConfig = {
-  /** UPDATER_URL, http://updater:8788 by default; UPDATER_URL=off hides the Update button. */
+  /** UPDATER_URL, http://updater:8788 by default (none with UPDATE_COMMAND); UPDATER_URL=off hides the Update button. */
   url: string | null;
   /** UPDATER_TOKEN, or derived from SESSION_SECRET, as the updater does. */
   token: string | null;
+  /** UPDATE_COMMAND: how this server is updated when it has no updater. Shown to admins, never run. */
+  command?: string;
 };
 
 export type UpdateConfig = {
@@ -122,6 +129,11 @@ class Problems {
     return v ?? "";
   }
 }
+
+/** A setup code without its dashes, spaces and lower case, which people may leave out or add. */
+export const plainCode = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+/** Wrong codes aren't limited (src/accounts.ts), so one that people choose must be too long to guess. */
+const SETUP_CODE_MIN = 16;
 
 const list = (v: string | undefined) =>
   (v ?? "")
@@ -235,6 +247,10 @@ export function loadConfig(env: Env = process.env): Config {
   const github = loadGitHub(env, p);
   const oidc = loadOidc(env, p);
   const localAccounts = (env.LOCAL_ACCOUNTS ?? "on").toLowerCase() !== "off";
+  const setupCode = env.SETUP_CODE?.trim() || null;
+  if (setupCode && plainCode(setupCode).length < SETUP_CODE_MIN) {
+    p.add(`SETUP_CODE is too easy to guess: it needs at least ${SETUP_CODE_MIN} letters and digits. Make one with: openssl rand -hex 16`);
+  }
   const workspaces = (env.WORKSPACES ?? "one").trim().toLowerCase();
   if (workspaces !== "one" && workspaces !== "many") p.add(`WORKSPACES must be one or many, not ${env.WORKSPACES}`);
   // With email and password accounts on (the default), a new server needs no sign-in provider: the first visitor
@@ -249,6 +265,10 @@ export function loadConfig(env: Env = process.env): Config {
   if (!(maxUploadMb > 0)) p.add(`MAX_UPLOAD_MB must be a number of megabytes, not ${env.MAX_UPLOAD_MB}`);
   const port = Number(env.PORT ?? 8787);
   if (!Number.isInteger(port) || port <= 0) p.add(`PORT must be a port number, not ${env.PORT}`);
+
+  // A server updated with a command has no updater, unless its settings name one.
+  const updateCommand = env.UPDATE_COMMAND?.trim() || undefined;
+  const updaterUrl = env.UPDATER_URL ?? (updateCommand ? "off" : "http://updater:8788");
 
   if (p.list.length) throw new ConfigError(p.list);
 
@@ -269,6 +289,7 @@ export function loadConfig(env: Env = process.env): Config {
     maxUploadBytes: maxUploadMb * 1024 * 1024,
     devLogin,
     localAccounts,
+    setupCode,
     adminUsers: list(env.ADMIN_USERS),
     workspaces: workspaces === "many" ? "many" : "one",
     updates: {
@@ -278,8 +299,9 @@ export function loadConfig(env: Env = process.env): Config {
       releasesApi: "https://api.github.com/repos/paulcedrick/openartifactd/releases",
     },
     updater: {
-      url: (env.UPDATER_URL ?? "http://updater:8788").toLowerCase() === "off" ? null : (env.UPDATER_URL ?? "http://updater:8788").replace(/\/+$/, ""),
+      url: updaterUrl.toLowerCase() === "off" ? null : updaterUrl.replace(/\/+$/, ""),
       token: updaterToken(env),
+      command: updateCommand,
     },
   };
 }

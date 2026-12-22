@@ -401,3 +401,77 @@ test("history: an old version restored becomes the live doc and a new version; M
   expect(v.note).toBe("Restored v1");
   expect((await ctx.req(`/api/docs/${ctx.id}/restore`, json({ version: 9 }, ctx.key))).status).toBe(404);
 });
+
+test("two copies of the server on one database, as during a rolling update: neither loses the other's edits", async () => {
+  const ctx = await withDoc();
+  const server = Bun.serve({ port: 0, fetch: ctx.app.fetch, websocket: ctx.app.websocket });
+  cleanups.push(() => server.stop(true));
+  const person = connect(`ws://localhost:${server.port}/collab/${ctx.id}`, { cookie: await ctx.session("yuki"), origin: APP, host: "localhost:8787" });
+  await person.synced;
+  cleanups.push(() => person.ws.close());
+  const line = (doc: Y.Doc, n: number) =>
+    (((doc.getXmlFragment(FRAGMENT).get(0) as Y.XmlElement).get(n) as Y.XmlElement).get(0) as Y.XmlElement).get(0) as Y.XmlText;
+  const saved = () => ctx.db`select state, dirty_since from doc_states where artifact_id = ${ctx.id}`.then((r: { dirty_since: Date | null }[]) => r[0]!);
+
+  // The other copy has the doc open too, from before the person types on the first one.
+  const storage = makeStorage(ctx.cfg.storage);
+  const other = new Docs(ctx.appDb, storage, new Artifacts(ctx.appDb, storage, 1e6), { autoVersionMs: 0 });
+  cleanups.push(() => other.close());
+  const there = await other.open(W1, ctx.id);
+  line(person.doc, 1).insert(0, "FIRST ");
+  await until(async () => (await saved()).dirty_since !== null);
+
+  // An edit there, saved over the person's: the version made there has both, and still says who typed.
+  line(there.doc, 2).insert(0, "SECOND ");
+  expect(await other.sweep()).toBe(1);
+  const [v] = await ctx.db`select version, note from versions where artifact_id = ${ctx.id} order by version desc limit 1`;
+  expect(v).toMatchObject({ version: 2, note: "Edits by yuki" });
+  const both = "# Q1 plan\n\nFIRST Goals for the quarter, written so the team can see them.\n\nSECOND Ship docs to every team by March 31.\n\nRisks are listed below.";
+  expect((await other.read(W1, ctx.id)).markdown).toBe(both);
+
+  // Reading on the first copy, where the doc was open all along, shows it as well, and so does the person's page.
+  expect((await ctx.read()).markdown).toBe(both);
+  await until(() => line(person.doc, 2).toString().startsWith("SECOND "));
+
+  // And the other way round: what the person types next is kept when the first copy saves.
+  line(person.doc, 3).insert(0, "THIRD ");
+  await until(async () => (await saved()).dirty_since !== null);
+  expect((await other.read(W1, ctx.id)).markdown).toBe(both.replace("Risks", "THIRD Risks"));
+});
+
+test("an edit another copy saves while a version is being written gets a version of its own", async () => {
+  const ctx = await withDoc();
+  const storage = makeStorage(ctx.cfg.storage);
+  const copy = (s = storage) => {
+    const docs = new Docs(ctx.appDb, s, new Artifacts(ctx.appDb, s, 1e6), { autoVersionMs: 0 });
+    cleanups.push(() => docs.close());
+    return docs;
+  };
+  const append = async (docs: Docs, text: string) => {
+    const { blocks } = await docs.read(W1, ctx.id);
+    const { doc } = await docs.open(W1, ctx.id);
+    const last = ((doc.getXmlFragment(FRAGMENT).get(0) as Y.XmlElement).get(blocks.length - 1) as Y.XmlElement).get(0) as Y.XmlElement;
+    (last.get(0) as Y.XmlText).insert(0, text);
+  };
+  const late = copy();
+  let once = true;
+  const first = copy({
+    ...storage,
+    get: storage.get.bind(storage),
+    put: async (...args: Parameters<typeof storage.put>) => {
+      if (once) {
+        once = false;
+        await append(late, "Late. ");
+        await late.close(); // saves it and is gone, so only the database knows
+      }
+      await storage.put(...args);
+    },
+  } as typeof storage);
+
+  await append(first, "Early. ");
+  expect(await first.sweep()).toBe(1);
+  expect(await first.sweep()).toBe(1);
+  const files = ctx.cfg.storage.kind === "fs" ? ctx.cfg.storage.dir : "";
+  expect(await Bun.file(`${files}/a/${ctx.id}/v2/index.md`).text()).not.toContain("Late.");
+  expect(await Bun.file(`${files}/a/${ctx.id}/v3/index.md`).text()).toMatch(/Early\. Late\. |Late\. Early\. /);
+});

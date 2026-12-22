@@ -74,7 +74,17 @@ type Room = {
   saving: Promise<void>;
   /** The title last written, from the doc's first heading. */
   title?: string;
+  /**
+   * The doc's row as this copy last read or wrote it (its Postgres row version). A different one means another copy of
+   * the server saved the doc since: during a rolling update, or on platforms that run several copies.
+   */
+  seen: string;
 };
+
+/** Marks changes that came from the database, saved there by another copy of the server. */
+const STORED = Symbol("stored");
+
+type StoredRow = { seen: string; state: Uint8Array | null; dirty_since: Date | null; dirty_users: (number | string)[] };
 
 export type DocBlockView = { id: string; type: string; hash: string; markdown: string; depth: number };
 
@@ -323,13 +333,16 @@ export class Docs {
     const live = this.loaded(id);
     let blocks: Block[];
     let rev: number | null = null;
+    let seen: string;
     if (live) {
       await blockEditor();
       rev = live.rev;
+      seen = live.seen;
       blocks = await readBlocks(live.doc);
     } else {
-      const [row] = await this.db.in(ws)`select state from doc_states where artifact_id = ${id} and workspace_id = ${ws}`;
+      const [row] = await this.db.in(ws)`select state, xmin::text as seen from doc_states where artifact_id = ${id} and workspace_id = ${ws}`;
       if (!row) throw new PublishError(`No doc with id ${id}.`, 404);
+      seen = row.seen;
       const doc = new Y.Doc();
       Y.applyUpdate(doc, new Uint8Array(row.state));
       blocks = await readBlocks(doc);
@@ -341,7 +354,7 @@ export class Docs {
       const [a] = await this.db.in(ws)`select latest_version from artifacts where id = ${id} and workspace_id = ${ws}`;
       const prev = a ? await this.storage.get(fileKey(id, a.latest_version, "doc.json")) : null;
       if (prev && new TextDecoder().decode(prev) === json) {
-        await this.clearDirty(ws, id, rev);
+        await this.clearDirty(ws, id, rev, seen);
         return null;
       }
     }
@@ -367,7 +380,7 @@ export class Docs {
       const title = leadTitle(blocks) ?? null;
       await tx`update artifacts set latest_version = ${version}, title = coalesce(${title}, title), summary = ${docSummary(blocks)}, body = ${docText(blocks).slice(0, 100_000)},
                  body_version = ${version}, updated_at = now() where id = ${id} and workspace_id = ${ws}`;
-      await this.clearDirty(ws, id, rev, tx);
+      await this.clearDirty(ws, id, rev, seen, tx);
       this.artifacts.clearCache(ws);
       return { version };
     });
@@ -377,19 +390,24 @@ export class Docs {
     return out;
   }
 
-  /** Nothing left to put in a version. Changes made while a version was being written stay unsaved, for the next one. */
-  /** `tx`: the transaction of the version being written; without one, a query of its own in the workspace. */
-  private async clearDirty(ws: WorkspaceId, id: string, rev: number | null, tx: (s: TemplateStringsArray, ...v: unknown[]) => PromiseLike<unknown> = this.db.in(ws)) {
+  /**
+   * Nothing left to put in a version. Changes made while a version was being written stay unsaved, for the next one:
+   * those made here (`rev`), and those another copy of the server saved (`seen`, the row the version was made from).
+   * `tx`: the transaction of the version being written; without one, a query of its own in the workspace.
+   */
+  private async clearDirty(ws: WorkspaceId, id: string, rev: number | null, seen: string, tx: (s: TemplateStringsArray, ...v: unknown[]) => PromiseLike<unknown> = this.db.in(ws)) {
     const r = this.loaded(id);
     if (r && r.rev !== rev) return;
-    await tx`update doc_states set dirty_since = null, dirty_users = '{}' where artifact_id = ${id} and workspace_id = ${ws}`;
-    if (r) {
+    const [row] = (await tx`update doc_states set dirty_since = null, dirty_users = '{}'
+                    where artifact_id = ${id} and workspace_id = ${ws} and xmin::text = ${seen} returning xmin::text as seen`) as { seen: string }[];
+    if (r && row) {
+      r.seen = row.seen;
       r.dirtySince = null;
       r.dirtyUsers.clear();
     }
   }
 
-    // ----- live documents in memory -----
+  // ----- live documents in memory -----
 
   /** The doc as it is open here right now, changes not yet saved included; null when it isn't open. */
   liveState(id: string): { state: Uint8Array; rev: number } | null {
@@ -402,8 +420,15 @@ export class Docs {
     return p?.value ?? null;
   }
 
-  /** The live doc, loaded from the database on first use. A doc in another workspace doesn't exist here. */
+  /** The live doc, with whatever another copy of the server saved since it was loaded. */
   async open(ws: WorkspaceId, id: string): Promise<Room> {
+    const r = await this.room(ws, id);
+    await this.catchUp(r);
+    return r;
+  }
+
+  /** The live doc, loaded from the database on first use. A doc in another workspace doesn't exist here. */
+  private async room(ws: WorkspaceId, id: string): Promise<Room> {
     id = id.toLowerCase();
     let p = this.rooms.get(id);
     if (!p) {
@@ -417,12 +442,13 @@ export class Docs {
       throw new PublishError(`No doc with id ${id}.`, 404);
     }
     clearTimeout(r.unloadTimer);
+    r.unloadTimer = undefined;
     return r;
   }
 
   private async load(id: string): Promise<Room> {
     // any-workspace: loads the doc by its server-wide id; open() then checks the workspace it belongs to.
-    const [row] = await this.db.any`select workspace_id, state, rev, dirty_since, dirty_users from doc_states where artifact_id = ${id}`;
+    const [row] = await this.db.any`select workspace_id, state, rev, dirty_since, dirty_users, xmin::text as seen from doc_states where artifact_id = ${id}`;
     if (!row) throw new PublishError(`No doc with id ${id}.`, 404);
     const doc = new Y.Doc({ gc: true });
     Y.applyUpdate(doc, new Uint8Array(row.state));
@@ -439,11 +465,15 @@ export class Docs {
       dirtyUsers: new Set((row.dirty_users as (number | string)[]).map(Number)),
       lastChange: this.now(),
       saving: Promise.resolve(),
+      seen: row.seen,
     };
     doc.on("update", (update: Uint8Array, origin: unknown) => {
       r.rev++;
-      r.lastChange = this.now();
-      r.dirtySince ??= new Date();
+      // From another copy of the server: saved already, with who made it (merge below). People here only need to see it.
+      if (origin !== STORED) {
+        r.lastChange = this.now();
+        r.dirtySince ??= new Date();
+      }
       const from = origin as Socket | undefined;
       if (from && typeof from === "object" && "data" in from && from.data?.kind === "doc") r.dirtyUsers.add(from.data.userId);
       const e = encoding.createEncoder();
@@ -451,6 +481,7 @@ export class Docs {
       syncProtocol.writeUpdate(e, update);
       const msg = encoding.toUint8Array(e);
       for (const ws of r.conns.keys()) if (ws !== origin) ws.send(msg);
+      if (origin === STORED) return;
       clearTimeout(r.saveTimer);
       r.saveTimer = setTimeout(() => void this.save(r), SAVE_MS);
     });
@@ -469,14 +500,44 @@ export class Docs {
     return r;
   }
 
-  /** Writes the doc's state. Saves run one after another, so an older state never lands after a newer one. */
+  /** Adds what another copy of the server saved to the doc open here. Yjs merges the two, so neither side is lost. */
+  private merge(r: Room, row: StoredRow) {
+    if (row.state) Y.applyUpdate(r.doc, new Uint8Array(row.state), STORED);
+    // Its edits that aren't in a version yet, and who made them.
+    if (row.dirty_since && (!r.dirtySince || row.dirty_since < r.dirtySince)) r.dirtySince = row.dirty_since;
+    for (const u of row.dirty_users) r.dirtyUsers.add(Number(u));
+  }
+
+  /** Brings an open doc up to date with the database, for when another copy of the server saved it. */
+  private catchUp(r: Room): Promise<void> {
+    r.saving = r.saving.then(async () => {
+      const [row] = (await this.db.in(r.ws)`select xmin::text as seen, state, dirty_since, dirty_users from doc_states
+                    where artifact_id = ${r.id} and workspace_id = ${r.ws} and xmin::text <> ${r.seen}`) as StoredRow[];
+      if (!row) return;
+      this.merge(r, row);
+      r.seen = row.seen;
+    }).catch((e) => console.error(`Docs: couldn't refresh ${r.id}:`, e));
+    return r.saving;
+  }
+
+  /**
+   * Writes the doc's state, merged with what another copy of the server saved meanwhile. Saves run one after another, so
+   * an older state never lands after a newer one; the row lock does the same between copies.
+   */
   private save(r: Room): Promise<void> {
     clearTimeout(r.saveTimer);
     r.saving = r.saving.then(async () => {
-      const state = Y.encodeStateAsUpdate(r.doc);
-      await this.db.in(r.ws)`update doc_states set state = ${state}, rev = ${r.rev}, dirty_since = ${r.dirtySince},
-                      dirty_users = ${this.db.array([...r.dirtyUsers], "int8")}::bigint[], updated_at = now()
-                    where artifact_id = ${r.id} and workspace_id = ${r.ws}`;
+      r.seen = await this.db.in(r.ws).begin(async (tx) => {
+        const [row] = (await tx`select xmin::text as seen, case when xmin::text <> ${r.seen} then state end as state, dirty_since, dirty_users
+                      from doc_states where artifact_id = ${r.id} and workspace_id = ${r.ws} for update`) as StoredRow[];
+        // Deleted meanwhile: nothing to write to.
+        if (!row) return r.seen;
+        if (row.seen !== r.seen) this.merge(r, row);
+        const [now] = await tx`update doc_states set state = ${Y.encodeStateAsUpdate(r.doc)}, rev = ${r.rev}, dirty_since = ${r.dirtySince},
+                        dirty_users = ${this.db.array([...r.dirtyUsers], "int8")}::bigint[], updated_at = now()
+                      where artifact_id = ${r.id} and workspace_id = ${r.ws} returning xmin::text as seen`;
+        return now.seen as string;
+      });
       // Lists show the title people are typing, before it is in a version.
       const title = liveTitle(r.doc);
       if (title && title !== r.title) {
@@ -492,21 +553,24 @@ export class Docs {
   private idle(r: Room) {
     if (r.conns.size) return;
     clearTimeout(r.unloadTimer);
-    r.unloadTimer = setTimeout(async () => {
+    const timer = setTimeout(async () => {
       if (r.conns.size) return;
       await this.save(r);
-      if (r.conns.size) return;
+      // Opened again while it was being saved: someone is about to use it.
+      if (r.conns.size || r.unloadTimer !== timer) return;
       this.rooms.delete(r.id);
       r.doc.destroy();
     }, UNLOAD_MS);
-    (r.unloadTimer as { unref?: () => void }).unref?.();
+    r.unloadTimer = timer;
+    (timer as { unref?: () => void }).unref?.();
   }
 
   // ----- the WebSocket: Yjs sync and presence -----
 
   readonly websocket = {
     open: async (ws: Socket) => {
-      const r = await this.open(ws.data.ws, ws.data.id).catch(() => null);
+      // Not open(), which waits for the database: the browser's first message must find its socket in `conns`.
+      const r = await this.room(ws.data.ws, ws.data.id).catch(() => null);
       if (!r) return ws.close(4404, "No such doc");
       r.conns.set(ws, new Set());
       // Sync step 1: our state vector. The browser answers with what we lack and asks for what it lacks.
@@ -521,9 +585,10 @@ export class Docs {
         encoding.writeVarUint8Array(a, awarenessProtocol.encodeAwarenessUpdate(r.awareness, [...states.keys()]));
         ws.send(encoding.toUint8Array(a));
       }
+      await this.catchUp(r);
     },
     message: async (ws: Socket, message: string | Buffer) => {
-      const r = this.loaded(ws.data.id) ?? (await this.open(ws.data.ws, ws.data.id).catch(() => null));
+      const r = this.loaded(ws.data.id) ?? (await this.room(ws.data.ws, ws.data.id).catch(() => null));
       if (!r || r.ws !== ws.data.ws || !r.conns.has(ws)) return;
       const data = typeof message === "string" ? new TextEncoder().encode(message) : new Uint8Array(message);
       try {

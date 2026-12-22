@@ -11,6 +11,7 @@ import {
   RefreshCwIcon,
   RotateCcwIcon,
   ServerCrashIcon,
+  TerminalIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import { AppShell } from "@/components/shell";
@@ -79,6 +80,7 @@ function Admin({ shell, check, progress: first }: { shell: Shell; check: UpdateS
   const [busy, setBusy] = useState(false);
   const [checked, setChecked] = useState(check);
   const status = progress.reachable ? progress.updater : null;
+  const command = progress.reachable ? undefined : progress.command;
   const running = status?.job ?? null;
   const watching = running !== null || restarting;
   const version = useRef(shell.site.version);
@@ -132,7 +134,8 @@ function Admin({ shell, check, progress: first }: { shell: Shell; check: UpdateS
 
   return (
     <>
-      {!progress.reachable && <Unreachable reason={progress.reason} latest={checked.state === "available" ? checked.latest : null} />}
+      {command && <ByCommand command={command} />}
+      {!progress.reachable && !command && <Unreachable reason={progress.reason} latest={checked.state === "available" ? checked.latest : null} />}
       {error && (
         <Alert variant="destructive">
           <TriangleAlertIcon />
@@ -148,6 +151,7 @@ function Admin({ shell, check, progress: first }: { shell: Shell; check: UpdateS
           check={checked}
           now={shell.now}
           disabled={!canAct}
+          button={!command}
           checking={busy}
           onCheck={async () => {
             setBusy(true);
@@ -174,8 +178,11 @@ function channelText(channel: string) {
   return `It follows ${channel}, so only ${channel} patches are offered.`;
 }
 
-/** `disabled` holds the Update button while the updater is busy or can't be reached; checking needs no updater. */
-function Offer({ check, now, disabled, checking, onCheck, onInstall }: { check: UpdateStatus; now: number; disabled: boolean; checking: boolean; onCheck: () => void; onInstall: (v: string) => void }) {
+/**
+ * `disabled` holds the Update button while the updater is busy or can't be reached; checking needs no updater. Without
+ * `button` there is none, for servers updated with a command.
+ */
+function Offer({ check, now, disabled, button, checking, onCheck, onInstall }: { check: UpdateStatus; now: number; disabled: boolean; button: boolean; checking: boolean; onCheck: () => void; onInstall: (v: string) => void }) {
   const again = (label = "Check now") =>
     check.state !== "off" && (
       <Button variant="outline" onClick={onCheck} disabled={checking} className="self-start">
@@ -222,27 +229,29 @@ function Offer({ check, now, disabled, checking, onCheck, onInstall }: { check: 
               </h2>
               <p className="text-muted-foreground">{`Checked ${ago(check.checkedAt, now)}. What changed since ${check.current}:`}</p>
             </div>
-            <AlertDialog>
-              <AlertDialogTrigger render={<Button size="lg" className="h-10 px-4" disabled={disabled} />}>
-                <ArrowUpCircleIcon />
-                {`Update to ${check.latest}`}
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>{`Update to ${check.latest}?`}</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    The database is backed up first, and the new version is tried beside this one before anything changes. The app is down for a few
-                    seconds while it restarts. If the new version isn't healthy within a minute, it goes back to {check.current} by itself.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogCancel variant="default" onClick={() => onInstall(check.latest)}>
-                    Update now
-                  </AlertDialogCancel>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+            {button && (
+              <AlertDialog>
+                <AlertDialogTrigger render={<Button size="lg" className="h-10 px-4" disabled={disabled} />}>
+                  <ArrowUpCircleIcon />
+                  {`Update to ${check.latest}`}
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>{`Update to ${check.latest}?`}</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      The database is backed up first, and the new version is tried beside this one before anything changes. The app is down for a few
+                      seconds while it restarts. If the new version isn't healthy within a minute, it goes back to {check.current} by itself.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogCancel variant="default" onClick={() => onInstall(check.latest)}>
+                      Update now
+                    </AlertDialogCancel>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            )}
           </div>
           <div className="flex flex-col gap-5 border-t pt-4">
             {check.releases.length === 0 && (
@@ -475,6 +484,20 @@ function Backups({ backups }: { backups: UpdaterStatus["backups"] }) {
         </ul>
       )}
     </section>
+  );
+}
+
+/** For servers without the updater that say how they are updated (UPDATE_COMMAND). */
+function ByCommand({ command }: { command: string }) {
+  return (
+    <Alert>
+      <TerminalIcon />
+      <AlertTitle>This server is updated with a command</AlertTitle>
+      <AlertDescription className="flex min-w-0 flex-col gap-2">
+        <span>Run it where you deployed this server from:</span>
+        <pre className="w-full overflow-x-auto rounded-md bg-sidebar p-3 font-mono text-[12px] text-[#e2ece9]">{command}</pre>
+      </AlertDescription>
+    </Alert>
   );
 }
 

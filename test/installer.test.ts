@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { loadConfig, type UpdateConfig } from "../src/config.ts";
+import { loadConfig, type UpdateConfig, type UpdaterConfig } from "../src/config.ts";
 import { Installer, type UpdaterStatus } from "../src/installer.ts";
 import { updaterToken } from "../src/updater/shared.ts";
 import { Updates } from "../src/updates.ts";
@@ -52,7 +52,7 @@ function fakeUpdater(reply: (path: string, body: unknown) => Response = (path) =
   return { fetcher, asked };
 }
 
-async function stack(updater = fakeUpdater(), cfg: { url: string | null; token: string | null } = { url: URL_, token: TOKEN }) {
+async function stack(updater = fakeUpdater(), cfg: UpdaterConfig = { url: URL_, token: TOKEN }) {
   const updates = await offering();
   const installer = new Installer(cfg, updates, updater.fetcher);
   const s = await setup({}, { updates, installer });
@@ -130,6 +130,9 @@ describe("installing from the app", () => {
     expect(loadConfig(base).updater).toEqual({ url: "http://updater:8788", token: updaterToken({ SESSION_SECRET: "s3cret" }) });
     expect(loadConfig({ ...base, UPDATER_TOKEN: "t", UPDATER_URL: "http://10.0.0.5:8788/" }).updater).toEqual({ url: "http://10.0.0.5:8788", token: "t" });
     expect(loadConfig({ ...base, UPDATER_URL: "off" }).updater.url).toBeNull();
+    // A server updated with a command has no updater to look for, unless it names one.
+    expect(loadConfig({ ...base, UPDATE_COMMAND: "fly deploy" }).updater.url).toBeNull();
+    expect(loadConfig({ ...base, UPDATE_COMMAND: "fly deploy", UPDATER_URL: URL_ }).updater.url).toBe(URL_);
   });
 });
 
@@ -154,6 +157,22 @@ describe("the update screen", () => {
     expect(html).toContain(`The updater service isn&#x27;t reachable at ${URL_}.`);
     expect(html).toContain("OA_VERSION=0.2.1");
     expect(html).toContain("docker compose pull app &amp;&amp; docker compose up -d app");
+  });
+
+  test("a server updated with a command shows that command, not compose steps or a button that can't work", async () => {
+    const { req, post, admin, asked } = await stack(fakeUpdater(), { url: null, token: TOKEN, command: "npx openartifactd upgrade" });
+    const screen = await (await req("/settings/updates", { headers: { cookie: admin } })).text();
+    expect(screen).toContain("0.2.1 is available");
+    expect(screen).toContain("npx openartifactd upgrade");
+    expect(screen).not.toContain("docker compose");
+    expect(screen).not.toContain("Update to 0.2.1");
+    const check = await (await req("/settings/setup", { headers: { cookie: admin } })).text();
+    expect(check).toContain("0.2.1 is available. Update with: npx openartifactd upgrade");
+    // Asked anyway, e.g. by a script: refused with the same answer.
+    const install = await post("/api/updates/install", admin, { version: "0.2.1" });
+    expect(install.status).toBe(503);
+    expect(((await install.json()) as { error: string }).error).toContain("npx openartifactd upgrade");
+    expect(asked).toEqual([]);
   });
 
   test("others are told it's for admins, and nothing is asked of the updater", async () => {

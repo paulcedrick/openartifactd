@@ -264,6 +264,9 @@ docker compose logs app | grep -A2 First-run
 #   Open https://artifacts.example.com/setup?code=K4UX-CW2B-CNAE
 ```
 
+A script that deploys the server can choose the code itself with `SETUP_CODE`
+([configuration.md](configuration.md#sign-in)), and so knows the link without reading the log.
+
 If a setting is wrong, the site shows a page listing what to fix instead of starting (and
 `/healthz` answers 503). Once you're in, **Setup check** in the account menu tests the page domain,
 live editing, storage, sign-in and the updater from your browser. With GitHub or OIDC set up, the
