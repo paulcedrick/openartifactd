@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useHydrated } from "@tanstack/react-router";
 import { ChevronLeftIcon, ChevronRightIcon, MinusIcon, PauseIcon, PlayIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -164,6 +165,7 @@ export default function Presenter(props: ViewerProps) {
 
 /** Time since the presenter window opened (pausable), and the clock. */
 function useTimer() {
+  const hydrated = useHydrated();
   const [now, setNow] = useState(() => Date.now());
   const [start, setStart] = useState(() => Date.now());
   const [pausedAt, setPausedAt] = useState<number | null>(null);
@@ -176,7 +178,8 @@ function useTimer() {
   const two = (x: number) => String(x).padStart(2, "0");
   return {
     elapsed: `${s >= 3600 ? `${Math.floor(s / 3600)}:` : ""}${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`,
-    clock: new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+    // Only in the browser: the server doesn't know the presenter's time zone.
+    clock: hydrated ? new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "",
     running: pausedAt === null,
     toggle: () => {
       if (pausedAt === null) setPausedAt(Date.now());

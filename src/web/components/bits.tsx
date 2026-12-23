@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { useHydrated } from "@tanstack/react-router";
 import { ArrowDownWideNarrowIcon, BookOpenTextIcon, CheckIcon, FileIcon, FileTextIcon, ChevronDownIcon, ChevronRightIcon, LayoutGridIcon, ListIcon, PresentationIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
@@ -91,13 +92,15 @@ export function PageThumb({ id, version, className, compact, kind = "page", titl
 
 /** Grid/List switch. Remembers the choice per screen; the server reads it back from the cookie. */
 export function useLayout(screen: string, initial: Layout): [Layout, (v: Layout) => void] {
-  // On a page the browser opened, the cookie and the server agree. After an in-app navigation the
-  // data may come from the router's cache, so the cookie has the latest choice.
-  const [v, setV] = useState<Layout>(() => (typeof document === "undefined" ? initial : (readLayout(screen) ?? initial)));
+  // The cookie has the latest choice: the data may come from the router's cache, and the whole page from the
+  // browser's (Back, or a browser reopened). The first render still has to match the server's HTML, so the cookie
+  // is read right after it.
+  const hydrated = useHydrated();
+  const [chosen, setChosen] = useState<Layout | null>(null);
   return [
-    v,
+    chosen ?? (hydrated ? readLayout(screen) : null) ?? initial,
     (x: Layout) => {
-      setV(x);
+      setChosen(x);
       saveLayout(screen, x);
     },
   ];
